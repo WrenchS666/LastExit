@@ -1,0 +1,170 @@
+#include "Player/LEBodycamComponent.h"
+
+#include "Camera/CameraComponent.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/Controller.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "Movement/LECharacterMovementComponent.h"
+
+ULEBodycamComponent::ULEBodycamComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.TickGroup = TG_PostPhysics; // after movement, before the camera is evaluated
+	SetIsReplicatedByDefault(false);
+	LensMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/LastExit/PostProcess/M_BodycamLens.M_BodycamLens")));
+}
+
+void ULEBodycamComponent::Initialise(UCameraComponent* InCamera, USceneComponent* InArms)
+{
+	Camera = InCamera;
+	Arms = InArms;
+	if (Camera)
+	{
+		CameraBaseLocation = Camera->GetRelativeLocation();
+		CurrentEyeHeight = TargetEyeHeight = CameraBaseLocation.Z;
+	}
+	if (Arms)
+	{
+		ArmsBaseLocation = Arms->GetRelativeLocation();
+		ArmsBaseRotation = Arms->GetRelativeRotation();
+	}
+}
+
+void ULEBodycamComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	ApplyLensSettings();
+}
+
+void ULEBodycamComponent::ApplyLensSettings()
+{
+	if (!Camera)
+	{
+		return;
+	}
+
+	Camera->SetFieldOfView(FieldOfView);
+
+	FPostProcessSettings& PP = Camera->PostProcessSettings;
+	PP.bOverride_VignetteIntensity = true;
+	PP.VignetteIntensity = Vignette;
+	PP.bOverride_SceneFringeIntensity = true;
+	PP.SceneFringeIntensity = ChromaticAberration;
+	PP.bOverride_FilmGrainIntensity = true;
+	PP.FilmGrainIntensity = FilmGrain;
+	PP.bOverride_MotionBlurAmount = true;
+	PP.MotionBlurAmount = 0.25f * MotionIntensity; // low motion blur keeps fast parkour readable
+	Camera->PostProcessBlendWeight = 1.f;
+
+	if (!LensMID && !LensMaterial.IsNull())
+	{
+		if (UMaterialInterface* Material = LensMaterial.LoadSynchronous())
+		{
+			LensMID = UMaterialInstanceDynamic::Create(Material, this);
+			PP.AddBlendable(LensMID, 1.f);
+		}
+		else
+		{
+			UE_LOG(LogLastExitGame, Log, TEXT("Bodycam lens material not found (%s). Run Tools/build_graybox.py to create it."), *LensMaterial.ToString());
+		}
+	}
+	if (LensMID)
+	{
+		LensMID->SetScalarParameterValue(TEXT("Distortion"), LensDistortion);
+	}
+}
+
+void ULEBodycamComponent::AddLandingImpact(float ImpactSpeed)
+{
+	const float Drop = LandingKick * (ImpactSpeed / 1000.f);
+	LandingVelocity -= Drop * FMath::Sqrt(LandingSpringStiffness);
+}
+
+void ULEBodycamComponent::SetTargetEyeHeight(float NewEyeHeight, float HeightAdjust)
+{
+	// The capsule centre just moved by HeightAdjust; shift the current value so the view stays put, then ease.
+	CurrentEyeHeight += HeightAdjust;
+	TargetEyeHeight = NewEyeHeight;
+}
+
+void ULEBodycamComponent::AddTraversalJolt(float Strength)
+{
+	JoltPitch += Strength;
+}
+
+void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	const ACharacter* Character = Cast<ACharacter>(GetOwner());
+	if (!Camera || !Character || !Character->IsLocallyControlled() || DeltaTime <= 0.f)
+	{
+		return;
+	}
+
+	const UCharacterMovementComponent* Move = Character->GetCharacterMovement();
+	const ULECharacterMovementComponent* LEMove = Cast<ULECharacterMovementComponent>(Move);
+	const FVector Velocity = Character->GetVelocity();
+	const float Speed2D = Velocity.Size2D();
+	const bool bSliding = LEMove && LEMove->IsSliding();
+	const bool bGrounded = Move && Move->IsMovingOnGround() && !bSliding;
+
+	// ---- Head bob (stride cycle) ----
+	const float TargetBlend = bGrounded && Speed2D > 50.f ? FMath::Clamp(Speed2D / 600.f, 0.f, 1.f) : 0.f;
+	BobBlend = FMath::FInterpTo(BobBlend, TargetBlend, DeltaTime, 8.f);
+	const float SprintAlpha = FMath::Clamp((Speed2D - 420.f) / 300.f, 0.f, 1.f);
+	const float Frequency = FMath::Lerp(BobFrequencyWalk, BobFrequencySprint, SprintAlpha);
+	BobPhase = FMath::Fmod(BobPhase + DeltaTime * Frequency * UE_TWO_PI, UE_TWO_PI * 2.f);
+
+	const float BobZ = FMath::Sin(BobPhase * 2.f) * BobVertical * BobBlend;
+	const float BobY = FMath::Sin(BobPhase) * BobHorizontal * BobBlend;
+	const float StepRoll = FMath::Sin(BobPhase) * BobRoll * BobBlend;
+
+	// ---- Strafe roll ----
+	const float RightSpeed = FVector::DotProduct(Velocity, Character->GetActorRightVector());
+	const float TargetRoll = FMath::Clamp(RightSpeed / 600.f, -1.f, 1.f) * StrafeRoll + (bSliding ? 3.f : 0.f);
+	CurrentRoll = FMath::FInterpTo(CurrentRoll, TargetRoll, DeltaTime, 6.f);
+
+	// ---- Landing spring ----
+	const float SpringAccel = -LandingSpringStiffness * LandingOffset - LandingSpringDamping * LandingVelocity;
+	LandingVelocity += SpringAccel * DeltaTime;
+	LandingOffset += LandingVelocity * DeltaTime;
+
+	JoltPitch = FMath::FInterpTo(JoltPitch, 0.f, DeltaTime, 6.f);
+
+	// ---- Hand-held noise ----
+	NoiseTime += DeltaTime;
+	const float NoisePitch = FMath::PerlinNoise1D(NoiseTime * 0.6f) * IdleNoise;
+	const float NoiseYaw = FMath::PerlinNoise1D(NoiseTime * 0.45f + 37.f) * IdleNoise;
+
+	// ---- Eye height (crouch / slide) ----
+	CurrentEyeHeight = FMath::FInterpTo(CurrentEyeHeight, TargetEyeHeight, DeltaTime, EyeHeightInterpSpeed);
+	Camera->SetRelativeLocation(FVector(CameraBaseLocation.X, CameraBaseLocation.Y, CurrentEyeHeight));
+
+	const float K = MotionIntensity;
+	const FVector OffsetLocation(0.f, BobY * K, (BobZ + LandingOffset) * K);
+	const FRotator OffsetRotation((NoisePitch - JoltPitch + LandingOffset * 0.25f) * K, NoiseYaw * K, (StepRoll + CurrentRoll) * K);
+
+	Camera->ClearAdditiveOffset();
+	Camera->AddAdditiveOffset(FTransform(OffsetRotation, OffsetLocation), 0.f);
+
+	// ---- Arms / weapon sway (lags behind look input) ----
+	if (Arms && Character->GetController())
+	{
+		const FRotator Control = Character->GetController()->GetControlRotation();
+		if (bHasLastControlRotation)
+		{
+			const FRotator Delta = (Control - LastControlRotation).GetNormalized();
+			SwayRotation.Yaw = FMath::Clamp(SwayRotation.Yaw - Delta.Yaw * SwayAmount * 10.f, -SwayMax, SwayMax);
+			SwayRotation.Pitch = FMath::Clamp(SwayRotation.Pitch + Delta.Pitch * SwayAmount * 10.f, -SwayMax, SwayMax);
+		}
+		LastControlRotation = Control;
+		bHasLastControlRotation = true;
+		SwayRotation = FMath::RInterpTo(SwayRotation, FRotator::ZeroRotator, DeltaTime, SwayReturnSpeed);
+
+		const FVector ArmsBob(0.f, -BobY * 0.4f, -BobZ * 0.4f);
+		Arms->SetRelativeLocationAndRotation(ArmsBaseLocation + ArmsBob * K, ArmsBaseRotation + SwayRotation * K);
+	}
+}

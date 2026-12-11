@@ -1,0 +1,277 @@
+#include "Core/LEGameMode.h"
+
+#include "Core/LEGameState.h"
+#include "Core/LEPlayerController.h"
+#include "Core/LEPlayerState.h"
+#include "Core/LETeamSpawnPoint.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/Pawn.h"
+#include "Match/LEExtractionZone.h"
+#include "Player/LECharacter.h"
+#include "TimerManager.h"
+#include "UI/LEHUD.h"
+
+ALEGameMode::ALEGameMode()
+{
+	DefaultPawnClass = ALECharacter::StaticClass();
+	PlayerControllerClass = ALEPlayerController::StaticClass();
+	PlayerStateClass = ALEPlayerState::StaticClass();
+	GameStateClass = ALEGameState::StaticClass();
+	HUDClass = ALEHUD::StaticClass();
+	bUseSeamlessTravel = false;
+}
+
+ALEGameState* ALEGameMode::GetLEGameState() const
+{
+	return GetGameState<ALEGameState>();
+}
+
+ELEMatchPhase ALEGameMode::GetMatchPhase() const
+{
+	const ALEGameState* GS = GetLEGameState();
+	return GS ? GS->GetMatchPhase() : ELEMatchPhase::WaitingForPlayers;
+}
+
+void ALEGameMode::InitGameState()
+{
+	Super::InitGameState();
+	if (ALEGameState* GS = GetLEGameState())
+	{
+		GS->SetNumTeams(NumTeams);
+	}
+}
+
+void ALEGameMode::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (ALEGameState* GS = GetLEGameState())
+	{
+		for (TActorIterator<ALEExtractionZone> It(GetWorld()); It; ++It)
+		{
+			GS->SetExtractionZone(*It);
+			break;
+		}
+	}
+
+	SetPhase(ELEMatchPhase::WaitingForPlayers, 0.f);
+	GetWorldTimerManager().SetTimer(MatchTimer, this, &ALEGameMode::UpdateMatch, 0.5f, true);
+}
+
+void ALEGameMode::PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
+{
+	Super::PreLogin(Options, Address, UniqueId, ErrorMessage);
+	if (ErrorMessage.IsEmpty() && GetNumPlayers() >= GetMaxPlayers())
+	{
+		ErrorMessage = TEXT("Server is full.");
+	}
+}
+
+void ALEGameMode::PostLogin(APlayerController* NewPlayer)
+{
+	// Team must be known before the player is spawned (spawn point is chosen per team).
+	AssignTeam(NewPlayer);
+	Super::PostLogin(NewPlayer);
+}
+
+void ALEGameMode::Logout(AController* Exiting)
+{
+	Super::Logout(Exiting);
+}
+
+void ALEGameMode::AssignTeam(AController* Player)
+{
+	ALEPlayerState* PS = Player ? Player->GetPlayerState<ALEPlayerState>() : nullptr;
+	const ALEGameState* GS = GetLEGameState();
+	if (!PS || !GS || PS->HasTeam())
+	{
+		return;
+	}
+
+	// Fill the smallest team first so teams stay balanced as players join.
+	TArray<int32> Counts;
+	Counts.SetNumZeroed(NumTeams);
+	for (APlayerState* Other : GS->PlayerArray)
+	{
+		const ALEPlayerState* OtherLE = Cast<ALEPlayerState>(Other);
+		if (OtherLE && OtherLE->HasTeam() && OtherLE->GetTeamId() < NumTeams)
+		{
+			Counts[OtherLE->GetTeamId()]++;
+		}
+	}
+
+	int32 BestTeam = 0;
+	for (int32 Team = 1; Team < NumTeams; ++Team)
+	{
+		if (Counts[Team] < Counts[BestTeam])
+		{
+			BestTeam = Team;
+		}
+	}
+	PS->SetTeamId(static_cast<uint8>(BestTeam));
+	UE_LOG(LogLastExitGame, Log, TEXT("%s assigned to team %d"), *PS->GetPlayerName(), BestTeam + 1);
+}
+
+AActor* ALEGameMode::ChoosePlayerStart_Implementation(AController* Player)
+{
+	const ALEPlayerState* PS = Player ? Player->GetPlayerState<ALEPlayerState>() : nullptr;
+	if (!PS || !PS->HasTeam())
+	{
+		return Super::ChoosePlayerStart_Implementation(Player);
+	}
+
+	TArray<ALETeamSpawnPoint*> Free;
+	TArray<ALETeamSpawnPoint*> Any;
+	for (TActorIterator<ALETeamSpawnPoint> It(GetWorld()); It; ++It)
+	{
+		ALETeamSpawnPoint* Spawn = *It;
+		if (Spawn->TeamId != PS->GetTeamId())
+		{
+			continue;
+		}
+		Any.Add(Spawn);
+
+		bool bOccupied = false;
+		for (TActorIterator<APawn> PawnIt(GetWorld()); PawnIt; ++PawnIt)
+		{
+			if (FVector::DistSquared(PawnIt->GetActorLocation(), Spawn->GetActorLocation()) < FMath::Square(150.f))
+			{
+				bOccupied = true;
+				break;
+			}
+		}
+		if (!bOccupied)
+		{
+			Free.Add(Spawn);
+		}
+	}
+
+	TArray<ALETeamSpawnPoint*>& Pool = Free.Num() > 0 ? Free : Any;
+	if (Pool.Num() > 0)
+	{
+		return Pool[FMath::RandRange(0, Pool.Num() - 1)];
+	}
+
+	UE_LOG(LogLastExitGame, Warning, TEXT("No ALETeamSpawnPoint for team %d, using default start."), PS->GetTeamId() + 1);
+	return Super::ChoosePlayerStart_Implementation(Player);
+}
+
+void ALEGameMode::SetPhase(ELEMatchPhase NewPhase, float Duration)
+{
+	PhaseElapsed = 0.f;
+	PhaseDuration = Duration;
+	if (ALEGameState* GS = GetLEGameState())
+	{
+		GS->SetMatchPhase(NewPhase, Duration);
+	}
+}
+
+void ALEGameMode::UpdateMatch()
+{
+	const float Step = GetWorldTimerManager().GetTimerRate(MatchTimer);
+	PhaseElapsed += Step;
+	const bool bTimeUp = PhaseDuration > 0.f && PhaseElapsed >= PhaseDuration;
+
+	// Keep teammates' approximate positions fresh (cheap, 2 Hz).
+	if (const ALEGameState* GS = GetLEGameState())
+	{
+		for (APlayerState* PS : GS->PlayerArray)
+		{
+			if (ALEPlayerState* LEPS = Cast<ALEPlayerState>(PS))
+			{
+				LEPS->UpdateApproxLocation();
+			}
+		}
+	}
+
+	switch (GetMatchPhase())
+	{
+	case ELEMatchPhase::WaitingForPlayers:
+		if (GetNumPlayers() >= MinPlayersToStart)
+		{
+			SetPhase(ELEMatchPhase::Starting, StartCountdown);
+		}
+		break;
+
+	case ELEMatchPhase::Starting:
+		if (GetNumPlayers() < MinPlayersToStart)
+		{
+			SetPhase(ELEMatchPhase::WaitingForPlayers, 0.f);
+		}
+		else if (bTimeUp || PhaseDuration <= 0.f)
+		{
+			SetPhase(ELEMatchPhase::InProgress, ExtractionUnlockDelay);
+		}
+		break;
+
+	case ELEMatchPhase::InProgress:
+		if (bTimeUp || ExtractionUnlockDelay <= 0.f)
+		{
+			SetPhase(ELEMatchPhase::ExtractionAvailable, 0.f);
+		}
+		break;
+
+	case ELEMatchPhase::Completed:
+		if (RestartDelay > 0.f && bTimeUp)
+		{
+			GetWorldTimerManager().ClearTimer(MatchTimer);
+			GetWorld()->ServerTravel(TEXT("?Restart"), false);
+		}
+		break;
+
+	default:
+		// ExtractionAvailable / ExtractionInProgress are advanced by the extraction zone.
+		break;
+	}
+}
+
+void ALEGameMode::NotifyExtractionCalled(ALEExtractionZone* Zone, uint8 TeamId, float ArrivalTime)
+{
+	if (GetMatchPhase() == ELEMatchPhase::ExtractionAvailable)
+	{
+		UE_LOG(LogLastExitGame, Log, TEXT("Team %d called the helicopter (%.0fs)."), TeamId + 1, ArrivalTime);
+		SetPhase(ELEMatchPhase::ExtractionInProgress, ArrivalTime);
+	}
+}
+
+void ALEGameMode::NotifyExtractionAborted(ALEExtractionZone* Zone, uint8 TeamId)
+{
+	if (GetMatchPhase() == ELEMatchPhase::ExtractionInProgress)
+	{
+		UE_LOG(LogLastExitGame, Log, TEXT("Team %d left the extraction zone; extraction aborted."), TeamId + 1);
+		SetPhase(ELEMatchPhase::ExtractionAvailable, 0.f);
+	}
+}
+
+void ALEGameMode::NotifyTeamExtracted(ALEExtractionZone* Zone, uint8 TeamId)
+{
+	if (GetMatchPhase() == ELEMatchPhase::Completed)
+	{
+		return; // first team wins; later calls are ignored
+	}
+	if (ALEGameState* GS = GetLEGameState())
+	{
+		GS->SetWinningTeam(TeamId);
+	}
+	UE_LOG(LogLastExitGame, Log, TEXT("Team %d extracted and wins."), TeamId + 1);
+	SetPhase(ELEMatchPhase::Completed, RestartDelay);
+}
+
+void ALEGameMode::BroadcastTeamMessage(ALEPlayerState* Sender, const FString& Message)
+{
+	if (!Sender || !Sender->HasTeam() || Message.IsEmpty())
+	{
+		return;
+	}
+	const FString Clean = Message.Left(200);
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		ALEPlayerController* PC = Cast<ALEPlayerController>(It->Get());
+		const ALEPlayerState* PS = PC ? PC->GetPlayerState<ALEPlayerState>() : nullptr;
+		if (PS && PS->GetTeamId() == Sender->GetTeamId())
+		{
+			PC->Client_ReceiveTeamMessage(Sender->GetPlayerName(), Clean);
+		}
+	}
+}

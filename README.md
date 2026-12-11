@@ -1,0 +1,51 @@
+# LAST EXIT
+
+Multiplayer first-person **bodycam parkour extraction shooter** (PvPvE) built in **Unreal Engine 5.8** with C++.
+
+Four squads of three spawn scattered across a dead, zombie-filled city. Find your teammates, pick a route over the
+rooftops, through apartments or down the streets, and get your whole squad onto the helicopter first.
+Movement beats firepower.
+
+## Current state (prototype)
+| System | Status |
+|---|---|
+| Bodycam first-person character (lens, bob, sway, landing kick, comfort slider) | implemented |
+| Sprint / crouch / slide / jump / hard landing (network-predicted) | implemented |
+| Vault / mantle / climb (Jump or sprint into it), server-validated | implemented, tested on a 2-player listen server |
+| Teams (4 × 3, configurable), team spawns, teammate HUD, team messages | implemented |
+| Match phases + helicopter extraction + victory | implemented (graybox helicopter) |
+| Graybox city + movement gym generators | implemented (`Tools/build_graybox.py`, `Tools/build_movement_gym.py`) |
+| Pistol, health, downed/revive, zombies, AI companion | not started — see `Docs/DevelopmentRoadmap.md` |
+
+## Requirements
+* Windows 10/11, Unreal Engine **5.8** (Epic launcher build), Visual Studio 2022 with *Game development with C++*.
+* Git + Git LFS (binary assets are stored with LFS).
+
+## Open and run
+1. Right-click `LastExit.uproject` → **Generate Visual Studio project files** (optional, for coding).
+2. Double-click `LastExit.uproject`. When asked to rebuild the missing `LastExit` module, click **Yes**.
+3. First time only — build the map: **Window ▸ Output Log**, switch the input box from *Cmd* to *Python* (or keep *Cmd*)
+   and run:
+   `py "<path-to-project>/Tools/build_graybox.py"`
+   This creates `/Game/LastExit/Maps/L_City_Graybox` and the bodycam lens material (both are already in the
+   repository; re-run only to regenerate). `Tools/build_movement_gym.py` builds the `L_MovementGym` test map.
+4. Open `L_City_Graybox`, then **Play**. For multiplayer: Play ▸ *Number of Players* = 2, *Net Mode* = *Play As Listen Server*.
+
+## Controls
+WASD move · Mouse look · **Space** jump / vault / mantle (also catches ledges mid-air) · **Left Shift** sprint ·
+**Left Ctrl / C** crouch (slide when running) · sprinting into a low obstacle vaults it automatically ·
+`~` then `TeamSay <text>` for team chat · `le.ParkourDebug 1` shows parkour scans.
+
+## Repository layout
+```
+Source/LastExit/   C++ (Core, Player, Movement, Match, UI)
+Config/            Engine/game/input settings (match rules in DefaultGame.ini)
+Content/           Epic template mannequins + prototyping materials, generated map
+Tools/             Editor Python (graybox city builder)
+Docs/              GDD, architecture, multiplayer, movement, AI design, roadmap, asset licences
+```
+
+## Documentation
+[GDD](Docs/GDD.md) · [Technical architecture](Docs/TechnicalArchitecture.md) ·
+[Multiplayer](Docs/MultiplayerArchitecture.md) · [Movement](Docs/MovementSystem.md) · [AI design](Docs/AI_Design.md) ·
+[Roadmap](Docs/DevelopmentRoadmap.md) · [Third-party assets](Docs/ThirdPartyAssets.md)
