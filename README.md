@@ -16,7 +16,7 @@ Movement beats firepower.
 | Teams (4 × 3, configurable), team spawns, teammate HUD, team messages | implemented |
 | Match phases + helicopter extraction + victory | implemented (graybox helicopter) |
 | Graybox city + movement gym generators | implemented (`Tools/build_graybox.py`, `Tools/build_movement_gym.py`) |
-| Post-apocalyptic parkour city `L_City_PostApo` (400 m, World Partition, Nanite) | implemented (`Tools/build_postapo_city.py`), 2-player playtest done |
+| Post-apocalyptic parkour city `L_City_PostApo` (400 m, World Partition, Nanite, furnished interiors) | implemented (`Tools/build_postapo_city.py`); scripted 2-player interior test (`Tools/run_interior_net_test.py`); standalone ≈150 fps at 720p (`Tools/run_perf_test.py`) |
 | Pistol, health, downed/revive, zombies, AI companion | not started — see `Docs/DevelopmentRoadmap.md` |
 
 ## Requirements
@@ -47,7 +47,8 @@ ability activation · `le.NetDebug 1` logs network corrections · test commands 
 Source/LastExit/   C++ (Core, Abilities, Animation, Player, Movement, Match, UI)
 Config/            Engine/game/input settings (match rules in DefaultGame.ini)
 Content/           Epic template mannequins + prototyping materials, generated map
-Tools/             Editor Python (graybox city, movement gym, parkour animation setup)
+Tools/             Editor Python (graybox + post-apocalyptic city builders, movement gym, parkour animation setup,
+                   interior network test, standalone performance capture)
 Docs/              GDD, architecture, multiplayer, movement, AI design, roadmap, asset licences
 ```
 

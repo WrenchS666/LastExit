@@ -11,7 +11,11 @@ Legend: ✅ implemented and verified in play · 🟢 implemented and compiled, n
 - ✅ Environment pass: `L_City_PostApo` (400 × 400 m World Partition city: downtown, industrial, shanty town, shops,
   extraction plaza, 4 spawn yards) built from the JustBStudios pack + merged Nanite building shells; pack collision
   fixed; Nanite, always-loaded actors; 2-player playtest (see Environment.md)
-- ⬜ Hand-authored set dressing, interiors, landscape, HLOD/streaming for props, packaged performance test
+- ✅ Interiors (partition walls with doorways, furniture-like cover, pack props), decals, street clutter; stairs and
+  fire escapes moved off doors/windows after a scripted 2-player interior test (all traversals accepted)
+- ✅ Standalone performance capture: 6.7 ms avg / 8.1 ms p99 frame at 1280 × 720 (render-thread bound), so no HLOD
+- ⬜ Hand-placed hero set dressing, real furniture meshes, landscape outside the play area, HLOD/streaming for props
+  if the map grows, packaged (Shipping) and two-machine tests
 
 ## Phase 2 — Player movement
 - ✅ Bodycam camera: wide FOV, barrel-distortion lens material, vignette/fringe/grain, bob, sway, landing kick

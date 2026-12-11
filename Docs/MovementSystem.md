@@ -35,8 +35,12 @@ Input goes to the ASC (`AbilityLocalInputPressed/Released`). **Space** first ask
 Traversal abilities are **LocalPredicted**: the client starts at once; the server re-validates.
 
 ## Obstacle detection (`ULEParkourComponent::ScanForTraversal`)
-Capsule sweep forward → wall facing check → ceiling trace → top trace for a walkable top → depth probes (tallest
-point crossed, back ledge, floor behind) → room-to-land and capsule-clearance tests along the path. It measures
+Capsule sweep forward → wall facing check → top trace for a walkable top → depth probes (tallest point crossed,
+back ledge, floor behind) → room-to-land and capsule-clearance tests along the path. The top trace starts at the top
+of the traversal band and steps down 15 cm at a time until its start is outside any geometry, so it finds a window
+sill under a lintel (or a ledge under a beam) whatever part of the opening the sweep hit first. (The earlier version
+traced up from the sweep's impact point; when that point was inside the sill or the lintel of a merged building mesh,
+windows could not be vaulted.) It measures
 obstacle **height, depth, front ledge, back ledge, landing floor, collisions behind the obstacle, and free space**.
 
 | Height above feet | Depth | Result |
@@ -86,6 +90,8 @@ camera channel stops the camera entering walls; slide lowers the view 8 cm extra
 `le.Test.AutoRun 0/1/2` (run / run+sprint), `le.Test.Target 0/1/2` (all / host / clients), `le.Test.Face <yaw> [pitch]`,
 `le.Test.Press <Jump|Sprint|Crouch> [hold]`, `le.Test.Slide <yaw> [run] [hold]`, `le.Test.Launch <up> [fwd]`,
 `le.Test.FakeTraversal`, `le.Test.Report`; debug `le.AbilityDebug 1`, `le.NetDebug 1`, `le.ParkourDebug 1`.
+`Tools/run_interior_net_test.py` chains these into a repeatable PIE test on the city map (run it with `py` from the
+editor's Output Log; it needs the 2-player listen-server PIE settings).
 
 ## Test results (2-player listen server in PIE, `NetEmulation.PktLag 120`)
 | Test | Result |
@@ -97,6 +103,7 @@ camera channel stops the camera entering walls; slide lowers the view 8 cm extra
 | Sprint 1 s → slide (host and client) | slide 0.7 s from 820 → 195 cm/s, identical on both, 0 corrections |
 | Server launch 950 / 1500 cm/s | heavy landing / fall recovery (roll), 28 fall damage replicated; corrections only from the server-side launch itself |
 | Full rebuild | `Result: Succeeded`, no compiler warnings |
+| City interiors (`Tools/run_interior_net_test.py`, `L_City_PostApo`): doors, both stair layouts, 3 window vaults, 1 street vault | all accepted, 0 movement corrections in the final run (one 45 cm correction at a vault exit with a short drop in the run before) |
 
 ## Known limitations
 * Animations are third-person GASP mocap on the UE mannequin; there are **no first-person arm animations** and no

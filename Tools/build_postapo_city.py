@@ -533,6 +533,68 @@ def roof_dressing(x0, y0, x1, y1, z, folder, allow_shack=True):
                       rng.choice((0, 180)), folder + "/RoofShack", tags=("Climbable",))
 
 
+def _midpoint_between_windows(length, spacing=520.0):
+    """Offset along a wall that falls between two window openings (just past the middle)."""
+    n = max(1, int((length - 200) // spacing))
+    first = (length - (n - 1) * spacing) / 2
+    return first + (((n - 1) // 2) + 0.5) * spacing
+
+
+INTERIOR_PROPS = ["SM_PaletteBoxes_01", "SM_Barrel", "SM_Box_01", "SM_Box_02", "SM_Box_03", "SM_Rubbish_01",
+                  "SM_Rubbish_02", "SM_Cloth_01", "SM_Electric_Cabinet"]
+
+
+def interior(label, x0, y0, x1, y1, z_floor, keepouts, folder, shop_floor=False):
+    """Furniture-like cover inside one storey. Merged blocks (tables, shelves, counters) go into the building's
+    merge group; a couple of pack props are added as separate actors. A 170 cm band along every exterior wall,
+    the stair lanes, doorways and partition doorways stay clear so window vaults and routes keep working."""
+    band = 170.0
+    ix0, iy0, ix1, iy1 = x0 + band, y0 + band, x1 - band, y1 - band
+    placed = []
+
+    def free(x, y, hx, hy):
+        if x - hx < ix0 or x + hx > ix1 or y - hy < iy0 or y + hy > iy1:
+            return False
+        for (kx0, ky0, kx1, ky1) in keepouts:
+            if x + hx > kx0 and x - hx < kx1 and y + hy > ky0 and y - hy < ky1:
+                return False
+        return all(abs(x - px) > hx + phx + 90 or abs(y - py) > hy + phy + 90 for (px, py, phx, phy) in placed)
+
+    def spot(hx, hy, attempts=16):
+        if ix1 - ix0 < 2 * hx or iy1 - iy0 < 2 * hy:
+            return None
+        for _ in range(attempts):
+            x = rng.uniform(ix0 + hx, ix1 - hx)
+            y = rng.uniform(iy0 + hy, iy1 - hy)
+            if free(x, y, hx, hy):
+                placed.append((x, y, hx, hy))
+                return (x, y)
+        return None
+
+    if shop_floor:
+        # Counter (100 cm: vault) and two shelving aisles (150 cm: vault/mantle cover).
+        p = spot(min(250.0, (ix1 - ix0) / 2 - 10), 35)
+        if p:
+            hx = min(250.0, (ix1 - ix0) / 2 - 10)
+            box_minmax(label + "_Counter", p[0] - hx, p[1] - 35, z_floor, p[0] + hx, p[1] + 35, z_floor + 100, "Wood", folder)
+        for k in range(2):
+            p = spot(150, 30)
+            if p:
+                box_minmax(label + "_Shelf", p[0] - 150, p[1] - 30, z_floor, p[0] + 150, p[1] + 30, z_floor + 150, "Rust", folder)
+    else:
+        for k in range(rng.randint(1, 2)):
+            p = spot(80, 45)
+            if p:
+                box_minmax(label + "_Table", p[0] - 80, p[1] - 45, z_floor, p[0] + 80, p[1] + 45, z_floor + 75, "Wood", folder)
+        p = spot(100, 25)
+        if p:
+            box_minmax(label + "_Shelf", p[0] - 100, p[1] - 25, z_floor, p[0] + 100, p[1] + 25, z_floor + 190, "Rust", folder)
+    for k in range(rng.randint(1, 2)):
+        p = spot(70, 70)
+        if p:
+            prop(rng.choice(INTERIOR_PROPS), p[0], p[1], z_floor, rng.uniform(0, 360), folder=folder + "/Interior")
+
+
 def building(label, cx, cy, sx, sy, floors, folder, door_sides=("S",), shop_front=False, escape_side=1,
              climbable_face=False, wall_mat=None, roof_props=True):
     """Enterable building: floors with window openings (sill 90 / 220 high), interior stair ramps, roof hatch,
@@ -544,12 +606,34 @@ def building(label, cx, cy, sx, sy, floors, folder, door_sides=("S",), shop_fron
     y0, y1 = cy - sy / 2, cy + sy / 2
     height = floors * FLOOR_H
     run = 700.0
-    sw_x0 = x0 + WALL_T + 210
-    sw_y0 = y0 + WALL_T + 60
-    lanes = [(sw_x0, sw_y0, sw_x0 + run + 60, sw_y0 + 260), (sw_x0, sw_y0 + 300, sw_x0 + run + 60, sw_y0 + 560)]
+    # Stairs run along the south wall (rising east) unless that would put the side of a ramp right behind a south
+    # door or shop front; then they run along the west wall (rising north), which no such building opens onto.
+    stairs_west = ("S" in door_sides or shop_front) and "W" not in door_sides
+    if stairs_west:
+        sw_x0 = x0 + WALL_T + 60
+        sw_y0 = y0 + WALL_T + 210
+        lanes = [(sw_x0, sw_y0, sw_x0 + 260, sw_y0 + run + 60), (sw_x0 + 300, sw_y0, sw_x0 + 560, sw_y0 + run + 60)]
+        stair_keepout = (sw_x0 - 90, sw_y0 - 150, sw_x0 + 560 + 160, sw_y0 + run + 60 + 260)
+    else:
+        sw_x0 = x0 + WALL_T + 210
+        sw_y0 = y0 + WALL_T + 60
+        lanes = [(sw_x0, sw_y0, sw_x0 + run + 60, sw_y0 + 260), (sw_x0, sw_y0 + 300, sw_x0 + run + 60, sw_y0 + 560)]
+        # Areas kept clear of interior walls/props: both stair lanes with their approach and arrival.
+        stair_keepout = (sw_x0 - 150, sw_y0 - 90, sw_x0 + run + 60 + 260, sw_y0 + 560 + 160)
 
     def hole_above(storey):
         return lanes[storey % 2]
+
+    door_keepouts = []
+    for side in door_sides:
+        if side == "S":
+            door_keepouts.append((cx - 260, y0, cx + 260, y0 + 460))
+        elif side == "N":
+            door_keepouts.append((cx - 260, y1 - 460, cx + 260, y1))
+        elif side == "W":
+            door_keepouts.append((x0, cy - 260, x0 + 460, cy + 260))
+        elif side == "E":
+            door_keepouts.append((x1 - 460, cy - 260, x1, cy + 260))
 
     for f in range(floors):
         z0 = f * FLOOR_H
@@ -578,14 +662,45 @@ def building(label, cx, cy, sx, sy, floors, folder, door_sides=("S",), shop_fron
         wall("%s_W%d" % (label, f), x0, y0, x0, y1, z0, FLOOR_H, openings_for(sy, "W"), folder, wall_mat)
         wall("%s_E%d" % (label, f), x1, y0, x1, y1, z0, FLOOR_H, openings_for(sy, "E"), folder, wall_mat)
         lane = hole_above(f)
-        ramp("%s_Stair%d" % (label, f), lane[0] + 30, (lane[1] + lane[3]) / 2, z0 + (SIDEWALK if f == 0 else 0), run, FLOOR_H, 220, folder)
+        z_ramp = z0 + (SIDEWALK if f == 0 else 0)
+        if stairs_west:
+            ramp("%s_Stair%d" % (label, f), (lane[0] + lane[2]) / 2, lane[1] + 30, z_ramp, run, FLOOR_H, 220, folder, yaw=90.0)
+        else:
+            ramp("%s_Stair%d" % (label, f), lane[0] + 30, (lane[1] + lane[3]) / 2, z_ramp, run, FLOOR_H, 220, folder)
+
+        # Interior: partition walls (between windows, 220 cm doorways) and cover.
+        zf = SIDEWALK if f == 0 else z0
+        keepouts = [stair_keepout]
+        if f == 0:
+            keepouts += door_keepouts
+        if sy >= 1800 and sx >= 900:
+            py = y0 + _midpoint_between_windows(sy)
+            ops = [(sx * 0.25, 220.0, 0.0, 240.0), (sx * 0.75, 220.0, 0.0, 240.0)]
+            wall("%s_PartX%d" % (label, f), x0 + WALL_T / 2, py, x1 - WALL_T / 2, py, zf, FLOOR_H - SLAB_T - (zf - z0), ops, folder, wall_mat)
+            keepouts.append((x0, py - 60, x1, py + 60))
+            for (o, _, _, _) in ops:
+                keepouts.append((x0 + o - 200, py - 250, x0 + o + 200, py + 250))
+            # North rooms: not on the ground floor of buildings with a north door (the wall would split the doorway).
+            if sx >= 1400 and not (f == 0 and "N" in door_sides):
+                px = x0 + _midpoint_between_windows(sx)
+                seg = y1 - WALL_T / 2 - (py + WALL_T / 2)
+                wall("%s_PartY%d" % (label, f), px, py + WALL_T / 2, px, y1 - WALL_T / 2, zf, FLOOR_H - SLAB_T - (zf - z0),
+                     [(seg / 2, 220.0, 0.0, 240.0)], folder, wall_mat)
+                keepouts.append((px - 60, py, px + 60, y1))
+                keepouts.append((px - 250, py + seg / 2 - 200, px + 250, py + seg / 2 + 200))
+        interior("%s_In%d" % (label, f), x0, y0, x1, y1, zf, keepouts, folder, shop_floor=(shop_front and f == 0))
 
     slab_with_hole(label + "_Roof", x0, y0, x1, y1, height, hole_above(floors - 1), "Roof", folder)
     parapet(label, x0, y0, x1, y1, height, folder, wall_mat)
 
     if escape_side:
         fx = x1 if escape_side > 0 else x0
-        fire_escape(label + "_Escape", fx, y0 + 200, y1 - 200, height, escape_side, folder)
+        # Landings at 200, 600, 1000 ... cm sit inside the window band of their storey, so they go in the wall
+        # between the first two windows (otherwise they block the window behind them); the 400, 800 ... landings,
+        # one landing-width further along, sit just below a window sill and lead into that window.
+        n_win = max(1, int((sy - 200) // 520))
+        first_win = (sy - (n_win - 1) * 520.0) / 2
+        fire_escape(label + "_Escape", fx, y0 + first_win + 260.0 - 120.0, y1 - 200, height, escape_side, folder)
 
     actors, GROUP = GROUP, None
     merge_group(actors, label, folder)
@@ -596,12 +711,65 @@ def building(label, cx, cy, sx, sy, floors, folder, door_sides=("S",), shop_fron
         prop("SM_Pipe_04", x0 + 380, y0 - 30, 300, scale=3.0, folder=folder)
     if roof_props:
         roof_dressing(x0, y0, x1, y1, height, folder)
+    facade_decals(x0, y0, x1, y1, height, folder)
     return (x0, y0, x1, y1, height)
 
 
 # ---------------------------------------------------------------------------------------------------------------
 # Props (pack meshes where the size fits the parkour metrics, engine blocks otherwise)
 # ---------------------------------------------------------------------------------------------------------------
+
+DECALS = []
+
+
+def load_decals():
+    """Pack grime decals whose base material really is a deferred decal."""
+    for name in ("MI_Decal_Grunge_01", "MI_Decal_Grunge_01_dark", "MI_Decal_Grunge_02_dark", "MI_Decal_Grunge_03"):
+        mi = EAL.load_asset("%s/Materials/%s" % (PACK, name))
+        base = mi.get_base_material() if mi else None
+        if base and base.get_editor_property("material_domain") == unreal.MaterialDomain.MD_DEFERRED_DECAL:
+            DECALS.append(mi)
+    log("decal materials usable: %d" % len(DECALS))
+
+
+def decal(x, y, z, yaw, pitch, size_x, size_y, size_z, folder):
+    """size_y/size_z are half extents across the surface, size_x the projection depth."""
+    if not DECALS:
+        return None
+    actor = actor_sub.spawn_actor_from_class(unreal.DecalActor, unreal.Vector(x, y, z), unreal.Rotator(roll=rng.uniform(0, 360), pitch=pitch, yaw=yaw))
+    if actor is None:
+        return None
+    comp = actor.get_editor_property("decal")
+    comp.set_decal_material(rng.choice(DECALS))
+    _soft_set(comp, "decal_size", unreal.Vector(size_x, size_y, size_z))
+    _finish(actor, "Decal_Grime", folder + "/Decals", (), True)
+    return actor
+
+
+def facade_decals(x0, y0, x1, y1, height, folder):
+    """Grime at the foot of the facades (and higher up on tall buildings)."""
+    # The decal box sits outside the wall (projection depth 40 cm, wall face 15 cm from the centre line), so the
+    # grime lands on the outer face only.
+    out = 40.0
+    for (side, yaw) in (("S", 90.0), ("N", -90.0), ("W", 0.0), ("E", 180.0)):
+        if rng.random() > 0.65:
+            continue
+        for level in ([0] + ([1] if height > 800 and rng.random() < 0.5 else [])):
+            z = 140 + level * rng.uniform(300, height - 300)
+            if side in ("S", "N"):
+                x, y = rng.uniform(x0 + 300, x1 - 300), (y0 - out if side == "S" else y1 + out)
+            else:
+                x, y = (x0 - out if side == "W" else x1 + out), rng.uniform(y0 + 300, y1 - 300)
+            decal(x, y, z, yaw, 0.0, out, rng.uniform(150, 260), rng.uniform(100, 170), folder)
+
+
+def street_clutter(x, y, folder="City/Props"):
+    """Small debris that does not block movement much (rubbish, wheels, boxes) plus a ground stain."""
+    for _ in range(rng.randint(2, 4)):
+        prop(rng.choice(["SM_Rubbish_01", "SM_Rubbish_02", "SM_Rubbish_03", "SM_Wheel", "SM_Box_04", "SM_Barrel"]),
+             x + rng.uniform(-500, 500), y + rng.uniform(-500, 500), 0, rng.uniform(0, 360), folder=folder + "/Clutter")
+    decal(x + rng.uniform(-300, 300), y + rng.uniform(-300, 300), 0, rng.uniform(0, 360), -90.0, 60, rng.uniform(200, 400), rng.uniform(200, 400), folder)
+
 
 def car(x, y, yaw, folder="City/Vehicles"):
     """Pack wreck: 6 m long, bonnet ~110 cm, roof ~220 cm (mantle bonnet, then roof)."""
@@ -695,6 +863,8 @@ def street_dressing(cx, cy):
             px = sx + (STREET / 2 - 120 if yaw == 90.0 else off)
             py = sy + (off if yaw == 90.0 else STREET / 2 - 120)
             prop("SM_Electric_Pole_01", px, py, 0, yaw, folder="City/Poles", tags=("NoParkour",))
+        cx_off = rng.uniform(-BLOCK / 3, BLOCK / 3)
+        street_clutter(sx + (rng.uniform(-350, 350) if yaw == 90.0 else cx_off), sy + (cx_off if yaw == 90.0 else rng.uniform(-350, 350)))
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -989,6 +1159,7 @@ def build():
     parent = ensure_triplanar_material()
     M = ensure_material_instances(parent)
     fix_pack_assets()
+    load_decals()
     open_or_create_map()
 
     with unreal.ScopedSlowTask(70, "Building LAST EXIT post-apocalyptic city") as task:

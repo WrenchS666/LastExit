@@ -107,24 +107,29 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 	const FVector Into = -WallNormal2D;
 	const FVector WallPoint(WallHit.ImpactPoint.X, WallHit.ImpactPoint.Y, FeetZ);
 
-	// 2) Find the top surface just behind the wall face.
+	// 2) Find the top surface just behind the wall face. The downward trace must start in free space: above the
+	//    obstacle, or under whatever overhangs it (window lintel, beam, slab). The sweep's impact point can lie on
+	//    the sill or on the lintel, so instead of tracing up from it, step the start down from the top of the band
+	//    until it is outside any geometry; the first surface below that start is the top.
 	const FVector TopProbe = WallPoint + Into * 15.f;
-	FHitResult TopHit;
-	float TopStartZ = BandTop + 50.f;
-	{
-		// Openings (windows, gaps under beams): start the downward trace just under whatever is above the hit,
-		// otherwise it would start inside the lintel and miss the sill.
-		FHitResult CeilingHit;
-		const FVector Up0(TopProbe.X, TopProbe.Y, WallHit.ImpactPoint.Z);
-		if (World->LineTraceSingleByChannel(CeilingHit, Up0, FVector(TopProbe.X, TopProbe.Y, TopStartZ), ECC_Visibility, Params) && !CeilingHit.bStartPenetrating)
-		{
-			TopStartZ = CeilingHit.ImpactPoint.Z - 2.f;
-		}
-	}
-	const FVector TopStart(TopProbe.X, TopProbe.Y, TopStartZ);
 	const FVector TopEnd(TopProbe.X, TopProbe.Y, BandBottom - 5.f);
-	if (!World->LineTraceSingleByChannel(TopHit, TopStart, TopEnd, ECC_Visibility, Params) || TopHit.bStartPenetrating
-		|| TopHit.ImpactNormal.Z < Movement->GetWalkableFloorZ())
+	FHitResult TopHit;
+	bool bTopHit = false;
+	for (float StartZ = BandTop + 50.f; StartZ > BandBottom; StartZ -= 15.f)
+	{
+		FHitResult Probe;
+		if (World->LineTraceSingleByChannel(Probe, FVector(TopProbe.X, TopProbe.Y, StartZ), TopEnd, ECC_Visibility, Params))
+		{
+			if (Probe.bStartPenetrating || Probe.Distance < 0.5f)
+			{
+				continue; // started inside the obstacle or an overhang: try lower
+			}
+			TopHit = Probe;
+			bTopHit = true;
+		}
+		break; // free start: the hit below it (if any) is the top
+	}
+	if (!bTopHit || TopHit.ImpactNormal.Z < Movement->GetWalkableFloorZ())
 	{
 		LE_PARKOUR_REJECT("no walkable top surface");
 	}
