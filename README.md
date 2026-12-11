@@ -16,6 +16,7 @@ Movement beats firepower.
 | Teams (4 × 3, configurable), team spawns, teammate HUD, team messages | implemented |
 | Match phases + helicopter extraction + victory | implemented (graybox helicopter) |
 | Graybox city + movement gym generators | implemented (`Tools/build_graybox.py`, `Tools/build_movement_gym.py`) |
+| Post-apocalyptic parkour city `L_City_PostApo` (400 m, World Partition, Nanite) | implemented (`Tools/build_postapo_city.py`), 2-player playtest done |
 | Pistol, health, downed/revive, zombies, AI companion | not started — see `Docs/DevelopmentRoadmap.md` |
 
 ## Requirements
@@ -32,6 +33,8 @@ Movement beats firepower.
    repository; re-run only to regenerate). `Tools/build_movement_gym.py` builds the `L_MovementGym` test map.
 4. Open `L_City_Graybox`, then **Play**. For multiplayer: Play ▸ *Number of Players* = 2, *Net Mode* = *Play As Listen Server*.
 5. Parkour test map: `L_MovementGym` (one lane per team: barricade, car, block, climbable wall, window, blocked wall).
+6. Post-apocalyptic city: `L_City_PostApo` (400 × 400 m, World Partition, needs the JustBStudios pack in
+   `Content/JustBStudios`). Rebuild with `py "<path-to-project>/Tools/build_postapo_city.py"`; see Docs/Environment.md.
 
 ## Controls
 WASD move · Mouse look · **Space** jump / vault / mantle (also catches ledges mid-air) · **Left Shift** sprint ·
@@ -51,4 +54,4 @@ Docs/              GDD, architecture, multiplayer, movement, AI design, roadmap,
 ## Documentation
 [GDD](Docs/GDD.md) · [Technical architecture](Docs/TechnicalArchitecture.md) ·
 [Multiplayer](Docs/MultiplayerArchitecture.md) · [Movement](Docs/MovementSystem.md) · [AI design](Docs/AI_Design.md) ·
-[Roadmap](Docs/DevelopmentRoadmap.md) · [Third-party assets](Docs/ThirdPartyAssets.md)
+[Roadmap](Docs/DevelopmentRoadmap.md) · [Third-party assets](Docs/ThirdPartyAssets.md) · [Environment](Docs/Environment.md)

@@ -24,6 +24,8 @@ Source/LastExit/
 Tools/build_graybox.py        editor-Python city level + lens material generator
 Tools/build_movement_gym.py   editor-Python movement test map
 Tools/setup_parkour_animation.py  editor-Python: compatible skeletons, root-motion settings, AM_LE_* montages, report
+Tools/inspect_env_pack.py     editor-Python: read-only report of an environment pack (Saved/LE_EnvReport.txt)
+Tools/build_postapo_city.py   editor-Python: L_City_PostApo, triplanar materials, pack collision fixes (Environment.md)
 ```
 
 ## Responsibilities
