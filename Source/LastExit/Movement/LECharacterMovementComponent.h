@@ -11,14 +11,19 @@ class ALECharacter;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FLEOnTraversalEvent, ELETraversalType, Type, float, ObstacleHeight);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FLEOnHardLanding, float, ImpactSpeed);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FLEOnSlideStateChanged, bool, bIsSliding);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FLEOnTraversalFinished);
 
 /**
  * Character movement for LAST EXIT.
  *
- * Sprint and the slide request travel inside the saved-move compressed flags, so they are client-predicted and
- * re-simulated on the server like the built-in crouch/jump. Slide is a custom movement mode (PhysSlide).
- * Vault/mantle/climb use a custom root-motion source (FLERootMotionSource_Traversal, a waypoint path), which the
- * character movement component predicts, replicates and reconciles like the engine's own sources. No teleporting: the capsule is swept along the path.
+ * Gameplay decisions (when to sprint, slide, vault...) live in the GAS abilities (Source/LastExit/Abilities).
+ * This component only provides the network-predicted movement primitives those abilities drive:
+ *  - Sprint and slide requests travel inside the saved-move compressed flags (FLAG_Custom_0 / FLAG_Custom_1), so they
+ *    are client-predicted and re-simulated on the server like the built-in crouch/jump. Slide is a custom mode (PhysSlide).
+ *  - Montage traversal (BeginMontageTraversal): Flying mode + animation root motion warped by UMotionWarpingComponent.
+ *    While a predicted traversal is pending on the server, a short grace window avoids correcting the client.
+ *  - Legacy traversal (StartTraversal): a custom root-motion source path, used when no montage is available.
  */
 UCLASS()
 class LASTEXIT_API ULECharacterMovementComponent : public UCharacterMovementComponent
@@ -88,12 +93,69 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "LastExit|Movement")
 	FLEOnHardLanding OnHardLanding;
 
+	/** Fires when the slide movement mode starts or ends (not during client replays). */
+	UPROPERTY(BlueprintAssignable, Category = "LastExit|Movement")
+	FLEOnSlideStateChanged OnSlideStateChanged;
+
+	/** Fires when a legacy (root-motion-source) traversal finishes. */
+	UPROPERTY(BlueprintAssignable, Category = "LastExit|Movement")
+	FLEOnTraversalFinished OnTraversalFinished;
+
+	/** Seconds the server tolerates a client that reports a predicted traversal (Flying) before the server's ability starts. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Network")
+	float TraversalPredictionGraceTime = 0.6f;
+
+	/** Longest time a deferred server traversal end waits for the client's moves. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Traversal|Network")
+	float MaxDeferredEndTime = 0.75f;
+
+	/**
+	 * Server: for this long after a remote client's traversal ends, small differences (velocity left over from root
+	 * motion, the switch happening part-way through a move) are settled in the client's favour instead of corrected.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Traversal|Network")
+	float TraversalSettleTime = 0.3f;
+
+	/** Largest per-move difference accepted during the settle window. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Traversal|Network")
+	float TraversalSettleTolerance = 35.f;
+
+	/**
+	 * Forward speed a traversal hands back to normal movement (vault family / mantle and climb). Both the client and
+	 * the server set exactly this value when the traversal ends, so the two simulations continue from the same state.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Traversal")
+	float TraversalExitSpeedVault = 350.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Traversal")
+	float TraversalExitSpeedClimb = 150.f;
+
+	/**
+	 * Server, during a remote client's montage traversal: the client's position is accepted (no correction) while it
+	 * stays within this distance of the straight path from the traversal start to its end point.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Traversal|Network")
+	float TraversalPathTolerance = 200.f;
+
 	// ---------- Queries / input ----------
 	UFUNCTION(BlueprintCallable, Category = "LastExit|Movement")
 	void SetSprintInput(bool bInWantsToSprint) { bWantsToSprint = bInWantsToSprint; }
 
 	UFUNCTION(BlueprintPure, Category = "LastExit|Movement")
 	bool WantsToSprint() const { return bWantsToSprint; }
+
+	/** Slide request (set by GA_Slide on the owning client; replicated through saved moves). */
+	UFUNCTION(BlueprintCallable, Category = "LastExit|Movement")
+	void SetSlideInput(bool bInWantsToSlide) { bWantsToSlide = bInWantsToSlide; }
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Movement")
+	bool WantsToSlide() const { return bWantsToSlide; }
+
+	/** True when a slide could start now. SpeedTolerance (0..1) relaxes the speed check (server validation). */
+	bool CanStartSlide(float SpeedTolerance = 1.f) const;
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Movement")
+	float GetLandingRecoveryRemaining() const { return LandingRecoveryRemaining; }
 
 	/** True when sprint input is held and the sprint speed is actually being applied. */
 	UFUNCTION(BlueprintPure, Category = "LastExit|Movement")
@@ -104,6 +166,14 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "LastExit|Movement")
 	bool IsTraversing() const { return ActiveTraversalType != ELETraversalType::None; }
+	bool IsMontageTraversing() const { return bMontageTraversal; }
+
+	/**
+	 * Server, remote clients: the traversal ability ended (usually the client's predicted EndAbility arriving) before
+	 * the client's moves left the traversal. Keep trusting the client along the traversal path until its moves report
+	 * the end, or MaxDeferredEndTime passes.
+	 */
+	void DeferServerTraversalEnd();
 
 	UFUNCTION(BlueprintPure, Category = "LastExit|Movement")
 	ELETraversalType GetActiveTraversalType() const { return ActiveTraversalType; }
@@ -116,8 +186,31 @@ public:
 
 	bool IsCustomMovementMode(ELECustomMovementMode Mode) const;
 
-	/** Starts a traversal along the path in Data using a root-motion source. Call on owning client and server. */
+	/** Legacy: starts a traversal along the path in Data using a root-motion source. Call on owning client and server. */
 	bool StartTraversal(const FLETraversalData& Data, float Duration, float RiseFraction);
+
+	/**
+	 * Montage traversal: switches to Flying so animation root motion (warped by motion warping) moves the capsule,
+	 * ignores collision with the obstacle being crossed, and on the server stops correcting the owning client until it ends.
+	 */
+	void BeginMontageTraversal(const FLETraversalData& Data, const class UAnimMontage* Montage, float ExitTime, bool bEndInFalling, float ClientStartTimeStamp = -1.f);
+
+	/**
+	 * Server, remote clients only: run Start when the server simulates the first of the client's moves made after
+	 * ClientTimeStamp (the move on which the client started its predicted traversal). The ability activation RPC and
+	 * the movement RPCs travel separately; this lines the server's traversal up with the client's move stream.
+	 */
+	void SetPendingServerTraversal(float ClientTimeStamp, TFunction<void()>&& Start);
+	void ClearPendingServerTraversal();
+
+	/** Ends a montage traversal. bFall = leave in Falling (vaults) instead of Walking. */
+	void EndMontageTraversal(bool bFall, bool bSettle = false);
+
+	bool IsMontageTraversal() const { return bMontageTraversal; }
+
+	/** Server corrections received by this (owning) client since spawn. Test/diagnostic counter. */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Network")
+	int32 GetClientCorrectionCount() const { return ClientCorrectionCount; }
 
 	// ---------- UCharacterMovementComponent ----------
 	virtual float GetMaxSpeed() const override;
@@ -134,6 +227,12 @@ protected:
 	virtual void ProcessLanded(const FHitResult& Hit, float RemainingTime, int32 Iterations) override;
 	virtual void HandleImpact(const FHitResult& Hit, float TimeSlice = 0.f, const FVector& MoveDelta = FVector::ZeroVector) override;
 	virtual void OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity) override;
+	using Super::ServerExceedsAllowablePositionError;
+	using Super::OnClientCorrectionReceived;
+	virtual void ServerMove_PerformMovement(const FCharacterNetworkMoveData& MoveData) override;
+	virtual void MoveAutonomous(float ClientTimeStamp, float DeltaTime, uint8 CompressedFlags, const FVector& NewAccel) override;
+	virtual void OnClientCorrectionReceived(class FNetworkPredictionData_Client_Character& ClientData, float TimeStamp, FVector NewLocation, FVector NewVelocity, FMovementBaseInterfaceData* NewMovementBaseInterfaceData, FName NewBaseBoneName, bool bHasBase, bool bBaseRelativePosition, uint8 ServerMovementMode, FVector ServerGravityDirection) override;
+	virtual bool ServerExceedsAllowablePositionError(float ClientTimeStamp, float DeltaTime, const FVector& Accel, const FVector& ClientWorldLocation, const FVector& RelativeClientLocation, FMovementBaseInterfaceData* ClientMovementBaseInterfaceData, FName ClientBaseBoneName, uint8 ClientMovementMode) override;
 
 private:
 	void EnterSlide();
@@ -141,9 +240,24 @@ private:
 	void PhysSlide(float DeltaTime, int32 Iterations);
 	bool FindSlideSurface(FHitResult& OutHit) const;
 	void FinishTraversal();
+	bool IsInTraversalGrace(uint8 ClientMovementMode);
 
 	/** Input state carried in saved moves (FLAG_Custom_0). */
 	bool bWantsToSprint = false;
+
+	/** Input state carried in saved moves (FLAG_Custom_1). */
+	bool bWantsToSlide = false;
+
+	bool bMontageTraversal = false;
+	bool bTraversalEndInFalling = false;
+	float TraversalClientStartTimeStamp = -1.f;
+	float PendingServerTraversalTimeStamp = -1.f;
+	TFunction<void()> PendingServerTraversalStart;
+	float TraversalExitTime = 0.f;
+	TWeakObjectPtr<const class UAnimMontage> TraversalMontage;
+	int32 ClientCorrectionCount = 0;
+	TWeakObjectPtr<AActor> TraversalObstacle;
+	double TraversalGraceStartTime = -1.0;
 
 	float SlideCooldownRemaining = 0.f;
 	float LandingRecoveryRemaining = 0.f;
@@ -152,4 +266,10 @@ private:
 	ELETraversalType ActiveTraversalType = ELETraversalType::None;
 	uint16 TraversalRootMotionId = 0;
 	FVector TraversalEndLocation = FVector::ZeroVector;
+	FVector TraversalStartLocation = FVector::ZeroVector;
+	double DeferredEndStartTime = -1.0;
+	double TraversalSettleEndTime = -1.0;
+	bool bEndTraversalAfterMove = false;
+	bool bEndTraversalAfterMoveFall = false;
+	bool IsClientTraversalPositionPlausible(const FVector& ClientWorldLocation) const;
 };

@@ -37,17 +37,33 @@ enum class ELECustomMovementMode : uint8
 	Traversal = 2
 };
 
-/** Which traversal action an obstacle supports. Chosen from obstacle height and depth. */
+/** Which traversal action an obstacle supports. Chosen from obstacle height, depth and the space around it. */
 UENUM(BlueprintType)
 enum class ELETraversalType : uint8
 {
 	None,
+	/** Thin obstacle 95-125 cm: hands-on vault over it. */
 	Vault,
+	/** Onto the top of an obstacle (up to MantleMaxHeight). */
 	Mantle,
-	Climb
+	/** Tall structure tagged Climbable (up to ClimbMaxHeight). */
+	Climb,
+	/** Thin obstacle 45-95 cm: hurdle over it without stopping. */
+	LowVault,
+	/** Thin obstacle 125-160 cm: vault with a higher arc. */
+	HighVault
 };
 
-/** Result of an obstacle scan. Also sent client -> server so the server can validate it. */
+/** Animation speed bucket used to pick traversal montages (stand / walk / run variants). */
+UENUM(BlueprintType)
+enum class ELETraversalSpeed : uint8
+{
+	Stand,
+	Walk,
+	Run
+};
+
+/** Result of an obstacle scan. Also sent client -> server (inside GAS target data) so the server can validate it. */
 USTRUCT(BlueprintType)
 struct FLETraversalData
 {
@@ -56,11 +72,11 @@ struct FLETraversalData
 	UPROPERTY(BlueprintReadOnly, Category = "Traversal")
 	ELETraversalType Type = ELETraversalType::None;
 
-	/** Capsule-centre position at the top of the rise (above the ledge, still on the near side). */
+	/** Capsule-centre position at the top of the rise (above the ledge, still on the near side). Legacy path only. */
 	UPROPERTY(BlueprintReadOnly, Category = "Traversal")
 	FVector_NetQuantize10 RiseLocation = FVector::ZeroVector;
 
-	/** Capsule-centre position above the far edge of the obstacle (vault only; equals RiseLocation for mantle/climb). */
+	/** Capsule-centre position above the far edge of the obstacle (vaults; equals RiseLocation for mantle/climb). */
 	UPROPERTY(BlueprintReadOnly, Category = "Traversal")
 	FVector_NetQuantize10 CrossLocation = FVector::ZeroVector;
 
@@ -68,9 +84,38 @@ struct FLETraversalData
 	UPROPERTY(BlueprintReadOnly, Category = "Traversal")
 	FVector_NetQuantize10 EndLocation = FVector::ZeroVector;
 
+	/** Top edge of the near face (motion-warping target "FrontLedge"). */
+	UPROPERTY(BlueprintReadOnly, Category = "Traversal")
+	FVector_NetQuantize10 FrontLedgeLocation = FVector::ZeroVector;
+
+	/** Horizontal normal of the near face (points back towards the character). */
+	UPROPERTY(BlueprintReadOnly, Category = "Traversal")
+	FVector_NetQuantizeNormal FrontLedgeNormal = FVector::ZeroVector;
+
+	/** Top edge of the far face (motion-warping target "BackLedge"; vaults only). */
+	UPROPERTY(BlueprintReadOnly, Category = "Traversal")
+	FVector_NetQuantize10 BackLedgeLocation = FVector::ZeroVector;
+
+	/** Ground point where a vault lands (motion-warping target "BackFloor"; vaults only). */
+	UPROPERTY(BlueprintReadOnly, Category = "Traversal")
+	FVector_NetQuantize10 BackFloorLocation = FVector::ZeroVector;
+
 	/** Obstacle height above the character's feet, in cm. */
 	UPROPERTY(BlueprintReadOnly, Category = "Traversal")
 	float ObstacleHeight = 0.f;
 
+	/** Obstacle depth between front and back ledge, in cm (0 when unknown / mantle). */
+	UPROPERTY(BlueprintReadOnly, Category = "Traversal")
+	float ObstacleDepth = 0.f;
+
+	/** Actor being traversed. Local only: each machine fills it from its own scan; never sent over the network. */
+	UPROPERTY(Transient, NotReplicated)
+	TWeakObjectPtr<AActor> ObstacleActor;
+
 	bool IsValid() const { return Type != ELETraversalType::None; }
+
+	bool IsVaultFamily() const
+	{
+		return Type == ELETraversalType::Vault || Type == ELETraversalType::LowVault || Type == ELETraversalType::HighVault;
+	}
 };

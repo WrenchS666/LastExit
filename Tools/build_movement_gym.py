@@ -8,11 +8,11 @@ and facing +X, with the standard traversal obstacles in order. Hold Sprint + For
 obstacle should be traversed automatically (sprint auto-traversal), or press Jump in front of each one.
 
 Lane obstacles (distance from spawn -> expected action):
-   4 m  barricade 90 cm, 60 deep            -> Vault
-  10 m  car (body 110 cm, cabin 160 cm)     -> Vault (path clears the cabin)
-  17 m  block 180 cm, 300 deep              -> Mantle
+   4 m  barricade 90 cm, 60 deep            -> LowVault (hurdle)
+  10 m  car (body 110 cm, cabin 160 cm, 190 deep) -> Mantle (deeper than VaultMaxDepth), run across, drop
+  17 m  block 180 cm, 300 deep              -> Mantle (2.5 m climb-up animation above 150 cm)
   24 m  wall 290 cm, 300 deep, "Climbable"  -> Climb
-  31 m  wall with window (sill 90, 230 high)-> Vault through the window
+  31 m  wall with window (sill 90, 230 high)-> LowVault through the window
   38 m  plain wall 400 cm                   -> nothing (blocked; not climbable)
 Only actors tagged LE_Generated are replaced when the script is run again.
 """
@@ -81,7 +81,8 @@ def lane(team, y):
     x = x0 + 3800
     box_minmax("Wall_400_Blocked", x, y - w, 0, x + 300, y + w, 400, M_WALL, f)
     # Lane separators (tall, NoParkour) so players stay in their lane.
-    box_minmax("Lane_Divider", x0 - 200, y + 290, 0, x0 + 4300, y + 310, 450, M_WALL, f, tags=("NoParkour",))
+    # Low divider: keeps lanes separate but lets players watch each other's traversal animations.
+    box_minmax("Lane_Divider", x0 - 200, y + 290, 0, x0 + 4300, y + 310, 80, M_WALL, f, tags=("NoParkour",))
 
 
 def build():

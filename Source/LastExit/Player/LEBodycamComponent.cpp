@@ -7,6 +7,12 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Movement/LECharacterMovementComponent.h"
+#include "Animation/AnimInstance.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/World.h"
+#include "Abilities/Core/LEGameplayTags.h"
+#include "AbilitySystemComponent.h"
+#include "AbilitySystemGlobals.h"
 
 ULEBodycamComponent::ULEBodycamComponent()
 {
@@ -94,6 +100,44 @@ void ULEBodycamComponent::AddTraversalJolt(float Strength)
 	JoltPitch += Strength;
 }
 
+FVector ULEBodycamComponent::ComputeHeadOffset(const ACharacter& Character, float DeltaTime)
+{
+	if (!Body || Body->GetBoneIndex(HeadBoneName) == INDEX_NONE)
+	{
+		return FVector::ZeroVector;
+	}
+
+	const ULECharacterMovementComponent* Move = Cast<ULECharacterMovementComponent>(Character.GetCharacterMovement());
+	const UAbilitySystemComponent* ASC = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(&Character);
+	const bool bTraversing = Move && Move->IsTraversing();
+	const bool bLandingReaction = ASC && (ASC->HasMatchingGameplayTag(LETags::State_Movement_Landing) || ASC->HasMatchingGameplayTag(LETags::State_Movement_Recovering));
+	const float TargetWeight = bTraversing ? TraversalHeadWeight : (bLandingReaction ? LandingHeadWeight : 0.f);
+	HeadWeight = FMath::FInterpTo(HeadWeight, TargetWeight, DeltaTime, HeadWeightBlendSpeed);
+
+	// Head position in mesh space (stable across crouch capsule changes, which move the mesh with the feet).
+	const FVector HeadWorld = Body->GetBoneLocation(HeadBoneName, EBoneSpaces::WorldSpace);
+	const FVector HeadMesh = Body->GetComponentTransform().InverseTransformPosition(HeadWorld);
+
+	// While moving normally, learn the head's rest position slowly; traversal offsets are measured against it.
+	if (!bHasHeadRest)
+	{
+		HeadRestMeshSpace = HeadMesh;
+		bHasHeadRest = true;
+	}
+	if (TargetWeight <= 0.f && HeadWeight < 0.05f)
+	{
+		HeadRestMeshSpace = FMath::VInterpTo(HeadRestMeshSpace, HeadMesh, DeltaTime, 3.f);
+	}
+	if (HeadWeight <= KINDA_SMALL_NUMBER)
+	{
+		return FVector::ZeroVector;
+	}
+
+	const FVector DeltaWorld = Body->GetComponentTransform().TransformVector(HeadMesh - HeadRestMeshSpace);
+	const FVector DeltaActor = Character.GetActorTransform().InverseTransformVector(DeltaWorld);
+	return (DeltaActor * HeadWeight * MotionIntensity).GetClampedToMaxSize(MaxHeadOffset);
+}
+
 void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
@@ -141,7 +185,27 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 
 	// ---- Eye height (crouch / slide) ----
 	CurrentEyeHeight = FMath::FInterpTo(CurrentEyeHeight, TargetEyeHeight, DeltaTime, EyeHeightInterpSpeed);
-	Camera->SetRelativeLocation(FVector(CameraBaseLocation.X, CameraBaseLocation.Y, CurrentEyeHeight));
+	SlideDrop = FMath::FInterpTo(SlideDrop, bSliding ? SlideExtraDrop : 0.f, DeltaTime, 8.f);
+
+	// ---- Body motion: during traversal the camera follows the animated head (hands-on-ledge dip, pull-up, roll) ----
+	const FVector HeadOffset = ComputeHeadOffset(*Character, DeltaTime);
+	FVector CameraLocation(CameraBaseLocation.X, CameraBaseLocation.Y, CurrentEyeHeight - SlideDrop);
+	CameraLocation += HeadOffset;
+
+	// Keep the lens out of walls when the body pushes it forward.
+	if (HeadOffset.SizeSquared() > 1.f && GetWorld())
+	{
+		const FTransform ActorTransform = Character->GetActorTransform();
+		const FVector SafeOrigin = ActorTransform.TransformPosition(FVector(0.f, 0.f, CurrentEyeHeight * 0.5f));
+		const FVector Desired = ActorTransform.TransformPosition(CameraLocation);
+		FHitResult Hit;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(LEBodycamClip), false, Character);
+		if (GetWorld()->SweepSingleByChannel(Hit, SafeOrigin, Desired, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(CameraCollisionRadius), Params))
+		{
+			CameraLocation = ActorTransform.InverseTransformPosition(Hit.Location);
+		}
+	}
+	Camera->SetRelativeLocation(CameraLocation);
 
 	const float K = MotionIntensity;
 	const FVector OffsetLocation(0.f, BobY * K, (BobZ + LandingOffset) * K);

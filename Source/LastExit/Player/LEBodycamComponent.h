@@ -10,6 +10,7 @@ class UCameraComponent;
 class USceneComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
+class USkeletalMeshComponent;
 
 /**
  * Purely cosmetic. Runs only on the locally controlled pawn and never touches replicated movement:
@@ -116,7 +117,37 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Motion")
 	float EyeHeightInterpSpeed = 12.f;
 
+	// ---- Body-driven camera (the camera follows the animated head during vaults, mantles, climbs, rolls) ----
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body")
+	FName HeadBoneName = TEXT("head");
+
+	/** How much of the head's animated motion reaches the camera during traversal / recovery montages (0..1). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body", meta = (ClampMin = "0", ClampMax = "1"))
+	float TraversalHeadWeight = 0.75f;
+
+	/** Same, while a landing reaction plays. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body", meta = (ClampMin = "0", ClampMax = "1"))
+	float LandingHeadWeight = 0.45f;
+
+	/** Clamp for the head-driven offset (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body")
+	float MaxHeadOffset = 55.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body")
+	float HeadWeightBlendSpeed = 7.f;
+
+	/** Extra camera drop while sliding (on top of the crouched eye height), cm. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Motion")
+	float SlideExtraDrop = 8.f;
+
+	/** Sphere radius used to keep the camera out of walls when body motion pushes it forward. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body")
+	float CameraCollisionRadius = 10.f;
+
 	void Initialise(UCameraComponent* InCamera, USceneComponent* InArms);
+
+	/** Full-body mesh whose head bone drives the camera during traversal. */
+	void SetBodyMesh(USkeletalMeshComponent* InBody) { Body = InBody; }
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
@@ -133,6 +164,16 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> LensMID;
 
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> Body;
+
+	FVector HeadRestMeshSpace = FVector::ZeroVector;
+	bool bHasHeadRest = false;
+	float HeadWeight = 0.f;
+	float SlideDrop = 0.f;
+
+	/** Head-driven offset in actor space (cm). */
+	FVector ComputeHeadOffset(const class ACharacter& Character, float DeltaTime);
 	FVector CameraBaseLocation = FVector::ZeroVector;
 	float CurrentEyeHeight = 0.f;
 	float TargetEyeHeight = 0.f;

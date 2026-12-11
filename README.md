@@ -10,8 +10,9 @@ Movement beats firepower.
 | System | Status |
 |---|---|
 | Bodycam first-person character (lens, bob, sway, landing kick, comfort slider) | implemented |
-| Sprint / crouch / slide / jump / hard landing (network-predicted) | implemented |
-| Vault / mantle / climb (Jump or sprint into it), server-validated | implemented, tested on a 2-player listen server |
+| Movement on the **Gameplay Ability System**: sprint, jump, crouch, slide, low/high vault, mantle, climb, landing, fall recovery | implemented, tested on a 2-player listen server (120 ms lag, 0 corrections) |
+| Traversal animation: Epic Game Animation Sample montages + motion warping, distance matching | implemented (third-person body; no first-person arms yet) |
+| Health / stamina attributes, stamina cost, fall damage (gameplay effects) | implemented |
 | Teams (4 × 3, configurable), team spawns, teammate HUD, team messages | implemented |
 | Match phases + helicopter extraction + victory | implemented (graybox helicopter) |
 | Graybox city + movement gym generators | implemented (`Tools/build_graybox.py`, `Tools/build_movement_gym.py`) |
@@ -30,18 +31,20 @@ Movement beats firepower.
    This creates `/Game/LastExit/Maps/L_City_Graybox` and the bodycam lens material (both are already in the
    repository; re-run only to regenerate). `Tools/build_movement_gym.py` builds the `L_MovementGym` test map.
 4. Open `L_City_Graybox`, then **Play**. For multiplayer: Play ▸ *Number of Players* = 2, *Net Mode* = *Play As Listen Server*.
+5. Parkour test map: `L_MovementGym` (one lane per team: barricade, car, block, climbable wall, window, blocked wall).
 
 ## Controls
 WASD move · Mouse look · **Space** jump / vault / mantle (also catches ledges mid-air) · **Left Shift** sprint ·
 **Left Ctrl / C** crouch (slide when running) · sprinting into a low obstacle vaults it automatically ·
-`~` then `TeamSay <text>` for team chat · `le.ParkourDebug 1` shows parkour scans.
+`~` then `TeamSay <text>` for team chat · `le.ParkourDebug 1` shows parkour scans · `le.AbilityDebug 1` logs
+ability activation · `le.NetDebug 1` logs network corrections · test commands `le.Test.*` (see Docs/MovementSystem.md).
 
 ## Repository layout
 ```
-Source/LastExit/   C++ (Core, Player, Movement, Match, UI)
+Source/LastExit/   C++ (Core, Abilities, Animation, Player, Movement, Match, UI)
 Config/            Engine/game/input settings (match rules in DefaultGame.ini)
 Content/           Epic template mannequins + prototyping materials, generated map
-Tools/             Editor Python (graybox city builder)
+Tools/             Editor Python (graybox city, movement gym, parkour animation setup)
 Docs/              GDD, architecture, multiplayer, movement, AI design, roadmap, asset licences
 ```
 

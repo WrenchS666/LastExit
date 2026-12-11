@@ -9,6 +9,8 @@
 #include "Match/LEExtractionZone.h"
 #include "Movement/LECharacterMovementComponent.h"
 #include "Player/LECharacter.h"
+#include "AbilitySystemComponent.h"
+#include "Abilities/Core/LEAttributeSet.h"
 
 ALEHUD::ALEHUD()
 {
@@ -150,6 +152,26 @@ void ALEHUD::DrawHUD()
 				}
 				DrawText(FString::Printf(TEXT("%s  %.0f cm/s"), *State, Character->GetVelocity().Size2D()),
 					FLinearColor(1.f, 1.f, 1.f, 0.7f), 24.f, H - 40.f, Small);
+
+				// GAS state: attributes and active movement tags.
+				if (const UAbilitySystemComponent* ASC = Character->GetAbilitySystemComponent())
+				{
+					FGameplayTagContainer Owned;
+					ASC->GetOwnedGameplayTags(Owned);
+					FString StateText;
+					for (const FGameplayTag& Tag : Owned)
+					{
+						FString Name = Tag.ToString();
+						if (Name.StartsWith(TEXT("State.")))
+						{
+							Name.RightChopInline(6);
+							StateText += Name + TEXT(" ");
+						}
+					}
+					DrawText(FString::Printf(TEXT("HP %.0f  STA %.0f  %s"), ASC->GetNumericAttribute(ULEAttributeSet::GetHealthAttribute()),
+						ASC->GetNumericAttribute(ULEAttributeSet::GetStaminaAttribute()), *StateText),
+						FLinearColor(0.8f, 0.95f, 1.f, 0.7f), 24.f, H - 62.f, Small);
+				}
 			}
 		}
 	}

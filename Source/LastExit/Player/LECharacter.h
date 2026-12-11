@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "GenericTeamAgentInterface.h"
+#include "AbilitySystemInterface.h"
 #include "Core/LETypes.h"
 #include "LECharacter.generated.h"
 
@@ -18,17 +19,24 @@ class ULEBodycamComponent;
 class ULEParkourComponent;
 class ULECharacterMovementComponent;
 class ALEPlayerState;
+class UMotionWarpingComponent;
+class ULEAbilitySystemComponent;
+class ULEGameplayAbility;
+class UGameplayEffect;
 struct FInputActionValue;
 
 /**
- * Player character. Replicated movement comes from ULECharacterMovementComponent (sprint/slide/traversal),
- * obstacle logic from ULEParkourComponent, and purely local camera feel from ULEBodycamComponent.
+ * Player character (the GAS avatar; the ability system component lives on ALEPlayerState).
+ * Movement abilities (sprint, jump, crouch, slide, vault/mantle/climb, landing) are Gameplay Abilities granted once
+ * per player state; the network-predicted movement primitives they drive are in ULECharacterMovementComponent,
+ * obstacle detection in ULEParkourComponent, animation alignment in UMotionWarpingComponent, and purely local
+ * camera feel in ULEBodycamComponent.
  *
  * Input actions are created at runtime with sensible keyboard/mouse defaults, so the project plays
  * without any input assets. Assign InputAction / MappingContext assets in a Blueprint child to override.
  */
 UCLASS()
-class LASTEXIT_API ALECharacter : public ACharacter, public IGenericTeamAgentInterface
+class LASTEXIT_API ALECharacter : public ACharacter, public IGenericTeamAgentInterface, public IAbilitySystemInterface
 {
 	GENERATED_BODY()
 
@@ -47,6 +55,24 @@ public:
 	UFUNCTION(BlueprintPure, Category = "LastExit|Character")
 	UCameraComponent* GetCamera() const { return Camera; }
 
+	UFUNCTION(BlueprintPure, Category = "LastExit|Character")
+	UMotionWarpingComponent* GetMotionWarping() const { return MotionWarping; }
+
+	// IAbilitySystemInterface: the player state's ASC.
+	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
+	ULEAbilitySystemComponent* GetLEAbilitySystem() const;
+
+	/**
+	 * Test driver (development builds): presses an input exactly like the player would.
+	 * Action: Jump, Sprint, Crouch. HoldTime <= 0 presses only; otherwise releases after HoldTime seconds.
+	 * Used by the le.Test.* console commands for repeatable multiplayer tests (PIE clients share the process).
+	 */
+	void DebugPressInput(FName Action, float HoldTime);
+	void DebugReleaseInput(FName Action);
+
+	/** True while the sprint key is held (used to resume sprinting after a slide). */
+	bool IsSprintInputHeld() const { return bSprintInputHeld; }
+
 	/** Team id from the player state, or 255 when unassigned. */
 	UFUNCTION(BlueprintPure, Category = "LastExit|Team")
 	uint8 GetTeamId() const;
@@ -55,6 +81,11 @@ public:
 	virtual FGenericTeamId GetGenericTeamId() const override;
 
 	virtual void PostInitializeComponents() override;
+	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
+	virtual void PossessedBy(AController* NewController) override;
+	virtual void UnPossessed() override;
+	virtual void OnRep_PlayerState() override;
 	virtual void PawnClientRestart() override;
 	virtual void Landed(const FHitResult& Hit) override;
 	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
@@ -77,6 +108,28 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<ULEParkourComponent> Parkour;
+
+	/** Aligns traversal montages with obstacle geometry. Replicated so simulated proxies get the same warp targets. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+	TObjectPtr<UMotionWarpingComponent> MotionWarping;
+
+	// ---------- Abilities ----------
+	/** Granted once per player state, in this order (slide before crouch: same input, slide wins when possible). */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Abilities")
+	TArray<TSubclassOf<ULEGameplayAbility>> DefaultAbilities;
+
+	/** Applied once per player state when abilities are granted (stamina regeneration). */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Abilities")
+	TArray<TSubclassOf<UGameplayEffect>> DefaultEffects;
+
+	// ---------- Animation ----------
+	/** Ground speed at which the locomotion blend space plays its fastest (run) cycle unscaled. */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Animation")
+	float LocomotionRunAnimSpeed = 500.f;
+
+	/** Max play-rate boost of the run cycle while sprinting (keeps feet from sliding at 720 cm/s). */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Animation")
+	float MaxSprintAnimRate = 1.4f;
 
 	// ---------- Camera ----------
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LastExit|Camera")
@@ -136,4 +189,16 @@ protected:
 private:
 	void EnsureDefaultInput();
 	void ApplyDefaultVisuals();
+	void InitAbilitySystem();
+	void UpdateLocomotionPlayRate(float DeltaSeconds);
+	void ApplyFallDamage(float ImpactSpeed);
+
+	bool bSprintInputHeld = false;
+	bool bTestAutoSprinting = false;
+	void UpdateTestDriver();
+	float CurrentAnimRate = 1.f;
+
+	/** Keeps the movement montages loaded (loaded once at BeginPlay, never per action). */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UObject>> PreloadedAnimations;
 };

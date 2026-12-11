@@ -2,10 +2,21 @@
 
 #include "GameFramework/Pawn.h"
 #include "Net/UnrealNetwork.h"
+#include "Abilities/Core/LEAbilitySystemComponent.h"
+#include "Abilities/Core/LEAttributeSet.h"
 
 ALEPlayerState::ALEPlayerState()
 {
-	SetNetUpdateFrequency(10.f);
+	// The ASC lives here, so ability/montage/tag replication runs at the player state's rate: keep it high.
+	SetNetUpdateFrequency(100.f);
+
+	AbilitySystem = CreateDefaultSubobject<ULEAbilitySystemComponent>(TEXT("AbilitySystem"));
+	AttributeSet = CreateDefaultSubobject<ULEAttributeSet>(TEXT("AttributeSet"));
+}
+
+UAbilitySystemComponent* ALEPlayerState::GetAbilitySystemComponent() const
+{
+	return AbilitySystem;
 }
 
 void ALEPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const

@@ -8,6 +8,13 @@
 #include "HAL/IConsoleManager.h"
 #include "TimerManager.h"
 #include "Net/UnrealNetwork.h"
+#include "AbilitySystemComponent.h"
+#include "AbilitySystemGlobals.h"
+#include "Abilities/Core/LETraversalTargetData.h"
+#include "Abilities/Traversal/LETraversalAbilities.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/LETraversalAnimSet.h"
+#include "Animation/LETraversalWarping.h"
 
 static TAutoConsoleVariable<int32> CVarParkourDebug(
 	TEXT("le.ParkourDebug"), 0,
@@ -48,7 +55,7 @@ bool ULEParkourComponent::IsCapsuleFree(const FVector& Location, float Radius, f
 		FCollisionShape::MakeCapsule(Radius, HalfHeight), Params);
 }
 
-FLETraversalData ULEParkourComponent::ScanForTraversal() const
+FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach) const
 {
 	FLETraversalData Result;
 	if (!OwnerCharacter || !Movement || !GetWorld())
@@ -80,7 +87,7 @@ FLETraversalData ULEParkourComponent::ScanForTraversal() const
 	const float SweepHalfHeight = FMath::Max(10.f, (BandTop - BandBottom) * 0.5f);
 	const FVector SweepCentre(Location.X, Location.Y, (BandBottom + BandTop) * 0.5f);
 	FHitResult WallHit;
-	if (!World->SweepSingleByChannel(WallHit, SweepCentre, SweepCentre + Forward * ReachDistance, FQuat::Identity,
+	if (!World->SweepSingleByChannel(WallHit, SweepCentre, SweepCentre + Forward * (ReachDistance + FMath::Max(0.f, ExtraReach)), FQuat::Identity,
 		ECC_Visibility, FCollisionShape::MakeCapsule(12.f, SweepHalfHeight), Params) || WallHit.bStartPenetrating)
 	{
 		LE_PARKOUR_REJECT("no obstacle within reach");
@@ -91,7 +98,7 @@ FLETraversalData ULEParkourComponent::ScanForTraversal() const
 	{
 		LE_PARKOUR_REJECT("not facing the obstacle (angle > 60 deg)");
 	}
-	const AActor* HitActor = WallHit.GetActor();
+	AActor* HitActor = WallHit.GetActor();
 	if (!HitActor || HitActor->ActorHasTag(NoParkourTag) || Cast<APawn>(HitActor))
 	{
 		LE_PARKOUR_REJECT("obstacle is a pawn or tagged NoParkour");
@@ -103,7 +110,18 @@ FLETraversalData ULEParkourComponent::ScanForTraversal() const
 	// 2) Find the top surface just behind the wall face.
 	const FVector TopProbe = WallPoint + Into * 15.f;
 	FHitResult TopHit;
-	const FVector TopStart(TopProbe.X, TopProbe.Y, BandTop + 50.f);
+	float TopStartZ = BandTop + 50.f;
+	{
+		// Openings (windows, gaps under beams): start the downward trace just under whatever is above the hit,
+		// otherwise it would start inside the lintel and miss the sill.
+		FHitResult CeilingHit;
+		const FVector Up0(TopProbe.X, TopProbe.Y, WallHit.ImpactPoint.Z);
+		if (World->LineTraceSingleByChannel(CeilingHit, Up0, FVector(TopProbe.X, TopProbe.Y, TopStartZ), ECC_Visibility, Params) && !CeilingHit.bStartPenetrating)
+		{
+			TopStartZ = CeilingHit.ImpactPoint.Z - 2.f;
+		}
+	}
+	const FVector TopStart(TopProbe.X, TopProbe.Y, TopStartZ);
 	const FVector TopEnd(TopProbe.X, TopProbe.Y, BandBottom - 5.f);
 	if (!World->LineTraceSingleByChannel(TopHit, TopStart, TopEnd, ECC_Visibility, Params) || TopHit.bStartPenetrating
 		|| TopHit.ImpactNormal.Z < Movement->GetWalkableFloorZ())
@@ -124,18 +142,22 @@ FLETraversalData ULEParkourComponent::ScanForTraversal() const
 		LE_PARKOUR_REJECT("too tall to mantle and not tagged Climbable");
 	}
 
+	// Ledge on the near face, shared by every traversal type (motion-warping "FrontLedge").
+	const FVector FrontLedge(WallHit.ImpactPoint.X, WallHit.ImpactPoint.Y, TopZ);
+
 	const float WallDistance = FVector::Dist2D(Location, WallPoint);
 	const float RiseHalfHeight = StandingHalfHeight;
 	const FVector RiseXY = FVector(Location.X, Location.Y, 0.f) + Into * FMath::Max(0.f, WallDistance - Radius - 3.f);
 	const FVector Rise(RiseXY.X, RiseXY.Y, TopZ + RiseHalfHeight + TopClearance);
 
-	// 3) Vault check: does the obstacle end within VaultMaxDepth, with lower ground beyond it?
-	//    Probes record the tallest point crossed (e.g. a car cabin) so the path clears all of it.
-	if (Height <= VaultMaxHeight)
+	// 3) Vault check: does the obstacle end within VaultMaxDepth, with free ground beyond it?
+	//    Probes record the tallest point crossed so the path clears all of it.
+	if (Height <= HighVaultMaxHeight)
 	{
 		float FarEdgeDistance = -1.f;
 		float CrossTopZ = TopZ;
-		const float MaxCrossTopZ = FeetZ + VaultMaxHeight + VaultCrossExtraHeight;
+		float LastTopZ = TopZ;
+		const float MaxCrossTopZ = FeetZ + FMath::Max(VaultMaxHeight + VaultCrossExtraHeight, Height + 25.f);
 		for (float Depth = 30.f; Depth <= VaultMaxDepth + 1.f; Depth += 15.f)
 		{
 			const FVector Probe = WallPoint + Into * Depth;
@@ -153,6 +175,7 @@ FLETraversalData ULEParkourComponent::ScanForTraversal() const
 				break;
 			}
 			CrossTopZ = FMath::Max(CrossTopZ, ProbeHit.ImpactPoint.Z);
+			LastTopZ = ProbeHit.ImpactPoint.Z;
 		}
 
 		if (bDebug && !(FarEdgeDistance > 0.f && CrossTopZ <= MaxCrossTopZ))
@@ -162,21 +185,36 @@ FLETraversalData ULEParkourComponent::ScanForTraversal() const
 		}
 		if (FarEdgeDistance > 0.f && CrossTopZ <= MaxCrossTopZ)
 		{
+			// Find the exact far face: trace back towards the wall just below the last top we crossed.
+			float BackFaceDistance = FarEdgeDistance - 7.5f;
+			{
+				const FVector BackStart = WallPoint + Into * (FarEdgeDistance + 5.f);
+				const FVector BackEnd = WallPoint + Into * FMath::Max(0.f, FarEdgeDistance - 20.f);
+				FHitResult BackHit;
+				const float BackZ = LastTopZ - 4.f;
+				if (World->LineTraceSingleByChannel(BackHit, FVector(BackStart.X, BackStart.Y, BackZ), FVector(BackEnd.X, BackEnd.Y, BackZ), ECC_Visibility, Params)
+					&& !BackHit.bStartPenetrating)
+				{
+					BackFaceDistance = FVector::Dist2D(WallPoint, BackHit.ImpactPoint);
+				}
+			}
+
 			const float CrossZ = CrossTopZ + RiseHalfHeight + TopClearance;
 			const FVector VaultRise(Rise.X, Rise.Y, CrossZ);
-			const FVector LandXY = WallPoint + Into * (FarEdgeDistance + Radius + 25.f);
+			const FVector LandXY = WallPoint + Into * (BackFaceDistance + Radius + 25.f);
 			FHitResult LandHit;
 			float LandZ = FeetZ;
-			if (World->LineTraceSingleByChannel(LandHit, FVector(LandXY.X, LandXY.Y, CrossTopZ + 10.f),
-				FVector(LandXY.X, LandXY.Y, FeetZ - 300.f), ECC_Visibility, Params))
+			const bool bLandGround = World->LineTraceSingleByChannel(LandHit, FVector(LandXY.X, LandXY.Y, CrossTopZ + 10.f),
+				FVector(LandXY.X, LandXY.Y, FeetZ - 300.f), ECC_Visibility, Params);
+			if (bLandGround)
 			{
 				LandZ = LandHit.ImpactPoint.Z;
 			}
 
-			const FVector Cross = FVector(WallPoint.X, WallPoint.Y, 0.f) + Into * (FarEdgeDistance + Radius * 0.5f);
+			const FVector Cross = FVector(WallPoint.X, WallPoint.Y, 0.f) + Into * (BackFaceDistance + Radius * 0.5f);
 			const FVector CrossLoc(Cross.X, Cross.Y, CrossZ);
 			// End at the higher of the landing ground and a point just below the crossing height, so the
-			// capsule drops naturally after the root motion ends (vault finishes in Falling).
+			// capsule drops naturally after the movement ends (vaults finish in Falling).
 			const FVector End(LandXY.X, LandXY.Y, FMath::Max(LandZ + StandingHalfHeight + 2.f, CrossZ - 60.f));
 
 			const bool bRiseFree = IsCapsuleFree(VaultRise, Radius * 0.9f, RiseHalfHeight);
@@ -184,16 +222,21 @@ FLETraversalData ULEParkourComponent::ScanForTraversal() const
 			const bool bLandFree = IsCapsuleFree(End, Radius * 0.9f, StandingHalfHeight);
 			if (bDebug)
 			{
-				UE_LOG(LogLastExitGame, Display, TEXT("  vault: depth %.0f crossTop %.0f riseFree %d crossFree %d landFree %d"),
-					FarEdgeDistance, CrossTopZ - FeetZ, bRiseFree, bCrossFree, bLandFree);
+				UE_LOG(LogLastExitGame, Display, TEXT("  vault: depth %.0f crossTop %.0f land %s riseFree %d crossFree %d landFree %d"),
+					BackFaceDistance, CrossTopZ - FeetZ, bLandGround ? TEXT("ground") : TEXT("drop"), bRiseFree, bCrossFree, bLandFree);
 			}
 			if (bRiseFree && bCrossFree && bLandFree)
 			{
-				Result.Type = ELETraversalType::Vault;
+				Result.Type = Height <= LowVaultMaxHeight ? ELETraversalType::LowVault
+					: Height <= VaultMaxHeight ? ELETraversalType::Vault : ELETraversalType::HighVault;
 				Result.RiseLocation = VaultRise;
 				Result.CrossLocation = CrossLoc;
 				Result.EndLocation = End;
 				Result.ObstacleHeight = Height;
+				Result.ObstacleDepth = BackFaceDistance;
+				const FVector BackLedgeXY = WallPoint + Into * BackFaceDistance;
+				Result.BackLedgeLocation = FVector(BackLedgeXY.X, BackLedgeXY.Y, LastTopZ);
+				Result.BackFloorLocation = FVector(LandXY.X, LandXY.Y, LandZ);
 			}
 		}
 	}
@@ -232,7 +275,15 @@ FLETraversalData ULEParkourComponent::ScanForTraversal() const
 			Result.CrossLocation = Rise;
 			Result.EndLocation = End;
 			Result.ObstacleHeight = Height;
+			Result.ObstacleDepth = 0.f;
 		}
+	}
+
+	if (Result.IsValid())
+	{
+		Result.FrontLedgeLocation = FrontLedge;
+		Result.FrontLedgeNormal = WallNormal2D;
+		Result.ObstacleActor = HitActor;
 	}
 
 	if (bDebug)
@@ -244,13 +295,19 @@ FLETraversalData ULEParkourComponent::ScanForTraversal() const
 #if ENABLE_DRAW_DEBUG
 	if (bDebug)
 	{
-		const FColor Colour = Result.Type == ELETraversalType::Vault ? FColor::Green
+		const FColor Colour = Result.IsVaultFamily() ? FColor::Green
 			: Result.Type == ELETraversalType::Mantle ? FColor::Yellow
 			: Result.Type == ELETraversalType::Climb ? FColor::Orange : FColor::Red;
 		DrawDebugPoint(World, WallHit.ImpactPoint, 12.f, Colour, false, 2.f);
 		DrawDebugPoint(World, TopHit.ImpactPoint, 12.f, Colour, false, 2.f);
 		if (Result.IsValid())
 		{
+			DrawDebugSphere(World, Result.FrontLedgeLocation, 6.f, 8, FColor::Cyan, false, 3.f);
+			if (Result.IsVaultFamily())
+			{
+				DrawDebugSphere(World, Result.BackLedgeLocation, 6.f, 8, FColor::Blue, false, 3.f);
+				DrawDebugSphere(World, Result.BackFloorLocation, 6.f, 8, FColor::Magenta, false, 3.f);
+			}
 			DrawDebugLine(World, Location, Result.RiseLocation, Colour, false, 2.f, 0, 2.f);
 			DrawDebugLine(World, Result.RiseLocation, Result.CrossLocation, Colour, false, 2.f, 0, 2.f);
 			DrawDebugLine(World, Result.CrossLocation, Result.EndLocation, Colour, false, 2.f, 0, 2.f);
@@ -265,7 +322,9 @@ float ULEParkourComponent::GetDuration(const FLETraversalData& Data) const
 {
 	switch (Data.Type)
 	{
+	case ELETraversalType::LowVault:
 	case ELETraversalType::Vault:
+	case ELETraversalType::HighVault:
 		return VaultDuration;
 	case ELETraversalType::Mantle:
 		return MantleBaseDuration + DurationPerMeter * (Data.ObstacleHeight / 100.f);
@@ -276,18 +335,18 @@ float ULEParkourComponent::GetDuration(const FLETraversalData& Data) const
 	}
 }
 
-bool ULEParkourComponent::ExecuteTraversal(const FLETraversalData& Data)
+bool ULEParkourComponent::ExecuteLegacyTraversal(const FLETraversalData& Data)
 {
 	if (!Movement)
 	{
 		return false;
 	}
-	const float RiseFraction = Data.Type == ELETraversalType::Vault ? 0.3f : (Data.Type == ELETraversalType::Climb ? 0.7f : 0.6f);
-	if (!Movement->StartTraversal(Data, GetDuration(Data), RiseFraction))
-	{
-		return false;
-	}
+	const float RiseFraction = Data.IsVaultFamily() ? 0.3f : (Data.Type == ELETraversalType::Climb ? 0.7f : 0.6f);
+	return Movement->StartTraversal(Data, GetDuration(Data), RiseFraction);
+}
 
+void ULEParkourComponent::NotifyTraversalStarted(const FLETraversalData& Data)
+{
 	if (GetOwner()->HasAuthority())
 	{
 		LastTraversal.Type = Data.Type;
@@ -295,7 +354,46 @@ bool ULEParkourComponent::ExecuteTraversal(const FLETraversalData& Data)
 		LastTraversal.Counter++;
 	}
 	OnParkourAction.Broadcast(Data.Type, Data.ObstacleHeight);
-	return true;
+}
+
+bool ULEParkourComponent::SendTraversalEvent(const FLETraversalData& Data)
+{
+	UAbilitySystemComponent* ASC = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(OwnerCharacter);
+	if (!ASC)
+	{
+		return false;
+	}
+
+	FLETraversalTargetData* Target = new FLETraversalTargetData();
+	Target->Traversal = Data;
+	Target->Speed = ULETraversalAnimSet::SpeedFromVelocity(OwnerCharacter->GetVelocity().Size2D());
+
+	// Distance matching: start the montage where its animated approach matches the real distance to the ledge.
+	if (UAnimMontage* Montage = ULETraversalAnimSet::Get()->GetTraversalMontage(Data.Type, Target->Speed, Data.ObstacleHeight))
+	{
+		if (const FLEWarpWindow* Window = LETraversalWarping::FindWindow(Montage, ULEGA_Traversal::FrontLedgeName))
+		{
+			const FVector Into = -FVector(Data.FrontLedgeNormal.X, Data.FrontLedgeNormal.Y, 0.f).GetSafeNormal();
+			Target->MontageStartTime = LETraversalWarping::ComputeStartTime(*OwnerCharacter, Montage, *Window,
+				FTransform(Into.ToOrientationQuat(), Data.FrontLedgeLocation));
+		}
+	}
+
+	if (!OwnerCharacter->HasAuthority() && Movement)
+	{
+		if (const FNetworkPredictionData_Client_Character* ClientData = Movement->GetPredictionData_Client_Character())
+		{
+			Target->ClientTimeStamp = ClientData->CurrentTimeStamp;
+		}
+	}
+
+	FGameplayEventData Payload;
+	Payload.EventTag = ULEGA_Traversal::GetEventTag(Data.Type);
+	Payload.Instigator = OwnerCharacter;
+	Payload.Target = OwnerCharacter;
+	Payload.EventMagnitude = Data.ObstacleHeight;
+	Payload.TargetData.Add(Target);
+	return ASC->HandleGameplayEvent(Payload.EventTag, &Payload) > 0;
 }
 
 bool ULEParkourComponent::TryTraversal()
@@ -306,14 +404,47 @@ bool ULEParkourComponent::TryTraversal()
 	}
 
 	const FLETraversalData Data = ScanForTraversal();
-	if (!Data.IsValid() || !ExecuteTraversal(Data))
+	if (!Data.IsValid())
 	{
 		return false;
 	}
 
+	if (UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(OwnerCharacter))
+	{
+		return SendTraversalEvent(Data);
+	}
+
+	// No ability system (e.g. a future AI pawn): legacy predicted RPC path.
+	if (!ExecuteLegacyTraversal(Data))
+	{
+		return false;
+	}
+	NotifyTraversalStarted(Data);
 	if (!OwnerCharacter->HasAuthority())
 	{
 		Server_RequestTraversal(Data);
+	}
+	return true;
+}
+
+bool ULEParkourComponent::ValidateTraversalRequest(const FLETraversalData& ClientData, FLETraversalData& OutServerData) const
+{
+	if (!ClientData.IsValid())
+	{
+		return false;
+	}
+	OutServerData = ScanForTraversalWithReach(ServerExtraReach);
+
+	const bool bSameFamily = OutServerData.IsValid() && (OutServerData.Type == ClientData.Type
+		|| (OutServerData.IsVaultFamily() && ClientData.IsVaultFamily()));
+	const bool bSameLedge = OutServerData.IsValid()
+		&& FVector::Dist(OutServerData.FrontLedgeLocation, ClientData.FrontLedgeLocation) <= ServerValidationTolerance;
+	if (!bSameFamily || !bSameLedge)
+	{
+		UE_LOG(LogLastExitGame, Log, TEXT("%s: traversal request rejected by server (client %s, server %s, ledge distance %.0f)."), *GetNameSafe(GetOwner()),
+			*UEnum::GetValueAsString(ClientData.Type), *UEnum::GetValueAsString(OutServerData.Type),
+			OutServerData.IsValid() ? FVector::Dist(OutServerData.FrontLedgeLocation, ClientData.FrontLedgeLocation) : -1.f);
+		return false;
 	}
 	return true;
 }
@@ -352,17 +483,17 @@ void ULEParkourComponent::Server_RequestTraversal_Implementation(const FLETraver
 	}
 
 	// The server never trusts the client's path blindly: it re-scans and compares.
-	const FLETraversalData ServerData = ScanForTraversal();
-	if (!ServerData.IsValid() || ServerData.Type != ClientData.Type
-		|| FVector::Dist(ServerData.EndLocation, ClientData.EndLocation) > ServerValidationTolerance)
+	FLETraversalData ServerData;
+	if (!ValidateTraversalRequest(ClientData, ServerData))
 	{
-		UE_LOG(LogLastExitGame, Log, TEXT("%s: traversal request rejected by server (client %s, server %s)."), *GetNameSafe(GetOwner()),
-			*UEnum::GetValueAsString(ClientData.Type), *UEnum::GetValueAsString(ServerData.Type));
 		return; // Client will be corrected by normal movement reconciliation.
 	}
 
 	// Use the client's (validated) path so the prediction matches and corrections stay small.
-	ExecuteTraversal(ClientData);
+	if (ExecuteLegacyTraversal(ClientData))
+	{
+		NotifyTraversalStarted(ClientData);
+	}
 }
 
 void ULEParkourComponent::OnRep_LastTraversal()

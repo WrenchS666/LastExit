@@ -5,6 +5,16 @@
 #include "GameFramework/RootMotionSource.h"
 #include "Movement/LEParkourComponent.h"
 #include "Movement/LETraversalRootMotion.h"
+#include "HAL/IConsoleManager.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "GameFramework/CharacterMovementReplication.h"
+
+static TAutoConsoleVariable<int32> CVarNetDebug(
+	TEXT("le.NetDebug"), 0,
+	TEXT("1 = log every server movement correction received by the owning client (with movement state)."),
+	ECVF_Default);
 
 // ------------------------------------------------------------------------------------------------
 // Saved move: carries sprint input so the server re-simulates exactly what the client predicted.
@@ -15,13 +25,15 @@ public:
 	typedef FSavedMove_Character Super;
 
 	uint8 bSavedWantsToSprint : 1;
+	uint8 bSavedWantsToSlide : 1;
 
-	FLESavedMove() : bSavedWantsToSprint(0) {}
+	FLESavedMove() : bSavedWantsToSprint(0), bSavedWantsToSlide(0) {}
 
 	virtual void Clear() override
 	{
 		Super::Clear();
 		bSavedWantsToSprint = 0;
+		bSavedWantsToSlide = 0;
 	}
 
 	virtual uint8 GetCompressedFlags() const override
@@ -31,13 +43,17 @@ public:
 		{
 			Result |= FLAG_Custom_0;
 		}
+		if (bSavedWantsToSlide)
+		{
+			Result |= FLAG_Custom_1;
+		}
 		return Result;
 	}
 
 	virtual bool CanCombineWith(const FSavedMovePtr& NewMove, ACharacter* InCharacter, float MaxDelta) const override
 	{
 		const FLESavedMove* Other = static_cast<const FLESavedMove*>(NewMove.Get());
-		if (bSavedWantsToSprint != Other->bSavedWantsToSprint)
+		if (bSavedWantsToSprint != Other->bSavedWantsToSprint || bSavedWantsToSlide != Other->bSavedWantsToSlide)
 		{
 			return false;
 		}
@@ -50,6 +66,7 @@ public:
 		if (const ULECharacterMovementComponent* Move = Cast<ULECharacterMovementComponent>(C->GetCharacterMovement()))
 		{
 			bSavedWantsToSprint = Move->bWantsToSprint;
+			bSavedWantsToSlide = Move->bWantsToSlide;
 		}
 	}
 
@@ -59,6 +76,7 @@ public:
 		if (ULECharacterMovementComponent* Move = Cast<ULECharacterMovementComponent>(C->GetCharacterMovement()))
 		{
 			Move->bWantsToSprint = bSavedWantsToSprint;
+			Move->bWantsToSlide = bSavedWantsToSlide;
 		}
 	}
 };
@@ -164,6 +182,7 @@ void ULECharacterMovementComponent::UpdateFromCompressedFlags(uint8 Flags)
 {
 	Super::UpdateFromCompressedFlags(Flags);
 	bWantsToSprint = (Flags & FSavedMove_Character::FLAG_Custom_0) != 0;
+	bWantsToSlide = (Flags & FSavedMove_Character::FLAG_Custom_1) != 0;
 }
 
 FNetworkPredictionData_Client* ULECharacterMovementComponent::GetPredictionData_Client() const
@@ -181,12 +200,17 @@ void ULECharacterMovementComponent::UpdateCharacterStateBeforeMovement(float Del
 {
 	Super::UpdateCharacterStateBeforeMovement(DeltaSeconds);
 
-	// Crouch pressed while moving fast on the ground starts a slide.
-	if (MovementMode == MOVE_Walking && bWantsToCrouch && !IsTraversing() && SlideCooldownRemaining <= 0.f
-		&& Velocity.Size2D() >= SlideEnterMinSpeed)
+	// GA_Slide sets the slide request; the movement itself is simulated identically on client and server.
+	if (bWantsToSlide && !IsSliding() && CanStartSlide())
 	{
 		EnterSlide();
 	}
+}
+
+bool ULECharacterMovementComponent::CanStartSlide(float SpeedTolerance) const
+{
+	return MovementMode == MOVE_Walking && !IsTraversing() && SlideCooldownRemaining <= 0.f && !IsRecoveringFromLanding()
+		&& Velocity.Size2D() >= SlideEnterMinSpeed * FMath::Clamp(SpeedTolerance, 0.f, 1.f);
 }
 
 void ULECharacterMovementComponent::OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity)
@@ -196,9 +220,36 @@ void ULECharacterMovementComponent::OnMovementUpdated(float DeltaSeconds, const 
 	SlideCooldownRemaining = FMath::Max(0.f, SlideCooldownRemaining - DeltaSeconds);
 	LandingRecoveryRemaining = FMath::Max(0.f, LandingRecoveryRemaining - DeltaSeconds);
 
-	if (IsTraversing() && !GetRootMotionSourceByID(TraversalRootMotionId).IsValid())
+	if (IsTraversing() && !bMontageTraversal && !GetRootMotionSourceByID(TraversalRootMotionId).IsValid())
 	{
 		FinishTraversal();
+	}
+
+	// Montage traversal ends on the move where the montage reaches its exit time. Montage time advances with the
+	// simulated moves on both the predicting client and the server, so both switch Flying -> Walking/Falling on
+	// the same move (ending on a wall-clock timer would desynchronise the two simulations).
+	// On the server, a remote client's traversal ends when that client's moves say so (see ServerMove_PerformMovement).
+	const bool bRemoteOnServer = CharacterOwner && CharacterOwner->HasAuthority() && !CharacterOwner->IsLocallyControlled();
+	if (bMontageTraversal && !bRemoteOnServer && CharacterOwner && CharacterOwner->GetMesh())
+	{
+		const UAnimInstance* Anim = CharacterOwner->GetMesh()->GetAnimInstance();
+		const UAnimMontage* Montage = TraversalMontage.Get();
+		const bool bPlaying = Anim && Montage && Anim->Montage_IsPlaying(Montage);
+		if (!bPlaying || Anim->Montage_GetPosition(Montage) >= TraversalExitTime)
+		{
+			if (CVarNetDebug.GetValueOnGameThread() > 0 && !CharacterOwner->bClientUpdating && UpdatedComponent)
+			{
+				const FNetworkPredictionData_Client_Character* CD = CharacterOwner->GetLocalRole() == ROLE_AutonomousProxy ? GetPredictionData_Client_Character() : nullptr;
+				UE_LOG(LogLastExitGame, Display, TEXT("[%s] %s traversal end @%.3f at %s vel %.0f (playing %d, pos %.2f, exit %.2f)"), CharacterOwner->HasAuthority() ? TEXT("Server") : TEXT("Client"),
+					*GetNameSafe(CharacterOwner), CD ? CD->CurrentTimeStamp : -1.f, *UpdatedComponent->GetComponentLocation().ToCompactString(), Velocity.Size(),
+					bPlaying ? 1 : 0, Montage && Anim ? Anim->Montage_GetPosition(Montage) : -1.f, TraversalExitTime);
+			}
+			EndMontageTraversal(bTraversalEndInFalling);
+			if (!CharacterOwner->bClientUpdating)
+			{
+				OnTraversalFinished.Broadcast();
+			}
+		}
 	}
 }
 
@@ -237,15 +288,26 @@ void ULECharacterMovementComponent::HandleImpact(const FHitResult& Hit, float Ti
 
 void ULECharacterMovementComponent::EnterSlide()
 {
+	// The slide is ground movement in a custom mode: crouching must lower the capsule onto the floor rather than
+	// shrink it around its centre (which would leave it floating and lose the slide surface).
+	bCrouchMaintainsBaseLocation = true;
 	bWantsToCrouch = true;
 	Velocity += Velocity.GetSafeNormal2D() * SlideEnterImpulse;
 	SetMovementMode(MOVE_Custom, static_cast<uint8>(ELECustomMovementMode::Slide));
+	if (CharacterOwner && !CharacterOwner->bClientUpdating)
+	{
+		OnSlideStateChanged.Broadcast(true);
+	}
 }
 
 void ULECharacterMovementComponent::ExitSlide()
 {
 	SlideCooldownRemaining = SlideCooldown;
 	SetMovementMode(MOVE_Walking);
+	if (CharacterOwner && !CharacterOwner->bClientUpdating)
+	{
+		OnSlideStateChanged.Broadcast(false);
+	}
 }
 
 bool ULECharacterMovementComponent::FindSlideSurface(FHitResult& OutHit) const
@@ -254,9 +316,12 @@ bool ULECharacterMovementComponent::FindSlideSurface(FHitResult& OutHit) const
 	{
 		return false;
 	}
+	// When the slide crouch shrinks the capsule around its centre (custom movement mode), the capsule bottom is left
+	// up to (standing - crouched) half height above the floor until PhysSlide snaps it down: allow for that gap.
 	const float HalfHeight = CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const float CrouchGap = FMath::Max(0.f, CharacterOwner->GetDefaultHalfHeight() - HalfHeight);
 	const FVector Start = UpdatedComponent->GetComponentLocation();
-	const FVector End = Start + FVector::DownVector * (HalfHeight + 20.f);
+	const FVector End = Start + FVector::DownVector * (HalfHeight + CrouchGap + 25.f);
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(LESlideSurface), false, CharacterOwner);
 	return GetWorld()->LineTraceSingleByChannel(OutHit, Start, End, UpdatedComponent->GetCollisionObjectType(), Params)
 		&& OutHit.ImpactNormal.Z >= GetWalkableFloorZ();
@@ -282,8 +347,20 @@ void ULECharacterMovementComponent::PhysSlide(float DeltaTime, int32 Iterations)
 	RestorePreAdditiveRootMotionVelocity();
 
 	FHitResult SurfaceHit;
-	if (!bWantsToCrouch || !FindSlideSurface(SurfaceHit) || Velocity.SizeSquared2D() < FMath::Square(SlideExitSpeed))
+	const bool bHasSurface = FindSlideSurface(SurfaceHit);
+	// Simulated proxies do not receive the slide input; they keep the replicated slide mode until it changes.
+	const bool bSimulatedProxy = CharacterOwner && CharacterOwner->GetLocalRole() == ROLE_SimulatedProxy;
+	if ((!bWantsToSlide && !bSimulatedProxy) || !bHasSurface || Velocity.SizeSquared2D() < FMath::Square(SlideExitSpeed))
 	{
+		if (CVarNetDebug.GetValueOnGameThread() > 0 && CharacterOwner && !CharacterOwner->bClientUpdating)
+		{
+			FHitResult Probe;
+			const FVector P0 = UpdatedComponent->GetComponentLocation();
+			const bool bProbe = GetWorld()->LineTraceSingleByChannel(Probe, P0, P0 - FVector(0.f, 0.f, 500.f), ECC_Visibility, FCollisionQueryParams(SCENE_QUERY_STAT(LESlideProbe), false, CharacterOwner));
+			UE_LOG(LogLastExitGame, Display, TEXT("[%s] %s slide exit: wants %d, surface %d, speed %.0f, z %.1f, half %.1f, crouched %d, floor %s at %.1f (%s, nz %.2f), channel %d"), CharacterOwner->HasAuthority() ? TEXT("Server") : TEXT("Client"),
+				*GetNameSafe(CharacterOwner), bWantsToSlide ? 1 : 0, bHasSurface ? 1 : 0, Velocity.Size2D(), P0.Z, CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight(),
+				IsCrouching() ? 1 : 0, bProbe ? TEXT("hit") : TEXT("none"), bProbe ? Probe.ImpactPoint.Z : 0.f, *GetNameSafe(Probe.GetActor()), bProbe ? Probe.ImpactNormal.Z : 0.f, (int32)UpdatedComponent->GetCollisionObjectType());
+		}
 		ExitSlide();
 		StartNewPhysics(DeltaTime, Iterations);
 		return;
@@ -338,6 +415,10 @@ void ULECharacterMovementComponent::PhysSlide(float DeltaTime, int32 Iterations)
 	}
 	else
 	{
+		if (CVarNetDebug.GetValueOnGameThread() > 0 && CharacterOwner && !CharacterOwner->bClientUpdating)
+		{
+			UE_LOG(LogLastExitGame, Display, TEXT("[%s] %s slide exit: lost surface after move"), CharacterOwner->HasAuthority() ? TEXT("Server") : TEXT("Client"), *GetNameSafe(CharacterOwner));
+		}
 		ExitSlide();
 	}
 
@@ -369,7 +450,7 @@ bool ULECharacterMovementComponent::StartTraversal(const FLETraversalData& Data,
 	Move->Fractions.Add(0.f);
 	Move->Points.Add(Data.RiseLocation);
 	Move->Fractions.Add(Rise);
-	if (Data.Type == ELETraversalType::Vault)
+	if (Data.IsVaultFamily())
 	{
 		Move->Points.Add(Data.CrossLocation);
 		Move->Fractions.Add(FMath::Clamp(Rise + 0.3f, Rise + 0.05f, 0.9f));
@@ -381,7 +462,7 @@ bool ULECharacterMovementComponent::StartTraversal(const FLETraversalData& Data,
 	Move->AccumulateMode = ERootMotionAccumulateMode::Override;
 	Move->Priority = 500;
 	Move->Duration = Duration;
-	if (Data.Type == ELETraversalType::Vault)
+	if (Data.IsVaultFamily())
 	{
 		// Keep momentum after a vault so it flows into the next stride.
 		Move->FinishVelocityParams.Mode = ERootMotionFinishVelocityMode::SetVelocity;
@@ -412,8 +493,291 @@ bool ULECharacterMovementComponent::StartTraversal(const FLETraversalData& Data,
 
 void ULECharacterMovementComponent::FinishTraversal()
 {
-	const ELETraversalType Finished = ActiveTraversalType;
+	FLETraversalData Finished;
+	Finished.Type = ActiveTraversalType;
 	ActiveTraversalType = ELETraversalType::None;
 	TraversalRootMotionId = 0;
-	SetMovementMode(Finished == ELETraversalType::Vault ? MOVE_Falling : MOVE_Walking);
+	SetMovementMode(Finished.IsVaultFamily() ? MOVE_Falling : MOVE_Walking);
+	if (CharacterOwner && !CharacterOwner->bClientUpdating)
+	{
+		OnTraversalFinished.Broadcast();
+	}
+}
+
+// ------------------------------------------------------------------------------------------------
+// Montage traversal (GAS + motion warping)
+// ------------------------------------------------------------------------------------------------
+
+void ULECharacterMovementComponent::SetPendingServerTraversal(float ClientTimeStamp, TFunction<void()>&& Start)
+{
+	PendingServerTraversalTimeStamp = ClientTimeStamp;
+	PendingServerTraversalStart = MoveTemp(Start);
+}
+
+void ULECharacterMovementComponent::ClearPendingServerTraversal()
+{
+	PendingServerTraversalStart = nullptr;
+	PendingServerTraversalTimeStamp = -1.f;
+}
+
+void ULECharacterMovementComponent::BeginMontageTraversal(const FLETraversalData& Data, const UAnimMontage* Montage, float ExitTime, bool bEndInFalling, float ClientStartTimeStamp)
+{
+	if (!CharacterOwner || !UpdatedPrimitive)
+	{
+		return;
+	}
+	if (IsSliding())
+	{
+		SlideCooldownRemaining = SlideCooldown;
+	}
+	bWantsToSlide = false;
+	bWantsToCrouch = false;
+
+	ActiveTraversalType = Data.Type;
+	bMontageTraversal = true;
+	TraversalMontage = Montage;
+	TraversalExitTime = ExitTime;
+	TraversalClientStartTimeStamp = ClientStartTimeStamp;
+	bTraversalEndInFalling = bEndInFalling;
+	TraversalEndLocation = Data.EndLocation;
+	TraversalStartLocation = UpdatedComponent ? UpdatedComponent->GetComponentLocation() : FVector(Data.EndLocation);
+	DeferredEndStartTime = -1.0;
+	TraversalGraceStartTime = -1.0;
+
+	if (AActor* Obstacle = Data.ObstacleActor.Get())
+	{
+		UpdatedPrimitive->IgnoreActorWhenMoving(Obstacle, true);
+		TraversalObstacle = Obstacle;
+	}
+
+	SetMovementMode(MOVE_Flying);
+	Velocity = FVector::ZeroVector; // root motion supplies the velocity from here on
+
+	// The server simulates the same warped montage. Small differences between the two montage simulations (anim
+	// tick, blend and warp timing) are resolved in the client's favour, within bounds (see
+	// ServerExceedsAllowablePositionError), so the predicting client is not snapped back mid-traversal.
+	if (CharacterOwner->HasAuthority() && !CharacterOwner->IsLocallyControlled())
+	{
+		bServerAcceptClientAuthoritativePosition = true;
+	}
+
+	if (!CharacterOwner->bClientUpdating)
+	{
+		OnTraversalStarted.Broadcast(Data.Type, Data.ObstacleHeight);
+	}
+}
+
+void ULECharacterMovementComponent::EndMontageTraversal(bool bFall, bool bSettle)
+{
+	if (!bMontageTraversal)
+	{
+		return;
+	}
+	bMontageTraversal = false;
+	DeferredEndStartTime = -1.0;
+	bEndTraversalAfterMove = false;
+	const bool bWasVaultFamily = ActiveTraversalType == ELETraversalType::Vault || ActiveTraversalType == ELETraversalType::LowVault || ActiveTraversalType == ELETraversalType::HighVault;
+	ActiveTraversalType = ELETraversalType::None;
+
+	// Root motion of the rest of the montage (exit pose, blend-out) is not applied: from here on both the client and
+	// the server run normal movement from the same deterministic exit velocity (set below).
+	if (const UAnimMontage* Montage = TraversalMontage.Get(); Montage && CharacterOwner && CharacterOwner->GetMesh())
+	{
+		if (UAnimInstance* Anim = CharacterOwner->GetMesh()->GetAnimInstance())
+		{
+			if (FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(Montage))
+			{
+				Instance->PushDisableRootMotion();
+			}
+		}
+	}
+	TraversalMontage.Reset();
+	const bool bRemoteOnServer = CharacterOwner && CharacterOwner->HasAuthority() && !CharacterOwner->IsLocallyControlled();
+	if (bSettle && bRemoteOnServer && GetWorld())
+	{
+		TraversalSettleEndTime = GetWorld()->GetTimeSeconds() + TraversalSettleTime;
+		bServerAcceptClientAuthoritativePosition = true;
+	}
+	else
+	{
+		TraversalSettleEndTime = -1.0;
+		bServerAcceptClientAuthoritativePosition = false;
+	}
+
+	if (AActor* Obstacle = TraversalObstacle.Get(); Obstacle && UpdatedPrimitive)
+	{
+		UpdatedPrimitive->IgnoreActorWhenMoving(Obstacle, false);
+	}
+	TraversalObstacle.Reset();
+
+	if (MovementMode == MOVE_Flying)
+	{
+		SetMovementMode(bFall ? MOVE_Falling : MOVE_Walking);
+		if (CharacterOwner)
+		{
+			const FVector Forward = FVector(CharacterOwner->GetActorForwardVector().X, CharacterOwner->GetActorForwardVector().Y, 0.f).GetSafeNormal();
+			Velocity = Forward * (bWasVaultFamily ? TraversalExitSpeedVault : TraversalExitSpeedClimb);
+		}
+	}
+}
+
+void ULECharacterMovementComponent::MoveAutonomous(float ClientTimeStamp, float DeltaTime, uint8 CompressedFlags, const FVector& NewAccel)
+{
+	Super::MoveAutonomous(ClientTimeStamp, DeltaTime, CompressedFlags, NewAccel);
+
+	// The client switched out of its traversal at the end of this move (after simulating it as a traversal), so the
+	// server does the same here: after the move, before the move's client-error check.
+	if (bEndTraversalAfterMove)
+	{
+		bEndTraversalAfterMove = false;
+		EndMontageTraversal(bEndTraversalAfterMoveFall, true);
+		OnTraversalFinished.Broadcast();
+	}
+}
+
+void ULECharacterMovementComponent::DeferServerTraversalEnd()
+{
+	if (bMontageTraversal && DeferredEndStartTime < 0.0)
+	{
+		DeferredEndStartTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+		TraversalMontage.Reset();
+	}
+}
+
+bool ULECharacterMovementComponent::IsClientTraversalPositionPlausible(const FVector& ClientWorldLocation) const
+{
+	const FVector Closest = FMath::ClosestPointOnSegment(ClientWorldLocation, TraversalStartLocation, TraversalEndLocation);
+	return FVector::Dist(Closest, ClientWorldLocation) <= TraversalPathTolerance;
+}
+
+bool ULECharacterMovementComponent::IsInTraversalGrace(uint8 ClientMovementMode)
+{
+	TEnumAsByte<EMovementMode> ClientMode;
+	uint8 ClientCustomMode = 0;
+	TEnumAsByte<EMovementMode> ClientGroundMode;
+	UnpackNetworkMovementMode(ClientMovementMode, ClientMode, ClientCustomMode, ClientGroundMode);
+
+	// The client already predicts a traversal (Flying) but the server's ability has not started yet.
+	if (ClientMode == MOVE_Flying && !IsTraversing() && MovementMode != MOVE_Flying)
+	{
+		const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+		if (TraversalGraceStartTime < 0.0)
+		{
+			TraversalGraceStartTime = Now;
+		}
+		return Now - TraversalGraceStartTime <= TraversalPredictionGraceTime;
+	}
+	if (ClientMode != MOVE_Flying)
+	{
+		TraversalGraceStartTime = -1.0;
+	}
+	return false;
+}
+
+bool ULECharacterMovementComponent::ServerExceedsAllowablePositionError(float ClientTimeStamp, float DeltaTime, const FVector& Accel, const FVector& ClientWorldLocation, const FVector& RelativeClientLocation, FMovementBaseInterfaceData* ClientMovementBaseInterfaceData, FName ClientBaseBoneName, uint8 ClientMovementMode)
+{
+	if (IsInTraversalGrace(ClientMovementMode))
+	{
+		return false;
+	}
+	if (bMontageTraversal)
+	{
+		// Bounded trust during a traversal: close to the server's simulation and on the traversal path, or corrected.
+		// The server's own copy of the montage is not tick-aligned with the client's moves, so the server does not
+		// compare against it: the client is trusted while it stays on the traversal path the server validated.
+		const FVector ServerLocation = UpdatedComponent ? UpdatedComponent->GetComponentLocation() : ClientWorldLocation;
+		const bool bAccept = IsClientTraversalPositionPlausible(ClientWorldLocation);
+		if (!bAccept && CVarNetDebug.GetValueOnGameThread() > 0)
+		{
+			UE_LOG(LogLastExitGame, Display, TEXT("[Server] %s traversal: client position rejected (%.1f cm from server)"), *GetNameSafe(CharacterOwner), FVector::Dist(ServerLocation, ClientWorldLocation));
+		}
+		return !bAccept;
+	}
+	if (TraversalSettleEndTime >= 0.0 && UpdatedComponent && FVector::Dist(UpdatedComponent->GetComponentLocation(), ClientWorldLocation) <= TraversalSettleTolerance)
+	{
+		return false;
+	}
+	return Super::ServerExceedsAllowablePositionError(ClientTimeStamp, DeltaTime, Accel, ClientWorldLocation, RelativeClientLocation, ClientMovementBaseInterfaceData, ClientBaseBoneName, ClientMovementMode);
+}
+
+void ULECharacterMovementComponent::OnClientCorrectionReceived(FNetworkPredictionData_Client_Character& ClientData, float TimeStamp, FVector NewLocation, FVector NewVelocity, FMovementBaseInterfaceData* NewMovementBaseInterfaceData, FName NewBaseBoneName, bool bHasBase, bool bBaseRelativePosition, uint8 ServerMovementMode, FVector ServerGravityDirection)
+{
+	++ClientCorrectionCount;
+	if (CVarNetDebug.GetValueOnGameThread() > 0 && UpdatedComponent)
+	{
+		// The real error is against the client's own position at the corrected move, not its current (newer) one.
+		float MoveError = -1.f;
+		float VelError = -1.f;
+		if (ClientData.LastAckedMove.IsValid() && ClientData.LastAckedMove->TimeStamp == TimeStamp)
+		{
+			MoveError = FVector::Dist(ClientData.LastAckedMove->SavedLocation, NewLocation);
+			VelError = FVector::Dist(ClientData.LastAckedMove->SavedVelocity, NewVelocity);
+		}
+		TEnumAsByte<EMovementMode> ServerMode;
+		uint8 ServerCustom = 0;
+		TEnumAsByte<EMovementMode> ServerGround;
+		UnpackNetworkMovementMode(ServerMovementMode, ServerMode, ServerCustom, ServerGround);
+		UE_LOG(LogLastExitGame, Display, TEXT("[Client] %s correction #%d @%.3f: move error %.1f cm (vel %.0f), drift since %.1f cm, server mode %d, traversal %s, sliding %d"), *GetNameSafe(CharacterOwner),
+			ClientCorrectionCount, TimeStamp, MoveError, VelError, FVector::Dist(UpdatedComponent->GetComponentLocation(), NewLocation), (int32)ServerMode.GetValue(),
+			*UEnum::GetValueAsString(ActiveTraversalType), IsSliding() ? 1 : 0);
+	}
+	Super::OnClientCorrectionReceived(ClientData, TimeStamp, NewLocation, NewVelocity, NewMovementBaseInterfaceData, NewBaseBoneName, bHasBase, bBaseRelativePosition, ServerMovementMode, ServerGravityDirection);
+}
+
+void ULECharacterMovementComponent::ServerMove_PerformMovement(const FCharacterNetworkMoveData& MoveData)
+{
+	// A client timestamp reset (every few minutes) makes stamps jump back; never leave a pending start hanging.
+	const bool bStampReset = PendingServerTraversalStart && MoveData.TimeStamp + 10.f < PendingServerTraversalTimeStamp;
+
+	// 1) Start the server's copy of a predicted traversal on the first move the client made with it running.
+	TEnumAsByte<EMovementMode> ReportedMode;
+	{
+		uint8 ReportedCustom = 0;
+		TEnumAsByte<EMovementMode> ReportedGround;
+		UnpackNetworkMovementMode(MoveData.MovementMode, ReportedMode, ReportedCustom, ReportedGround);
+	}
+	if (PendingServerTraversalStart && (MoveData.TimeStamp > PendingServerTraversalTimeStamp || ReportedMode == MOVE_Flying || bStampReset))
+	{
+		TFunction<void()> Start = MoveTemp(PendingServerTraversalStart);
+		ClearPendingServerTraversal();
+		Start();
+		if (CVarNetDebug.GetValueOnGameThread() > 0 && UpdatedComponent)
+		{
+			UE_LOG(LogLastExitGame, Display, TEXT("[Server] %s traversal start on move @%.3f at %s (client %s)"), *GetNameSafe(CharacterOwner), MoveData.TimeStamp,
+				*UpdatedComponent->GetComponentLocation().ToCompactString(), *FVector(MoveData.Location).ToCompactString());
+		}
+	}
+
+	// 2) End it after the first later move on which the client says it is no longer traversing (it reached the
+	//    montage exit point during that move; see MoveAutonomous). Ending early gains a client nothing: the server
+	//    simulates every following move normally and corrects any position error.
+	if (TraversalSettleEndTime >= 0.0 && GetWorld() && GetWorld()->GetTimeSeconds() > TraversalSettleEndTime)
+	{
+		TraversalSettleEndTime = -1.0;
+		bServerAcceptClientAuthoritativePosition = false;
+	}
+	bEndTraversalAfterMove = false;
+	if (bMontageTraversal && DeferredEndStartTime >= 0.0 && GetWorld() && GetWorld()->GetTimeSeconds() - DeferredEndStartTime > MaxDeferredEndTime)
+	{
+		EndMontageTraversal(bTraversalEndInFalling, true);
+	}
+	if (bMontageTraversal && (TraversalClientStartTimeStamp < 0.f || MoveData.TimeStamp > TraversalClientStartTimeStamp + 0.02f))
+	{
+		TEnumAsByte<EMovementMode> ClientMode;
+		uint8 ClientCustomMode = 0;
+		TEnumAsByte<EMovementMode> ClientGroundMode;
+		UnpackNetworkMovementMode(MoveData.MovementMode, ClientMode, ClientCustomMode, ClientGroundMode);
+		if (ClientMode != MOVE_Flying)
+		{
+			if (CVarNetDebug.GetValueOnGameThread() > 0 && UpdatedComponent)
+			{
+				UE_LOG(LogLastExitGame, Display, TEXT("[Server] %s traversal end on move @%.3f at %s vel %.0f (client %s, mode %d)"), *GetNameSafe(CharacterOwner), MoveData.TimeStamp,
+					*UpdatedComponent->GetComponentLocation().ToCompactString(), Velocity.Size(), *FVector(MoveData.Location).ToCompactString(), (int32)ClientMode.GetValue());
+			}
+			bEndTraversalAfterMove = true;
+			bEndTraversalAfterMoveFall = ClientMode == MOVE_Falling;
+		}
+	}
+	Super::ServerMove_PerformMovement(MoveData);
+	bEndTraversalAfterMove = false;
 }
