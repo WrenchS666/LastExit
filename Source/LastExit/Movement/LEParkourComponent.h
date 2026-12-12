@@ -1,16 +1,21 @@
-// LAST EXIT - obstacle detection and traversal requests (vault / mantle / climb).
+// LAST EXIT - GASP-style traversal: obstacle detection, chooser-based montage selection, warped montage, networking.
 
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Core/LETypes.h"
+#include "Engine/TimerHandle.h"
 #include "LEParkourComponent.generated.h"
 
 class ACharacter;
+class UAnimMontage;
 class ULECharacterMovementComponent;
 
-/** Replicated to simulated proxies so they can play traversal animations. Movement itself is replicated by the CMC. */
+/**
+ * The last traversal, replicated to simulated proxies so they play the same GASP montage with the same warp targets
+ * (movement itself is replicated by the CMC). Sent by the server; the owner predicted it already (COND_SkipOwner).
+ */
 USTRUCT()
 struct FLETraversalRep
 {
@@ -22,6 +27,24 @@ struct FLETraversalRep
 	UPROPERTY()
 	float ObstacleHeight = 0.f;
 
+	UPROPERTY()
+	TObjectPtr<UAnimMontage> Montage = nullptr;
+
+	UPROPERTY()
+	float StartTime = 0.f;
+
+	UPROPERTY()
+	FVector_NetQuantize10 FrontLedgeLocation = FVector::ZeroVector;
+
+	UPROPERTY()
+	FVector_NetQuantizeNormal FrontLedgeNormal = FVector::ZeroVector;
+
+	UPROPERTY()
+	FVector_NetQuantize10 BackLedgeLocation = FVector::ZeroVector;
+
+	UPROPERTY()
+	FVector_NetQuantize10 BackFloorLocation = FVector::ZeroVector;
+
 	/** Incremented per traversal so the same type twice in a row still triggers OnRep. */
 	UPROPERTY()
 	uint8 Counter = 0;
@@ -29,22 +52,48 @@ struct FLETraversalRep
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FLEOnParkourAction, ELETraversalType, Type, float, ObstacleHeight);
 
+/** What the Game Animation Sample's traversal chooser picked for one obstacle. */
+/** The inputs of the GASP traversal chooser (S_CHT_TraversalMontages_IN, except the pose history). */
+struct FLEChooserQuery
+{
+	bool bHasFrontLedge = true;
+	bool bHasBackLedge = false;
+	bool bHasBackFloor = false;
+	float ObstacleHeight = 0.f;
+	float ObstacleDepth = 0.f;
+	float BackLedgeHeight = 0.f;
+	float DistanceToLedge = 0.f;
+	float Speed = 0.f;
+	FName MovementMode = TEXT("OnGround");
+	FName Gait = TEXT("Run");
+};
+
+struct FLETraversalChoice
+{
+	UAnimMontage* Montage = nullptr;
+	float StartTime = 0.f;
+	/** GASP action type chosen by the table: Hurdle, Vault or Mantle. */
+	FString ActionType;
+};
+
 /**
- * Obstacle detection for the traversal abilities. One scan (only on input or on bumping into something while
- * sprinting, never per frame) measures the obstacle and the space around it:
- *   - facing wall within reach, its height above the feet and its top surface (must be walkable)
- *   - depth (probes across the top until the far edge), the tallest point crossed and the far face (BackLedge)
- *   - landing ground behind it (BackFloor) and free capsule space at every key point (rise, cross, landing / top)
- * and classifies it:
- *   - < MinTraversalHeight: nothing (the capsule simply steps up)
- *   - thin (<= VaultMaxDepth) with free landing behind: LowVault (<= LowVaultMaxHeight), Vault (<= VaultMaxHeight),
- *     HighVault (<= HighVaultMaxHeight)
- *   - otherwise, with room on top: Mantle (<= MantleMaxHeight) or Climb (<= ClimbMaxHeight, tagged ClimbableTag only)
- * Anything tagged NoParkourTag is ignored. Not every building is climbable: tall walls need explicit routes.
- *
- * TryTraversal sends the result to the matching GAS ability (Event.Traversal.*) with the scan as target data;
- * the server re-scans (ValidateTraversalRequest) before it accepts. Pawns without an ability system use the
- * legacy RPC path (Server_RequestTraversal).
+ * Traversal in the Game Animation Sample's way, on generic level geometry:
+ *  1. Obstacle detection (ScanForTraversal): one scan on input or when a sprint bumps into something, never per
+ *     frame. It measures the facing wall, the obstacle height above the feet, the top surface (walkable), the depth
+ *     (probes across the top to the far edge), the tallest point crossed, the far face (BackLedge), the landing ground
+ *     (BackFloor), the reach distance to the ledge and free capsule space at every key point. GASP itself only works
+ *     on special "LevelBlock_Traversable" actors with authored ledge splines; this scan gives the same ledge data for
+ *     any mesh (merged buildings, pack props), so the city needs no special actors. Anything tagged NoParkourTag is
+ *     ignored; only Climbable-tagged walls may be climbed above MantleMaxHeight.
+ *  2. Animation selection (ChooseTraversalMontage): the sample's chooser table CHT_TraversalMontages_CMC, fed with
+ *     the sample's input struct (ledges, height, depth, back-ledge height, distance to the ledge, speed, gait,
+ *     movement mode and the Anim Blueprint's pose history). Its pose-match column picks the montage and the start
+ *     time that best continue the current pose; it also outputs the GASP action type (Hurdle / Vault / Mantle).
+ *  3. Execution (StartTraversal): motion-warping targets FrontLedge / BackLedge / BackFloor are placed on the measured
+ *     geometry, the montage plays with root motion and the movement component runs it in Flying mode.
+ *  4. Multiplayer: the owning client predicts it and sends Server_RequestTraversal; the server re-scans and rejects a
+ *     request that does not match its own world (no client-authoritative trust, unlike the sample), lines the start
+ *     up with the client's move stream and replicates the montage/warp targets to simulated proxies (LastTraversal).
  */
 UCLASS(ClassGroup = (LastExit), meta = (BlueprintSpawnableComponent))
 class LASTEXIT_API ULEParkourComponent : public UActorComponent
@@ -73,11 +122,15 @@ public:
 	float HighVaultMaxHeight = 160.f;
 
 	/**
-	 * Obstacles deeper than this are mantled instead of vaulted. The vault animations are authored for thin
-	 * obstacles (walls, rails, car bonnets); deeper ones (whole cars, containers) are climbed onto and run across.
+	 * Obstacles deeper than this are mantled instead of vaulted. Matches the Game Animation Sample's traversal chooser:
+	 * it hurdles/vaults obstacles thinner than 60 cm and mantles onto anything deeper.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
-	float VaultMaxDepth = 110.f;
+	float VaultMaxDepth = 55.f;
+
+	/** How far along the top a mantle measures the obstacle's depth (the GASP chooser needs depth >= 60 for mantles). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
+	float MantleDepthProbe = 300.f;
 
 	/** Parts of a vaultable obstacle may rise this much above VaultMaxHeight (e.g. a car cabin); the path clears them. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
@@ -87,25 +140,11 @@ public:
 	float MantleMaxHeight = 210.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
-	float ClimbMaxHeight = 320.f;
+	float ClimbMaxHeight = 265.f; // tallest GASP traversal animation (Climb_Start 2.5 m)
 
 	/** Clearance above the obstacle top while crossing it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
 	float TopClearance = 8.f;
-
-	// ---------- Timing (seconds) ----------
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
-	float VaultDuration = 0.55f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
-	float MantleBaseDuration = 0.55f;
-
-	/** Extra mantle/climb time per metre of height. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
-	float DurationPerMeter = 0.3f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
-	float ClimbDurationMultiplier = 1.6f;
 
 	// ---------- Rules ----------
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
@@ -137,7 +176,19 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Debug")
 	bool bDrawDebug = false;
 
-	/** Fires on every machine (owner, server, simulated proxies) when a traversal starts. Hook animations here. */
+	/** Traversal chooser (GASP CHT_TraversalMontages_CMC). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour|Animation")
+	TSoftObjectPtr<UObject> TraversalChooser;
+
+	/** Seconds of montage played after the last warp window before normal movement resumes (vaults/hurdles). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour|Animation")
+	float PostTraversalTime = 0.2f;
+
+	/** Extra seconds past the montage length before a stuck traversal is force-ended. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour|Animation")
+	float SafetyTimeoutPadding = 0.5f;
+
+	/** Fires on every machine (owner, server, simulated proxies) when a traversal starts. */
 	UPROPERTY(BlueprintAssignable, Category = "LastExit|Parkour")
 	FLEOnParkourAction OnParkourAction;
 
@@ -148,29 +199,50 @@ public:
 	/** Scan with extra reach (server validation). */
 	FLETraversalData ScanForTraversalWithReach(float ExtraReach) const;
 
-	/** Called by the owning client (jump input, sprinting into an obstacle). Returns true if a traversal ability started. */
+	/** Owning client (jump input, sprinting into an obstacle): scan, choose, predict and send. True if one started. */
 	UFUNCTION(BlueprintCallable, Category = "LastExit|Parkour")
 	bool TryTraversal();
+
+	/** Evaluates the GASP traversal chooser for a scan. False when the table has no animation for it. */
+	bool ChooseTraversalMontage(const FLETraversalData& Data, FLETraversalChoice& OutChoice) const;
+
+	/** Evaluates the GASP traversal chooser with explicit inputs (and this character's pose history). */
+	bool EvaluateTraversalChooser(const FLEChooserQuery& Query, FLETraversalChoice& OutChoice) const;
+
+	/** Debug (le.Debug.ChooserSweep): evaluates the chooser over a grid of inputs and logs what answers. */
+	void DebugChooserSweep() const;
+
+	/** A downed player (0 HP) cannot vault, mantle or climb. */
+	bool IsOwnerDowned() const;
 
 	/** Server: re-scans and checks that a client's traversal matches. OutServerData is the server's own scan. */
 	bool ValidateTraversalRequest(const FLETraversalData& ClientData, FLETraversalData& OutServerData) const;
 
-	/** Called by the traversal abilities when a traversal starts (replicates the event to simulated proxies). */
-	void NotifyTraversalStarted(const FLETraversalData& Data);
+	/** True from the start of a traversal until its montage hands control back to normal movement. */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Parkour")
+	bool IsDoingTraversal() const { return bTraversalActive; }
 
-	/** Procedural root-motion-source traversal (fallback when no montage is available). */
-	bool ExecuteLegacyTraversal(const FLETraversalData& Data);
+	/** Type of the running (or last) traversal. */
+	ELETraversalType GetCurrentTraversalType() const { return CurrentType; }
 
 	/** Called by the character when its movement is blocked. Auto-traverses while sprinting (owning client only). */
 	void NotifyMovementBlocked(const FHitResult& Impact);
 
+	/** Test driver: asks the server for a mantle onto a ledge that does not exist (it must be rejected). */
+	void DebugSendFakeTraversal();
+
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	static const FName FrontLedgeName;
+	static const FName BackLedgeName;
+	static const FName BackFloorName;
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UFUNCTION(Server, Reliable)
-	void Server_RequestTraversal(const FLETraversalData& ClientData);
+	void Server_RequestTraversal(const FLETraversalData& ClientData, UAnimMontage* Montage, float StartTime, float ClientTimeStamp);
 
 	UFUNCTION()
 	void OnRep_LastTraversal();
@@ -179,11 +251,28 @@ protected:
 	FLETraversalRep LastTraversal;
 
 private:
-	float GetDuration(const FLETraversalData& Data) const;
-	bool SendTraversalEvent(const FLETraversalData& Data);
+	bool StartTraversal(const FLETraversalData& Data, UAnimMontage* Montage, float StartTime, float ClientTimeStamp);
+	void EndTraversal(bool bCancelled);
+	void NotifyTraversalStarted(const FLETraversalData& Data, UAnimMontage* Montage, float StartTime);
+	void ApplyWarpTargets(UAnimMontage* Montage, const FLETraversalData& Data) const;
+	void ClearWarpTargets() const;
+	bool IsAllowedTraversalMontage(const UAnimMontage* Montage) const;
 	bool IsCapsuleFree(const FVector& Location, float Radius, float HalfHeight) const;
+	class UAnimInstance* GetAnimInstance() const;
+
+	void OnMontageBlendingOut(UAnimMontage* Montage, bool bInterrupted);
+	UFUNCTION()
+	void OnMovementTraversalFinished();
+	void OnSafetyTimeout();
 
 	float LastAutoScanTime = -1.f;
+	bool bTraversalActive = false;
+	bool bEndInFalling = false;
+	ELETraversalType CurrentType = ELETraversalType::None;
+	FTimerHandle SafetyTimer;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimMontage> CurrentMontage;
 
 	UPROPERTY(Transient)
 	TObjectPtr<ACharacter> OwnerCharacter;

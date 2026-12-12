@@ -1,34 +1,44 @@
 #include "Movement/LEParkourComponent.h"
 
+#include "Player/LECharacter.h"
+
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/LEGASPBridge.h"
+#include "Animation/LETraversalWarping.h"
+#include "Chooser.h"
+#include "ChooserFunctionLibrary.h"
+#include "ChooserPropertyAccess.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
-#include "Movement/LECharacterMovementComponent.h"
 #include "HAL/IConsoleManager.h"
-#include "TimerManager.h"
+#include "MotionWarpingComponent.h"
+#include "Movement/LECharacterMovementComponent.h"
 #include "Net/UnrealNetwork.h"
-#include "AbilitySystemComponent.h"
-#include "AbilitySystemGlobals.h"
-#include "Abilities/Core/LETraversalTargetData.h"
-#include "Abilities/Traversal/LETraversalAbilities.h"
-#include "Animation/AnimMontage.h"
-#include "Animation/LETraversalAnimSet.h"
-#include "Animation/LETraversalWarping.h"
+#include "PoseSearch/PoseSearchHistory.h"
+#include "TimerManager.h"
 
 static TAutoConsoleVariable<int32> CVarParkourDebug(
 	TEXT("le.ParkourDebug"), 0,
-	TEXT("1 = draw parkour scans and log why a traversal was rejected."),
+	TEXT("1 = draw parkour scans and log why a traversal was rejected or which GASP montage was chosen."),
 	ECVF_Cheat);
 
 #define LE_PARKOUR_REJECT(Reason) \
 	do { if (bDebug) { UE_LOG(LogLastExitGame, Display, TEXT("[%s] Parkour scan rejected: %s"), \
 		OwnerCharacter->HasAuthority() ? TEXT("Server") : TEXT("Client"), TEXT(Reason)); } return Result; } while (0)
 
+const FName ULEParkourComponent::FrontLedgeName(TEXT("FrontLedge"));
+const FName ULEParkourComponent::BackLedgeName(TEXT("BackLedge"));
+const FName ULEParkourComponent::BackFloorName(TEXT("BackFloor"));
+
 ULEParkourComponent::ULEParkourComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false; // Event driven: scans only happen on input.
 	SetIsReplicatedByDefault(true);
+	TraversalChooser = TSoftObjectPtr<UObject>(FSoftObjectPath(LEGASP::TraversalChooserTable));
 }
 
 void ULEParkourComponent::BeginPlay()
@@ -40,12 +50,30 @@ void ULEParkourComponent::BeginPlay()
 	{
 		UE_LOG(LogLastExitGame, Warning, TEXT("%s: ULEParkourComponent needs a character using ULECharacterMovementComponent."), *GetNameSafe(GetOwner()));
 	}
+	if (!TraversalChooser.IsNull())
+	{
+		TraversalChooser.LoadSynchronous(); // once, up front: never hitch on the first vault
+	}
+}
+
+void ULEParkourComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (GetWorld())
+	{
+		GetWorld()->GetTimerManager().ClearTimer(SafetyTimer);
+	}
+	Super::EndPlay(EndPlayReason);
 }
 
 void ULEParkourComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME_CONDITION(ULEParkourComponent, LastTraversal, COND_SkipOwner);
+}
+
+UAnimInstance* ULEParkourComponent::GetAnimInstance() const
+{
+	return OwnerCharacter && OwnerCharacter->GetMesh() ? OwnerCharacter->GetMesh()->GetAnimInstance() : nullptr;
 }
 
 bool ULEParkourComponent::IsCapsuleFree(const FVector& Location, float Radius, float HalfHeight) const
@@ -280,7 +308,19 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 			Result.CrossLocation = Rise;
 			Result.EndLocation = End;
 			Result.ObstacleHeight = Height;
-			Result.ObstacleDepth = 0.f;
+			// Depth of the top surface: the GASP chooser picks its mantle rows by obstacle depth (>= 60 cm), so measure
+			// where the top ends (capped at MantleDepthProbe: "deep" is all the chooser needs to know).
+			Result.ObstacleDepth = MantleDepthProbe;
+			for (float Depth = 30.f; Depth <= MantleDepthProbe; Depth += 15.f)
+			{
+				const FVector P = WallPoint + Into * Depth;
+				FHitResult DepthHit;
+				if (!World->LineTraceSingleByChannel(DepthHit, FVector(P.X, P.Y, TopZ + 30.f), FVector(P.X, P.Y, TopZ - 30.f), ECC_Visibility, Params))
+				{
+					Result.ObstacleDepth = Depth;
+					break;
+				}
+			}
 		}
 	}
 
@@ -323,118 +363,414 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 	return Result;
 }
 
-float ULEParkourComponent::GetDuration(const FLETraversalData& Data) const
-{
-	switch (Data.Type)
-	{
-	case ELETraversalType::LowVault:
-	case ELETraversalType::Vault:
-	case ELETraversalType::HighVault:
-		return VaultDuration;
-	case ELETraversalType::Mantle:
-		return MantleBaseDuration + DurationPerMeter * (Data.ObstacleHeight / 100.f);
-	case ELETraversalType::Climb:
-		return (MantleBaseDuration + DurationPerMeter * (Data.ObstacleHeight / 100.f)) * ClimbDurationMultiplier;
-	default:
-		return 0.f;
-	}
-}
 
-bool ULEParkourComponent::ExecuteLegacyTraversal(const FLETraversalData& Data)
+// ------------------------------------------------------------------------------------------------
+// Animation selection: the Game Animation Sample's traversal chooser
+// ------------------------------------------------------------------------------------------------
+
+bool ULEParkourComponent::ChooseTraversalMontage(const FLETraversalData& Data, FLETraversalChoice& OutChoice) const
 {
-	if (!Movement)
+	if (!OwnerCharacter)
 	{
 		return false;
 	}
-	const float RiseFraction = Data.IsVaultFamily() ? 0.3f : (Data.Type == ELETraversalType::Climb ? 0.7f : 0.6f);
-	return Movement->StartTraversal(Data, GetDuration(Data), RiseFraction);
+	const bool bVault = Data.IsVaultFamily();
+	FLEChooserQuery Query;
+	Query.bHasFrontLedge = true;
+	Query.bHasBackLedge = bVault;
+	Query.bHasBackFloor = bVault;
+	Query.ObstacleHeight = Data.ObstacleHeight;
+	Query.ObstacleDepth = Data.ObstacleDepth;
+	// Height of the back ledge above the floor behind it (a drop on the far side picks the GASP "vault" family).
+	Query.BackLedgeHeight = bVault ? FMath::Max(0.f, static_cast<float>(Data.BackLedgeLocation.Z - Data.BackFloorLocation.Z)) : 0.f;
+	Query.DistanceToLedge = FVector::Dist2D(OwnerCharacter->GetActorLocation(), Data.FrontLedgeLocation);
+	Query.Speed = OwnerCharacter->GetVelocity().Size2D();
+	Query.MovementMode = FName(Movement && Movement->IsFalling() ? TEXT("InAir") : TEXT("OnGround"));
+	Query.Gait = FName(Movement && Movement->IsSprinting() ? TEXT("Sprint") : TEXT("Run"));
+	const bool bChosen = EvaluateTraversalChooser(Query, OutChoice);
+	if (bDrawDebug || CVarParkourDebug.GetValueOnGameThread() > 0)
+	{
+		UE_LOG(LogLastExitGame, Display, TEXT("[%s] GASP chooser: height %.0f depth %.0f backLedge %.0f dist %.0f speed %.0f -> %s (%s) start %.2f"),
+			OwnerCharacter->HasAuthority() ? TEXT("Server") : TEXT("Client"), Query.ObstacleHeight, Query.ObstacleDepth,
+			Query.BackLedgeHeight, Query.DistanceToLedge, Query.Speed, *GetNameSafe(OutChoice.Montage), *OutChoice.ActionType, OutChoice.StartTime);
+	}
+	return bChosen;
 }
 
-void ULEParkourComponent::NotifyTraversalStarted(const FLETraversalData& Data)
+bool ULEParkourComponent::EvaluateTraversalChooser(const FLEChooserQuery& Query, FLETraversalChoice& OutChoice) const
+{
+	UChooserTable* Table = Cast<UChooserTable>(TraversalChooser.Get());
+	if (!Table)
+	{
+		Table = Cast<UChooserTable>(TraversalChooser.LoadSynchronous());
+	}
+	static const UScriptStruct* InType = LoadObject<UScriptStruct>(nullptr, LEGASP::TraversalChooserInStruct);
+	static const UScriptStruct* OutType = LoadObject<UScriptStruct>(nullptr, LEGASP::TraversalChooserOutStruct);
+	if (!Table || !InType || !OutType || !OwnerCharacter)
+	{
+		UE_LOG(LogLastExitGame, Warning, TEXT("GASP traversal chooser or its structs are missing (migrate the Game Animation Sample content)."));
+		return false;
+	}
+
+	const LEGASP::FDynamicStruct In(InType);
+	const LEGASP::FDynamicStruct Out(OutType);
+	In.SetBool(TEXT("HasFrontLedge"), Query.bHasFrontLedge);
+	In.SetBool(TEXT("HasBackLedge"), Query.bHasBackLedge);
+	In.SetBool(TEXT("HasBackFloor"), Query.bHasBackFloor);
+	In.SetNumber(TEXT("ObstacleHeight"), Query.ObstacleHeight);
+	In.SetNumber(TEXT("ObstacleDepth"), Query.ObstacleDepth);
+	In.SetNumber(TEXT("BackLedgeHeight"), Query.BackLedgeHeight);
+	In.SetNumber(TEXT("DistanceToLedge"), Query.DistanceToLedge);
+	In.SetNumber(TEXT("Speed"), Query.Speed);
+	In.SetEnumByName(TEXT("MovementMode"), *Query.MovementMode.ToString());
+	In.SetEnumByName(TEXT("Gait"), *Query.Gait.ToString());
+
+	// Pose history from the Anim Blueprint (its Get_PoseHistory interface function), for the pose-match column.
+	UAnimInstance* Anim = GetAnimInstance();
+	if (Anim)
+	{
+		// FPoseHistoryReference is not exported by the PoseSearch module: look its type up by path.
+		static const UScriptStruct* HistoryType = FindObject<UScriptStruct>(nullptr, TEXT("/Script/PoseSearch.PoseHistoryReference"));
+		FPoseHistoryReference History;
+		if (HistoryType && LEGASP::CallGetter(Anim, TEXT("Get_PoseHistory"), HistoryType, &History))
+		{
+			In.SetStructRaw(TEXT("PoseHistory"), HistoryType, &History);
+		}
+	}
+
+	// Parameters in the order the table declares them (input struct, output struct, or an object).
+	FChooserEvaluationContext Context;
+	for (const FInstancedStruct& Param : Table->GetContextData())
+	{
+		const FContextObjectTypeStruct* StructParam = Param.GetPtr<FContextObjectTypeStruct>();
+		if (StructParam && StructParam->Struct == InType)
+		{
+			Context.AddStructViewParam(FStructView(InType, In.GetMemory()));
+		}
+		else if (StructParam && StructParam->Struct == OutType)
+		{
+			Context.AddStructViewParam(FStructView(OutType, Out.GetMemory()));
+		}
+		else
+		{
+			// Object parameter: GASP's traversal table declares the Anim Blueprint (AnimInstance) here, which its
+			// pose-history column reads. Pass whatever the declared class accepts: the driver's anim instance or the pawn.
+			const FContextObjectTypeClass* ClassParam = Param.GetPtr<FContextObjectTypeClass>();
+			UObject* ObjectParam = OwnerCharacter;
+			if (ClassParam && ClassParam->Class && ClassParam->Class->IsChildOf(UAnimInstance::StaticClass()))
+			{
+				ObjectParam = Anim;
+			}
+			else if (ClassParam && ClassParam->Class && !OwnerCharacter->IsA(ClassParam->Class))
+			{
+				UE_LOG(LogLastExitGame, Warning, TEXT("GASP traversal chooser wants a %s context object; passing the character."),
+					*ClassParam->Class->GetName());
+			}
+			Context.AddObjectParam(ObjectParam);
+		}
+	}
+
+	const FInstancedStruct Chooser = UChooserFunctionLibrary::MakeEvaluateChooser(Table);
+	UAnimMontage* Montage = Cast<UAnimMontage>(UChooserFunctionLibrary::EvaluateObjectChooserBase(Context, Chooser, UAnimMontage::StaticClass(), false));
+	OutChoice.Montage = Montage;
+	OutChoice.StartTime = static_cast<float>(Out.GetNumber(TEXT("MontageStartTime"), 0.0));
+	OutChoice.ActionType = Out.GetEnumName(TEXT("ActionType"));
+	if (!Montage || !Montage->HasRootMotion())
+	{
+		return false;
+	}
+	OutChoice.StartTime = FMath::Clamp(OutChoice.StartTime, 0.f, Montage->GetPlayLength() * 0.6f);
+	return true;
+}
+
+void ULEParkourComponent::DebugChooserSweep() const
+{
+	const TCHAR* Role = OwnerCharacter && OwnerCharacter->HasAuthority() ? TEXT("Server") : TEXT("Client");
+	int32 Hits = 0, Total = 0;
+	for (const float Height : { 60.f, 90.f, 120.f, 150.f, 180.f, 220.f, 260.f, 300.f })
+	{
+		for (const bool bBack : { false, true })
+		{
+			for (const float Depth : { 0.f, 30.f, 60.f, 120.f, 300.f })
+			{
+				if (bBack && Depth <= 0.f)
+				{
+					continue;
+				}
+				for (const FName Gait : { FName(TEXT("Walk")), FName(TEXT("Run")), FName(TEXT("Sprint")) })
+				{
+					for (const float Speed : { 0.f, 200.f, 450.f, 700.f })
+					{
+						for (const FName Mode : { FName(TEXT("OnGround")), FName(TEXT("InAir")) })
+						{
+							FLEChooserQuery Q;
+							Q.bHasBackLedge = bBack;
+							Q.bHasBackFloor = bBack;
+							Q.ObstacleHeight = Height;
+							Q.ObstacleDepth = Depth;
+							Q.BackLedgeHeight = bBack ? Height : 0.f;
+							Q.DistanceToLedge = 40.f;
+							Q.Speed = Speed;
+							Q.Gait = Gait;
+							Q.MovementMode = Mode;
+							FLETraversalChoice Choice;
+							EvaluateTraversalChooser(Q, Choice);
+							++Total;
+							if (Choice.Montage)
+							{
+								++Hits;
+								UE_LOG(LogLastExitGame, Display, TEXT("[%s] SWEEP h %.0f back %d depth %.0f gait %s speed %.0f %s -> %s (%s)"), Role,
+									Height, bBack ? 1 : 0, Depth, *Gait.ToString(), Speed, *Mode.ToString(), *Choice.Montage->GetName(), *Choice.ActionType);
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	UE_LOG(LogLastExitGame, Display, TEXT("[%s] SWEEP done: %d of %d queries returned a montage"), Role, Hits, Total);
+}
+
+bool ULEParkourComponent::IsAllowedTraversalMontage(const UAnimMontage* Montage) const
+{
+	// Only the sample's traversal montages (what the chooser can return) may be requested by a client.
+	return Montage && Montage->HasRootMotion()
+		&& Montage->GetPathName().StartsWith(TEXT("/Game/Characters/UEFN_Mannequin/Animations/Traversal/"));
+}
+
+// ------------------------------------------------------------------------------------------------
+// Execution
+// ------------------------------------------------------------------------------------------------
+
+void ULEParkourComponent::ApplyWarpTargets(UAnimMontage* Montage, const FLETraversalData& Data) const
+{
+	UMotionWarpingComponent* Warping = OwnerCharacter ? OwnerCharacter->FindComponentByClass<UMotionWarpingComponent>() : nullptr;
+	if (!Warping || !Montage)
+	{
+		return;
+	}
+	const FVector Into = -FVector(Data.FrontLedgeNormal.X, Data.FrontLedgeNormal.Y, 0.f).GetSafeNormal();
+	const FQuat Facing = Into.ToOrientationQuat();
+	for (const FLEWarpWindow& Window : LETraversalWarping::GetWindows(Montage))
+	{
+		FVector Location;
+		if (Window.TargetName == FrontLedgeName)
+		{
+			Location = Data.FrontLedgeLocation;
+		}
+		else if (Window.TargetName == BackLedgeName && Data.IsVaultFamily())
+		{
+			Location = Data.BackLedgeLocation;
+		}
+		else if (Window.TargetName == BackFloorName && Data.IsVaultFamily())
+		{
+			Location = Data.BackFloorLocation;
+		}
+		else
+		{
+			Warping->RemoveWarpTarget(Window.TargetName); // unused target: that window does not warp
+			continue;
+		}
+		const FTransform Game = LETraversalWarping::MakeGameWarpTarget(*OwnerCharacter, Window, FTransform(Facing, Location));
+		Warping->AddOrUpdateWarpTargetFromLocationAndRotation(Window.TargetName, Game.GetLocation(), Game.Rotator());
+	}
+}
+
+void ULEParkourComponent::ClearWarpTargets() const
+{
+	if (UMotionWarpingComponent* Warping = OwnerCharacter ? OwnerCharacter->FindComponentByClass<UMotionWarpingComponent>() : nullptr)
+	{
+		Warping->RemoveWarpTarget(FrontLedgeName);
+		Warping->RemoveWarpTarget(BackLedgeName);
+		Warping->RemoveWarpTarget(BackFloorName);
+	}
+}
+
+bool ULEParkourComponent::StartTraversal(const FLETraversalData& Data, UAnimMontage* Montage, float StartTime, float ClientTimeStamp)
+{
+	UAnimInstance* Anim = GetAnimInstance();
+	if (!Movement || !Anim || !Montage || !Montage->HasRootMotion() || !LETraversalWarping::FindWindow(Montage, FrontLedgeName))
+	{
+		return false;
+	}
+	if (bTraversalActive)
+	{
+		EndTraversal(true);
+	}
+
+	ApplyWarpTargets(Montage, Data);
+	bEndInFalling = Data.IsVaultFamily();
+	CurrentType = Data.Type;
+	CurrentMontage = Montage;
+	bTraversalActive = true;
+
+	// The movement component ends the traversal itself when the montage reaches its exit point (move-synchronised).
+	const float Exit = LETraversalWarping::ComputeExitTime(Montage, Data.IsVaultFamily(), PostTraversalTime);
+	Movement->OnTraversalFinished.AddUniqueDynamic(this, &ULEParkourComponent::OnMovementTraversalFinished);
+	Movement->BeginMontageTraversal(Data, Montage, FMath::Max(Exit, StartTime + 0.1f), bEndInFalling, ClientTimeStamp);
+
+	if (Anim->Montage_Play(Montage, 1.f, EMontagePlayReturnType::MontageLength, StartTime, true) <= 0.f)
+	{
+		EndTraversal(true);
+		return false;
+	}
+	FOnMontageBlendingOutStarted BlendOut = FOnMontageBlendingOutStarted::CreateUObject(this, &ULEParkourComponent::OnMontageBlendingOut);
+	Anim->Montage_SetBlendingOutDelegate(BlendOut, Montage);
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(SafetyTimer, FTimerDelegate::CreateUObject(this, &ULEParkourComponent::OnSafetyTimeout),
+			Montage->GetPlayLength() - StartTime + SafetyTimeoutPadding + 0.5f, false);
+	}
+	NotifyTraversalStarted(Data, Montage, StartTime);
+	return true;
+}
+
+void ULEParkourComponent::EndTraversal(bool bCancelled)
+{
+	if (!bTraversalActive)
+	{
+		return;
+	}
+	bTraversalActive = false;
+	if (GetWorld())
+	{
+		GetWorld()->GetTimerManager().ClearTimer(SafetyTimer);
+	}
+	if (Movement)
+	{
+		Movement->ClearPendingServerTraversal();
+		Movement->OnTraversalFinished.RemoveDynamic(this, &ULEParkourComponent::OnMovementTraversalFinished);
+		const bool bRemoteOnServer = OwnerCharacter && OwnerCharacter->HasAuthority() && !OwnerCharacter->IsLocallyControlled();
+		if (bRemoteOnServer && !bCancelled && Movement->IsMontageTraversing())
+		{
+			// The server's copy of the montage ran out before the client's moves left the traversal: let the moves end it.
+			Movement->DeferServerTraversalEnd();
+		}
+		else if (Movement->IsMontageTraversing())
+		{
+			Movement->EndMontageTraversal(bEndInFalling);
+		}
+	}
+	if (bCancelled && CurrentMontage)
+	{
+		if (UAnimInstance* Anim = GetAnimInstance(); Anim && Anim->Montage_IsPlaying(CurrentMontage))
+		{
+			Anim->Montage_Stop(0.2f, CurrentMontage);
+		}
+	}
+	ClearWarpTargets();
+	CurrentMontage = nullptr;
+}
+
+void ULEParkourComponent::OnMontageBlendingOut(UAnimMontage* Montage, bool bInterrupted)
+{
+	if (Montage != CurrentMontage || !bTraversalActive)
+	{
+		return;
+	}
+	// A remote client's traversal on the server ends when the client's moves leave it (movement component), not when
+	// the server's own copy of the montage blends out: that copy started later.
+	const bool bRemoteOnServer = OwnerCharacter && OwnerCharacter->HasAuthority() && !OwnerCharacter->IsLocallyControlled();
+	if (bRemoteOnServer && !bInterrupted)
+	{
+		return;
+	}
+	EndTraversal(bInterrupted);
+}
+
+void ULEParkourComponent::OnMovementTraversalFinished()
+{
+	EndTraversal(false);
+}
+
+void ULEParkourComponent::OnSafetyTimeout()
+{
+	UE_LOG(LogLastExitGame, Warning, TEXT("%s: traversal safety timeout, force-ending"), *GetNameSafe(GetOwner()));
+	EndTraversal(true);
+}
+
+void ULEParkourComponent::NotifyTraversalStarted(const FLETraversalData& Data, UAnimMontage* Montage, float StartTime)
 {
 	if (GetOwner()->HasAuthority())
 	{
 		LastTraversal.Type = Data.Type;
 		LastTraversal.ObstacleHeight = Data.ObstacleHeight;
+		LastTraversal.Montage = Montage;
+		LastTraversal.StartTime = StartTime;
+		LastTraversal.FrontLedgeLocation = Data.FrontLedgeLocation;
+		LastTraversal.FrontLedgeNormal = Data.FrontLedgeNormal;
+		LastTraversal.BackLedgeLocation = Data.BackLedgeLocation;
+		LastTraversal.BackFloorLocation = Data.BackFloorLocation;
 		LastTraversal.Counter++;
 	}
 	OnParkourAction.Broadcast(Data.Type, Data.ObstacleHeight);
 }
 
-bool ULEParkourComponent::SendTraversalEvent(const FLETraversalData& Data)
+void ULEParkourComponent::OnRep_LastTraversal()
 {
-	UAbilitySystemComponent* ASC = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(OwnerCharacter);
-	if (!ASC)
+	// Simulated proxies: same montage and warp targets; their position comes from replicated movement.
+	if (LastTraversal.Montage && OwnerCharacter && OwnerCharacter->GetLocalRole() == ROLE_SimulatedProxy)
 	{
-		return false;
-	}
-
-	FLETraversalTargetData* Target = new FLETraversalTargetData();
-	Target->Traversal = Data;
-	Target->Speed = ULETraversalAnimSet::SpeedFromVelocity(OwnerCharacter->GetVelocity().Size2D());
-
-	// Distance matching: start the montage where its animated approach matches the real distance to the ledge.
-	if (UAnimMontage* Montage = ULETraversalAnimSet::Get()->GetTraversalMontage(Data.Type, Target->Speed, Data.ObstacleHeight))
-	{
-		if (const FLEWarpWindow* Window = LETraversalWarping::FindWindow(Montage, ULEGA_Traversal::FrontLedgeName))
+		FLETraversalData Data;
+		Data.Type = LastTraversal.Type;
+		Data.ObstacleHeight = LastTraversal.ObstacleHeight;
+		Data.FrontLedgeLocation = LastTraversal.FrontLedgeLocation;
+		Data.FrontLedgeNormal = LastTraversal.FrontLedgeNormal;
+		Data.BackLedgeLocation = LastTraversal.BackLedgeLocation;
+		Data.BackFloorLocation = LastTraversal.BackFloorLocation;
+		ApplyWarpTargets(LastTraversal.Montage, Data);
+		if (UAnimInstance* Anim = GetAnimInstance())
 		{
-			const FVector Into = -FVector(Data.FrontLedgeNormal.X, Data.FrontLedgeNormal.Y, 0.f).GetSafeNormal();
-			Target->MontageStartTime = LETraversalWarping::ComputeStartTime(*OwnerCharacter, Montage, *Window,
-				FTransform(Into.ToOrientationQuat(), Data.FrontLedgeLocation));
+			Anim->Montage_Play(LastTraversal.Montage, 1.f, EMontagePlayReturnType::MontageLength, LastTraversal.StartTime, true);
 		}
 	}
-
-	if (!OwnerCharacter->HasAuthority() && Movement)
-	{
-		if (const FNetworkPredictionData_Client_Character* ClientData = Movement->GetPredictionData_Client_Character())
-		{
-			Target->ClientTimeStamp = ClientData->CurrentTimeStamp;
-		}
-	}
-
-	FGameplayEventData Payload;
-	Payload.EventTag = ULEGA_Traversal::GetEventTag(Data.Type);
-	Payload.Instigator = OwnerCharacter;
-	Payload.Target = OwnerCharacter;
-	Payload.EventMagnitude = Data.ObstacleHeight;
-	Payload.TargetData.Add(Target);
-	return ASC->HandleGameplayEvent(Payload.EventTag, &Payload) > 0;
+	OnParkourAction.Broadcast(LastTraversal.Type, LastTraversal.ObstacleHeight);
 }
+
+// ------------------------------------------------------------------------------------------------
+// Requests and networking
+// ------------------------------------------------------------------------------------------------
 
 bool ULEParkourComponent::TryTraversal()
 {
-	if (!OwnerCharacter || !OwnerCharacter->IsLocallyControlled())
+	if (!OwnerCharacter || !OwnerCharacter->IsLocallyControlled() || bTraversalActive || IsOwnerDowned())
 	{
 		return false;
 	}
-
 	const FLETraversalData Data = ScanForTraversal();
 	if (!Data.IsValid())
 	{
 		return false;
 	}
-
-	if (UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(OwnerCharacter))
-	{
-		return SendTraversalEvent(Data);
-	}
-
-	// No ability system (e.g. a future AI pawn): legacy predicted RPC path.
-	if (!ExecuteLegacyTraversal(Data))
+	FLETraversalChoice Choice;
+	if (!ChooseTraversalMontage(Data, Choice))
 	{
 		return false;
 	}
-	NotifyTraversalStarted(Data);
+
+	float ClientStamp = -1.f;
+	if (!OwnerCharacter->HasAuthority() && Movement)
+	{
+		if (const FNetworkPredictionData_Client_Character* ClientData = Movement->GetPredictionData_Client_Character())
+		{
+			ClientStamp = ClientData->CurrentTimeStamp;
+		}
+	}
+	if (!StartTraversal(Data, Choice.Montage, Choice.StartTime, -1.f))
+	{
+		return false;
+	}
 	if (!OwnerCharacter->HasAuthority())
 	{
-		Server_RequestTraversal(Data);
+		Server_RequestTraversal(Data, Choice.Montage, Choice.StartTime, ClientStamp);
 	}
 	return true;
 }
 
 bool ULEParkourComponent::ValidateTraversalRequest(const FLETraversalData& ClientData, FLETraversalData& OutServerData) const
 {
-	if (!ClientData.IsValid())
+	if (!ClientData.IsValid() || IsOwnerDowned())
 	{
 		return false;
 	}
@@ -454,10 +790,54 @@ bool ULEParkourComponent::ValidateTraversalRequest(const FLETraversalData& Clien
 	return true;
 }
 
+void ULEParkourComponent::Server_RequestTraversal_Implementation(const FLETraversalData& ClientData, UAnimMontage* Montage, float StartTime, float ClientTimeStamp)
+{
+	if (!Movement || !ClientData.IsValid() || !IsAllowedTraversalMontage(Montage))
+	{
+		UE_LOG(LogLastExitGame, Log, TEXT("%s: traversal request rejected by server (invalid data or montage %s)."), *GetNameSafe(GetOwner()), *GetNameSafe(Montage));
+		return;
+	}
+
+	// The server never trusts the client's path blindly: it re-scans its own world and compares.
+	FLETraversalData ServerData;
+	if (!ValidateTraversalRequest(ClientData, ServerData))
+	{
+		return; // the client is corrected by normal movement reconciliation
+	}
+	FLETraversalData Data = ClientData; // the client's (validated) path keeps prediction and server in step
+	Data.ObstacleActor = ServerData.ObstacleActor;
+	const float Start = FMath::Clamp(StartTime, 0.f, Montage->GetPlayLength() * 0.6f);
+
+	// Line the server's copy up with the client's move stream (the client started it at ClientTimeStamp).
+	const FNetworkPredictionData_Server_Character* ServerMoves = Movement->GetPredictionData_Server_Character();
+	if (ServerMoves && ClientTimeStamp >= 0.f)
+	{
+		const float AlreadySimulated = ServerMoves->CurrentClientTimeStamp - ClientTimeStamp;
+		if (AlreadySimulated < 0.f && AlreadySimulated > -1.f)
+		{
+			// The client's traversal moves have not been simulated yet: start on the first of them.
+			TWeakObjectPtr<ULEParkourComponent> WeakThis(this);
+			Movement->SetPendingServerTraversal(ClientTimeStamp, [WeakThis, Data, Montage, Start, ClientTimeStamp]()
+			{
+				if (ULEParkourComponent* Self = WeakThis.Get())
+				{
+					Self->StartTraversal(Data, Montage, Start, ClientTimeStamp);
+				}
+			});
+			return;
+		}
+		// Some of the client's traversal moves were already simulated without it: skip that much of the montage.
+		const float Skip = (AlreadySimulated > 0.f && AlreadySimulated < 1.f) ? AlreadySimulated : 0.f;
+		StartTraversal(Data, Montage, FMath::Clamp(Start + Skip, 0.f, Montage->GetPlayLength() * 0.6f), ClientTimeStamp);
+		return;
+	}
+	StartTraversal(Data, Montage, Start, ClientTimeStamp);
+}
+
 void ULEParkourComponent::NotifyMovementBlocked(const FHitResult& Impact)
 {
 	if (!bAutoTraverseWhenSprinting || !OwnerCharacter || !Movement || !OwnerCharacter->IsLocallyControlled()
-		|| OwnerCharacter->bClientUpdating || !Movement->IsSprinting())
+		|| OwnerCharacter->bClientUpdating || !Movement->IsSprinting() || bTraversalActive)
 	{
 		return;
 	}
@@ -480,28 +860,29 @@ void ULEParkourComponent::NotifyMovementBlocked(const FHitResult& Impact)
 	}));
 }
 
-void ULEParkourComponent::Server_RequestTraversal_Implementation(const FLETraversalData& ClientData)
+void ULEParkourComponent::DebugSendFakeTraversal()
 {
-	if (!Movement || !ClientData.IsValid())
+	if (!OwnerCharacter)
 	{
 		return;
 	}
-
-	// The server never trusts the client's path blindly: it re-scans and compares.
-	FLETraversalData ServerData;
-	if (!ValidateTraversalRequest(ClientData, ServerData))
-	{
-		return; // Client will be corrected by normal movement reconciliation.
-	}
-
-	// Use the client's (validated) path so the prediction matches and corrections stay small.
-	if (ExecuteLegacyTraversal(ClientData))
-	{
-		NotifyTraversalStarted(ClientData);
-	}
+	const FVector Forward = OwnerCharacter->GetActorForwardVector().GetSafeNormal2D();
+	const FVector Location = OwnerCharacter->GetActorLocation();
+	const float FeetZ = Location.Z - OwnerCharacter->GetSimpleCollisionHalfHeight();
+	FLETraversalData Fake;
+	Fake.Type = ELETraversalType::Mantle;
+	Fake.ObstacleHeight = 150.f;
+	Fake.FrontLedgeLocation = FVector(Location.X, Location.Y, FeetZ + 150.f) + Forward * 60.f;
+	Fake.FrontLedgeNormal = -Forward;
+	Fake.EndLocation = Fake.FrontLedgeLocation + Forward * 60.f + FVector(0.f, 0.f, 94.f);
+	UAnimMontage* Montage = LoadObject<UAnimMontage>(nullptr, TEXT("/Game/Characters/UEFN_Mannequin/Animations/Traversal/Mantle/AM_M_Neutral_Traversal_Mantle_1_0_stand_F_Lfoot.AM_M_Neutral_Traversal_Mantle_1_0_stand_F_Lfoot"));
+	UE_LOG(LogLastExitGame, Display, TEXT("[%s] le.Test.FakeTraversal: requesting a mantle onto a ledge that does not exist"),
+		OwnerCharacter->HasAuthority() ? TEXT("Server") : TEXT("Client"));
+	Server_RequestTraversal(Fake, Montage, 0.f, -1.f);
 }
 
-void ULEParkourComponent::OnRep_LastTraversal()
+bool ULEParkourComponent::IsOwnerDowned() const
 {
-	OnParkourAction.Broadcast(LastTraversal.Type, LastTraversal.ObstacleHeight);
+	const ALECharacter* Character = Cast<ALECharacter>(OwnerCharacter);
+	return Character && Character->IsDowned();
 }

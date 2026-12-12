@@ -1,38 +1,31 @@
 #include "Player/LECharacter.h"
 
 #include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/LEGASPBridge.h"
+#include "Animation/LERetargetAnimInstance.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Core/LEPlayerState.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/SkeletalMesh.h"
+#include "EngineUtils.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
 #include "InputAction.h"
 #include "InputActionValue.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
-#include "GameFramework/PlayerController.h"
+#include "MotionWarpingComponent.h"
 #include "Movement/LECharacterMovementComponent.h"
 #include "Movement/LEParkourComponent.h"
 #include "Player/LEBodycamComponent.h"
-#include "Core/LEPlayerState.h"
-#include "MotionWarpingComponent.h"
-#include "AbilitySystemComponent.h"
-#include "Abilities/Core/LEAbilitySystemComponent.h"
-#include "Abilities/Core/LEGameplayAbility.h"
-#include "Abilities/Core/LEGameplayEffects.h"
-#include "Abilities/Core/LEGameplayTags.h"
-#include "Abilities/Movement/LELandingAbilities.h"
-#include "Abilities/Movement/LEMovementAbilities.h"
-#include "Abilities/Traversal/LETraversalAbilities.h"
-#include "Animation/LETraversalAnimSet.h"
-#include "EngineUtils.h"
-#include "Animation/AnimMontage.h"
-#include "HAL/IConsoleManager.h"
+#include "Player/LEVitalsComponent.h"
+#include "Perception/AISense_Hearing.h"
 #include "TimerManager.h"
-#include "Abilities/Core/LEAttributeSet.h"
-#include "Abilities/Core/LETraversalTargetData.h"
 
 // ------------------------------------------------------------------------------------------------
 // Test driver: repeatable input for multiplayer tests (all PIE instances live in one process).
@@ -40,6 +33,11 @@
 static TAutoConsoleVariable<int32> CVarTestAutoRun(
 	TEXT("le.Test.AutoRun"), 0,
 	TEXT("Test driver: 1 = every locally controlled LAST EXIT character runs forward, 2 = runs and holds sprint."),
+	ECVF_Cheat);
+
+static TAutoConsoleVariable<float> CVarTestAutoRunYaw(
+	TEXT("le.Test.AutoRunYaw"), 0.f,
+	TEXT("Test driver: direction of le.Test.AutoRun relative to the facing, in degrees (90 = strafe right, 180 = backwards)."),
 	ECVF_Cheat);
 
 static TAutoConsoleVariable<int32> CVarTestTarget(
@@ -169,38 +167,32 @@ static FAutoConsoleCommand CmdTestFakeTraversal(
 	{
 		LEForEachLocalCharacter([](ALECharacter& Character)
 		{
-			UAbilitySystemComponent* ASC = Character.GetAbilitySystemComponent();
-			if (!ASC)
+			if (ULEParkourComponent* Parkour = Character.GetParkour())
 			{
-				return;
+				Parkour->DebugSendFakeTraversal();
 			}
-			const FVector Forward = Character.GetActorForwardVector().GetSafeNormal2D();
-			const float FeetZ = Character.GetActorLocation().Z - Character.GetSimpleCollisionHalfHeight();
-			FLETraversalTargetData* Fake = new FLETraversalTargetData();
-			Fake->Traversal.Type = ELETraversalType::Mantle;
-			Fake->Traversal.ObstacleHeight = 150.f;
-			Fake->Traversal.FrontLedgeLocation = Character.GetActorLocation() + Forward * 60.f + FVector(0.f, 0.f, FeetZ + 150.f - Character.GetActorLocation().Z);
-			Fake->Traversal.FrontLedgeNormal = -Forward;
-			Fake->Traversal.RiseLocation = Fake->Traversal.FrontLedgeLocation + FVector(0.f, 0.f, 100.f);
-			Fake->Traversal.CrossLocation = Fake->Traversal.RiseLocation;
-			Fake->Traversal.EndLocation = Fake->Traversal.FrontLedgeLocation + Forward * 60.f + FVector(0.f, 0.f, 94.f);
-			Fake->Speed = ELETraversalSpeed::Stand;
+		});
+	}),
+	ECVF_Cheat);
 
-			FGameplayEventData Payload;
-			Payload.EventTag = ULEGA_Traversal::GetEventTag(ELETraversalType::Mantle);
-			Payload.Instigator = &Character;
-			Payload.Target = &Character;
-			Payload.TargetData.Add(Fake);
-			const int32 Activated = ASC->HandleGameplayEvent(Payload.EventTag, &Payload);
-			UE_LOG(LogLastExitGame, Display, TEXT("[%s] le.Test.FakeTraversal sent by %s (activated locally: %d)"),
-				Character.HasAuthority() ? TEXT("Server") : TEXT("Client"), *Character.GetName(), Activated);
+static FAutoConsoleCommand CmdDebugChooserSweep(
+	TEXT("le.Debug.ChooserSweep"),
+	TEXT("Debug: evaluates the GASP traversal chooser over a grid of heights/depths/gaits/speeds for the targeted local players and logs every answer."),
+	FConsoleCommandDelegate::CreateLambda([]()
+	{
+		LEForEachLocalCharacter([](ALECharacter& Character)
+		{
+			if (const ULEParkourComponent* Parkour = Character.FindComponentByClass<ULEParkourComponent>())
+			{
+				Parkour->DebugChooserSweep();
+			}
 		});
 	}),
 	ECVF_Cheat);
 
 static FAutoConsoleCommand CmdTestReport(
 	TEXT("le.Test.Report"),
-	TEXT("Test driver: logs position, speed, movement state, active tags, stamina and correction count of every LAST EXIT character."),
+	TEXT("Test driver: logs position, speed, movement state, GASP gait/mode, montage, stamina and correction count of every LAST EXIT character."),
 	FConsoleCommandDelegate::CreateLambda([]()
 	{
 		for (TObjectIterator<ALECharacter> It; It; ++It)
@@ -211,31 +203,37 @@ static FAutoConsoleCommand CmdTestReport(
 				continue;
 			}
 			const ULECharacterMovementComponent* Move = Character->GetLEMovement();
-			const UAbilitySystemComponent* ASC = Character->GetAbilitySystemComponent();
-			FGameplayTagContainer Owned;
-			if (ASC)
-			{
-				ASC->GetOwnedGameplayTags(Owned);
-			}
+			const ULEVitalsComponent* Vitals = Character->GetVitals();
+			const UAnimInstance* Anim = Character->GetMesh() ? Character->GetMesh()->GetAnimInstance() : nullptr;
 			const TCHAR* Role = Character->HasAuthority() ? TEXT("Server") : TEXT("Client");
 			const TCHAR* Control = Character->IsLocallyControlled() ? TEXT("local") : (Character->GetLocalRole() == ROLE_SimulatedProxy ? TEXT("proxy") : TEXT("remote"));
-			UE_LOG(LogLastExitGame, Display, TEXT("[%s] REPORT %s (%s) pos %s speed %.0f mode %s anim %s tags {%s} stamina %.0f hp %.0f corrections %d"),
+			// Motion matching state of the GASP Anim Blueprint (its own variables): which database / animation it picked.
+			auto ReadObjectVar = [Anim](const TCHAR* Name) -> FString
+			{
+				const FObjectPropertyBase* Prop = Anim ? CastField<FObjectPropertyBase>(Anim->GetClass()->FindPropertyByName(Name)) : nullptr;
+				return Prop ? GetNameSafe(Prop->GetObjectPropertyValue_InContainer(Anim)) : FString(TEXT("-"));
+			};
+			UE_LOG(LogLastExitGame, Display, TEXT("[%s] REPORT %s (%s) MM database %s anim %s"), Role, *Character->GetName(), Control,
+				*ReadObjectVar(TEXT("CurrentSelectedDatabase")), *ReadObjectVar(TEXT("CurrentSelectedAnim")));
+			UE_LOG(LogLastExitGame, Display, TEXT("[%s] REPORT %s (%s) pos %s speed %.0f mode %s gasp %s/%s anim %s montage %s stamina %.0f hp %.0f corrections %d"),
 				Role, *Character->GetName(), Control, *Character->GetActorLocation().ToCompactString(), Character->GetVelocity().Size2D(),
-				Move ? *Move->GetMovementName() : TEXT("-"),
-				Character->GetMesh() && Character->GetMesh()->GetAnimInstance() && Character->GetMesh()->GetAnimInstance()->GetCurrentActiveMontage()
-					? *Character->GetMesh()->GetAnimInstance()->GetCurrentActiveMontage()->GetName() : TEXT("-"),
-				*Owned.ToStringSimple(),
-				ASC ? ASC->GetNumericAttribute(ULEAttributeSet::GetStaminaAttribute()) : -1.f,
-				ASC ? ASC->GetNumericAttribute(ULEAttributeSet::GetHealthAttribute()) : -1.f,
+				Move ? *Move->GetMovementName() : TEXT("-"), Character->GetGASPMovementModeName(), Character->GetGaitName(),
+				Anim ? *Anim->GetClass()->GetName() : TEXT("-"),
+				Anim && Anim->GetCurrentActiveMontage() ? *Anim->GetCurrentActiveMontage()->GetName() : TEXT("-"),
+				Vitals ? Vitals->GetStamina() : -1.f, Vitals ? Vitals->GetHealth() : -1.f,
 				Move ? Move->GetClientCorrectionCount() : -1);
 		}
 	}),
 	ECVF_Cheat);
 
+static TAutoConsoleVariable<int32> CVarGASPDebug(
+	TEXT("le.GASPDebug"), 0,
+	TEXT("1 = log the GASP properties sent to the Anim Blueprint for locally controlled characters (once per second)."),
+	ECVF_Cheat);
+
 ALECharacter::ALECharacter(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer.SetDefaultSubobjectClass<ULECharacterMovementComponent>(ACharacter::CharacterMovementComponentName))
 {
-	// Ticks only to keep the run cycle's play rate matched to sprint speed (one float per frame, no traces).
 	PrimaryActorTick.bCanEverTick = true;
 
 	GetCapsuleComponent()->InitCapsuleSize(34.f, 92.f);
@@ -263,32 +261,41 @@ ALECharacter::ALECharacter(const FObjectInitializer& ObjectInitializer)
 	FirstPersonArms->CastShadow = false;
 	FirstPersonArms->SetRelativeLocationAndRotation(FVector(-8.f, 0.f, -158.f), FRotator(0.f, -90.f, 0.f));
 
-	// Full body: seen by everyone else; the owner only sees its shadow.
-	GetMesh()->SetOwnerNoSee(true);
-	GetMesh()->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::WorldSpaceRepresentation;
+	// GASP driver: the sample's UEFN mannequin with the motion-matching Anim Blueprint. Never rendered; its pose drives
+	// root motion, the bodycam head tracking and the visible body. It must tick even though nobody sees it.
 	GetMesh()->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -92.f), FRotator(0.f, -90.f, 0.f));
-	// The owner never sees its body, but montage root motion and the bodycam's head tracking need its pose every frame.
 	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	GetMesh()->SetHiddenInGame(true);
+	GetMesh()->CastShadow = false;
+	GetMesh()->SetCollisionProfileName(TEXT("NoCollision"));
+
+	// Visible LAST EXIT body, retargeted from the driver. Everyone else sees it; the owner only sees its shadow.
+	VisibleBody = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("VisibleBody"));
+	VisibleBody->SetupAttachment(GetMesh());
+	VisibleBody->SetOwnerNoSee(true);
+	VisibleBody->bCastHiddenShadow = true;
+	VisibleBody->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::WorldSpaceRepresentation;
+	VisibleBody->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	VisibleBody->SetCollisionProfileName(TEXT("CharacterMesh"));
+	VisibleBody->SetAnimInstanceClass(ULERetargetAnimInstance::StaticClass());
 
 	Bodycam = CreateDefaultSubobject<ULEBodycamComponent>(TEXT("Bodycam"));
 	Parkour = CreateDefaultSubobject<ULEParkourComponent>(TEXT("Parkour"));
+	Vitals = CreateDefaultSubobject<ULEVitalsComponent>(TEXT("Vitals"));
 
 	MotionWarping = CreateDefaultSubobject<UMotionWarpingComponent>(TEXT("MotionWarping"));
 	MotionWarping->SetIsReplicated(true);
 
-	// Order matters: GA_Slide before GA_Crouch (same input).
-	DefaultAbilities = {
-		ULEGA_LowVault::StaticClass(), ULEGA_Vault::StaticClass(), ULEGA_HighVault::StaticClass(),
-		ULEGA_Mantle::StaticClass(), ULEGA_Climb::StaticClass(),
-		ULEGA_Slide::StaticClass(), ULEGA_Crouch::StaticClass(), ULEGA_Sprint::StaticClass(), ULEGA_Jump::StaticClass(),
-		ULEGA_Landing::StaticClass(), ULEGA_FallRecovery::StaticClass()
-	};
-	DefaultEffects = { ULEGE_StaminaRegen::StaticClass() };
-
-	// Template content shipped with the UE 5.8 First Person template (see Docs/TechnicalArchitecture.md).
-	// First-person arms are left empty until the pistol phase supplies arms + weapon (set DefaultArmsMesh in a BP child).
+	// LAST EXIT player model (UE 5.8 First Person template mannequin) and the GASP driver (Game Animation Sample 5.8).
 	DefaultBodyMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple")));
-	DefaultBodyAnimClass = TSoftClassPtr<UAnimInstance>(FSoftObjectPath(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/ABP_Unarmed.ABP_Unarmed_C")));
+	PlayerBodyMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(TEXT("/Game/LastExit/Characters/Player/Mixamo/SK_GasMask.SK_GasMask")));
+	PlayerBodyRetargeter = TSoftObjectPtr<UIKRetargeter>(FSoftObjectPath(TEXT("/Game/LastExit/Characters/Player/Mixamo/RTG_UEFN_to_GasMask.RTG_UEFN_to_GasMask")));
+	DriverMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(TEXT("/Game/Characters/UEFN_Mannequin/Meshes/SKM_UEFN_Mannequin.SKM_UEFN_Mannequin")));
+	DriverAnimClass = TSoftClassPtr<UAnimInstance>(FSoftObjectPath(TEXT("/Game/LastExit/Animation/GASP/ABP_LE_GASP.ABP_LE_GASP_C")));
+
+	SlideEnterMontage = TSoftObjectPtr<UAnimMontage>(FSoftObjectPath(TEXT("/Game/LastExit/Animation/Montages/AM_LE_Slide_Enter.AM_LE_Slide_Enter")));
+	SlideLoopMontage = TSoftObjectPtr<UAnimMontage>(FSoftObjectPath(TEXT("/Game/LastExit/Animation/Montages/AM_LE_Slide_Loop.AM_LE_Slide_Loop")));
+	SlideExitMontage = TSoftObjectPtr<UAnimMontage>(FSoftObjectPath(TEXT("/Game/LastExit/Animation/Montages/AM_LE_Slide_Exit.AM_LE_Slide_Exit")));
 }
 
 ULECharacterMovementComponent* ALECharacter::GetLEMovement() const
@@ -307,80 +314,6 @@ FGenericTeamId ALECharacter::GetGenericTeamId() const
 	return FGenericTeamId(GetTeamId());
 }
 
-UAbilitySystemComponent* ALECharacter::GetAbilitySystemComponent() const
-{
-	const ALEPlayerState* PS = GetPlayerState<ALEPlayerState>();
-	return PS ? PS->GetAbilitySystemComponent() : nullptr;
-}
-
-ULEAbilitySystemComponent* ALECharacter::GetLEAbilitySystem() const
-{
-	return Cast<ULEAbilitySystemComponent>(GetAbilitySystemComponent());
-}
-
-// ------------------------------------------------------------------------------------------------
-// Ability system (ASC on the player state, this character as avatar)
-// ------------------------------------------------------------------------------------------------
-
-void ALECharacter::PossessedBy(AController* NewController)
-{
-	Super::PossessedBy(NewController);
-	InitAbilitySystem(); // server (and listen-server host)
-}
-
-void ALECharacter::OnRep_PlayerState()
-{
-	Super::OnRep_PlayerState();
-	InitAbilitySystem(); // every client, for every character (owner and simulated proxies)
-}
-
-void ALECharacter::UnPossessed()
-{
-	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent(); ASC && ASC->GetAvatarActor() == this)
-	{
-		ASC->CancelAbilities();
-	}
-	Super::UnPossessed();
-}
-
-void ALECharacter::InitAbilitySystem()
-{
-	ALEPlayerState* PS = GetPlayerState<ALEPlayerState>();
-	ULEAbilitySystemComponent* ASC = PS ? Cast<ULEAbilitySystemComponent>(PS->GetAbilitySystemComponent()) : nullptr;
-	if (!ASC)
-	{
-		return;
-	}
-	ASC->InitAbilityActorInfo(PS, this);
-
-	if (HasAuthority() && !ASC->bDefaultAbilitiesGranted)
-	{
-		ASC->bDefaultAbilitiesGranted = true;
-		for (const TSubclassOf<ULEGameplayAbility>& AbilityClass : DefaultAbilities)
-		{
-			if (!AbilityClass)
-			{
-				continue;
-			}
-			const ULEGameplayAbility* CDO = AbilityClass->GetDefaultObject<ULEGameplayAbility>();
-			const int32 InputID = CDO->InputID == ELEAbilityInputID::None ? INDEX_NONE : static_cast<int32>(CDO->InputID);
-			ASC->GiveAbility(FGameplayAbilitySpec(AbilityClass, 1, InputID, this));
-		}
-		for (const TSubclassOf<UGameplayEffect>& EffectClass : DefaultEffects)
-		{
-			if (EffectClass)
-			{
-				const FGameplayEffectContextHandle Context = ASC->MakeEffectContext();
-				const FGameplayEffectSpecHandle Spec = ASC->MakeOutgoingSpec(EffectClass, 1.f, Context);
-				if (Spec.IsValid())
-				{
-					ASC->ApplyGameplayEffectSpecToSelf(*Spec.Data.Get());
-				}
-			}
-		}
-	}
-}
-
 void ALECharacter::PostInitializeComponents()
 {
 	Super::PostInitializeComponents();
@@ -392,22 +325,297 @@ void ALECharacter::PostInitializeComponents()
 	if (ULECharacterMovementComponent* Move = GetLEMovement())
 	{
 		Move->OnTraversalStarted.AddDynamic(this, &ALECharacter::HandleTraversalStarted);
+		Move->OnSlideStateChanged.AddDynamic(this, &ALECharacter::HandleSlideStateChanged);
 	}
 }
 
 void ALECharacter::BeginPlay()
 {
 	Super::BeginPlay();
-	// Load every movement montage once, up front, so no ability ever hitches on a synchronous load.
-	ULETraversalAnimSet::Get()->PreloadAll(PreloadedAnimations);
+	if (HasAuthority() && Vitals)
+	{
+		Vitals->OnHealthChanged.AddDynamic(this, &ALECharacter::HandleHealthChanged);
+	}
+	for (const TSoftObjectPtr<UAnimMontage>* Montage : { &SlideEnterMontage, &SlideLoopMontage, &SlideExitMontage })
+	{
+		if (UAnimMontage* Loaded = Montage->LoadSynchronous())
+		{
+			PreloadedAnimations.Add(Loaded);
+		}
+	}
 }
 
 void ALECharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	UpdateLocomotionPlayRate(DeltaSeconds);
+	JustLandedRemaining = FMath::Max(0.f, JustLandedRemaining - DeltaSeconds);
+	UpdateNoise(DeltaSeconds);
 	UpdateTestDriver();
+	UpdateMovementRequests();
+	UpdateSlideAnimation();
+	UpdateGASPProperties();
 }
+
+void ALECharacter::ApplyDefaultVisuals()
+{
+	if (!FirstPersonArms->GetSkeletalMeshAsset() && !DefaultArmsMesh.IsNull())
+	{
+		if (USkeletalMesh* ArmsAsset = DefaultArmsMesh.LoadSynchronous())
+		{
+			FirstPersonArms->SetSkeletalMeshAsset(ArmsAsset);
+		}
+	}
+	if (!DefaultArmsAnimClass.IsNull())
+	{
+		if (UClass* AnimClass = DefaultArmsAnimClass.LoadSynchronous())
+		{
+			FirstPersonArms->SetAnimInstanceClass(AnimClass);
+		}
+	}
+	if (!GetMesh()->GetSkeletalMeshAsset() && !DriverMesh.IsNull())
+	{
+		if (USkeletalMesh* Driver = DriverMesh.LoadSynchronous())
+		{
+			GetMesh()->SetSkeletalMeshAsset(Driver);
+		}
+	}
+	if (!GetMesh()->GetAnimClass() && !DriverAnimClass.IsNull())
+	{
+		if (UClass* AnimClass = DriverAnimClass.LoadSynchronous())
+		{
+			GetMesh()->SetAnimInstanceClass(AnimClass);
+		}
+		else
+		{
+			UE_LOG(LogLastExitGame, Warning, TEXT("%s: GASP Anim Blueprint %s not found (run Tools/setup_gasp_character.py)."), *GetName(), *DriverAnimClass.ToString());
+		}
+	}
+	if (VisibleBody && !VisibleBody->GetSkeletalMeshAsset())
+	{
+		// The player character when both its mesh and its retargeter exist; otherwise the UE5 Manny fallback.
+		USkeletalMesh* BodyAsset = PlayerBodyMesh.LoadSynchronous();
+		bUsingPlayerBody = BodyAsset && PlayerBodyRetargeter.LoadSynchronous();
+		if (!bUsingPlayerBody)
+		{
+			BodyAsset = DefaultBodyMesh.LoadSynchronous();
+		}
+		if (BodyAsset)
+		{
+			VisibleBody->SetSkeletalMeshAsset(BodyAsset);
+		}
+	}
+}
+
+// ------------------------------------------------------------------------------------------------
+// GASP bridge: what the sample's Anim Blueprint reads through BPI_SandboxCharacter_Pawn
+// ------------------------------------------------------------------------------------------------
+
+const TCHAR* ALECharacter::GetGaitName() const
+{
+	const ULECharacterMovementComponent* Move = GetLEMovement();
+	return Move && Move->IsSprinting() ? TEXT("Sprint") : TEXT("Run");
+}
+
+const TCHAR* ALECharacter::GetGASPMovementModeName() const
+{
+	const ULECharacterMovementComponent* Move = GetLEMovement();
+	if (!Move)
+	{
+		return TEXT("OnGround");
+	}
+	if (Move->IsTraversing() || (Parkour && Parkour->IsDoingTraversal()))
+	{
+		return TEXT("Traversing");
+	}
+	if (Move->IsSliding())
+	{
+		return TEXT("Sliding");
+	}
+	return Move->IsFalling() ? TEXT("InAir") : TEXT("OnGround");
+}
+
+void ALECharacter::UpdateGASPProperties()
+{
+	const ULECharacterMovementComponent* Move = GetLEMovement();
+	if (!Move)
+	{
+		return;
+	}
+	const FName VarName(*(GASPVariablePrefix + TEXT("Get_PropertiesForAnimation_ReturnValue")));
+	const UScriptStruct* Type = nullptr;
+	uint8* Props = LEGASP::FindStructVariable(this, VarName, Type);
+	if (!Props)
+	{
+		if (!bWarnedMissingBridge)
+		{
+			bWarnedMissingBridge = true;
+			UE_LOG(LogLastExitGame, Warning, TEXT("%s: no %s variable: the GASP Anim Blueprint gets no character data. Use BP_LE_Character (Tools/setup_gasp_character.py)."), *GetName(), *VarName.ToString());
+		}
+		return;
+	}
+
+	const bool bCrouched = (bIsCrouched && !Move->IsSliding()) || IsDowned(); // downed: low crouch-crawl
+	LEGASP::SetEnumByName(Type, Props, TEXT("MovementMode"), GetGASPMovementModeName());
+	LEGASP::SetEnumByName(Type, Props, TEXT("RotationMode"), TEXT("Strafe")); // first person: the body faces the view
+	LEGASP::SetEnumByName(Type, Props, TEXT("Gait"), GetGaitName());
+	LEGASP::SetEnumByName(Type, Props, TEXT("Stance"), bCrouched ? TEXT("Crouch") : TEXT("Stand"));
+	LEGASP::SetTransform(Type, Props, TEXT("ActorTransform"), GetActorTransform());
+	LEGASP::SetVector(Type, Props, TEXT("Velocity"), GetVelocity());
+	LEGASP::SetVector(Type, Props, TEXT("InputAcceleration"), Move->GetCurrentAcceleration());
+	LEGASP::SetNumber(Type, Props, TEXT("CurrentMaxAcceleration"), Move->GetMaxAcceleration());
+	LEGASP::SetNumber(Type, Props, TEXT("CurrentMaxDeceleration"), Move->GetMaxBrakingDeceleration());
+	LEGASP::SetRotator(Type, Props, TEXT("AimingRotation"), GetBaseAimRotation());
+	LEGASP::SetBool(Type, Props, TEXT("JustLanded"), JustLandedRemaining > 0.f);
+	LEGASP::SetVector(Type, Props, TEXT("LandVelocity"), LandVelocity);
+	const FRotator Facing(0.f, GetActorRotation().Yaw, 0.f);
+	if (!LEGASP::SetVector(Type, Props, TEXT("OrientationIntent"), Facing.Vector()))
+	{
+		LEGASP::SetRotator(Type, Props, TEXT("OrientationIntent"), Facing);
+	}
+	const FHitResult& Floor = Move->CurrentFloor.HitResult;
+	LEGASP::SetVector(Type, Props, TEXT("GroundLocation"), Floor.bBlockingHit ? FVector(Floor.ImpactPoint) : GetActorLocation() - FVector(0.f, 0.f, GetSimpleCollisionHalfHeight()));
+	LEGASP::SetVector(Type, Props, TEXT("GroundNormal"), Floor.bBlockingHit ? FVector(Floor.ImpactNormal) : FVector::UpVector);
+
+	// Nested input state (what the player wants this frame).
+	if (FStructProperty* InputProp = CastField<FStructProperty>(LEGASP::FindField(Type, TEXT("InputState"))))
+	{
+		void* Input = InputProp->ContainerPtrToValuePtr<void>(Props);
+		const bool bLocal = IsLocallyControlled();
+		LEGASP::SetBool(InputProp->Struct, Input, TEXT("WantsToSprint"), bLocal ? bSprintInputHeld : Move->IsSprinting());
+		LEGASP::SetBool(InputProp->Struct, Input, TEXT("WantsToWalk"), false);
+		LEGASP::SetBool(InputProp->Struct, Input, TEXT("WantsToStrafe"), true);
+		LEGASP::SetBool(InputProp->Struct, Input, TEXT("WantsToAim"), false);
+		LEGASP::SetBool(InputProp->Struct, Input, TEXT("WantsToCrouch"), bCrouched);
+	}
+
+	// Traversal properties (used by the sample's own traversal component; kept consistent for any GASP Blueprint).
+	const FName TraversalVar(*(GASPVariablePrefix + TEXT("Get_PropertiesForTraversal_ReturnValue")));
+	const UScriptStruct* TraversalType = nullptr;
+	if (uint8* Traversal = LEGASP::FindStructVariable(this, TraversalVar, TraversalType))
+	{
+		LEGASP::SetObject(TraversalType, Traversal, TEXT("Capsule"), GetCapsuleComponent());
+		LEGASP::SetObject(TraversalType, Traversal, TEXT("Mesh"), GetMesh());
+		LEGASP::SetObject(TraversalType, Traversal, TEXT("MotionWarping"), MotionWarping);
+		LEGASP::SetEnumByName(TraversalType, Traversal, TEXT("MovementMode"), GetGASPMovementModeName());
+		LEGASP::SetEnumByName(TraversalType, Traversal, TEXT("Gait"), GetGaitName());
+		LEGASP::SetNumber(TraversalType, Traversal, TEXT("Speed"), GetVelocity().Size2D());
+	}
+
+#if !UE_BUILD_SHIPPING
+	if (CVarGASPDebug.GetValueOnGameThread() > 0 && IsLocallyControlled() && GFrameCounter % 60 == 0)
+	{
+		UE_LOG(LogLastExitGame, Display, TEXT("[%s] GASP props: mode %s gait %s stance %s speed %.0f accel %.0f justLanded %d"),
+			HasAuthority() ? TEXT("Server") : TEXT("Client"), *LEGASP::GetEnumName(Type, Props, TEXT("MovementMode")),
+			*LEGASP::GetEnumName(Type, Props, TEXT("Gait")), *LEGASP::GetEnumName(Type, Props, TEXT("Stance")),
+			GetVelocity().Size2D(), Move->GetCurrentAcceleration().Size(), JustLandedRemaining > 0.f ? 1 : 0);
+	}
+#endif
+}
+
+// ------------------------------------------------------------------------------------------------
+// Movement requests (native; the movement component predicts and replicates them through saved moves)
+// ------------------------------------------------------------------------------------------------
+
+void ALECharacter::UpdateMovementRequests()
+{
+	ULECharacterMovementComponent* Move = GetLEMovement();
+	if (!Move || !IsLocallyControlled())
+	{
+		return;
+	}
+	const bool bBusy = Move->IsTraversing() || Move->IsSliding() || Move->IsRecoveringFromLanding();
+	// Sprint: held key, enough stamina, not crouched/sliding/traversing. Stamina is spent on the server (vitals).
+	const bool bWantSprint = bSprintInputHeld && !bBusy && !bIsCrouched && !IsDowned() && Vitals
+		&& (Move->IsSprinting() ? Vitals->HasStaminaToSprint() : Vitals->CanStartSprint());
+	Move->SetSprintInput(bWantSprint);
+}
+
+void ALECharacter::HandleSlideStateChanged(bool bIsSliding)
+{
+	if (bIsSliding && HasAuthority())
+	{
+		ReportMovementNoise(800.f, TEXT("Slide"));
+	}
+	if (!bIsSliding)
+	{
+		StopSlideAnimation(true);
+		if (IsLocallyControlled())
+		{
+			if (ULECharacterMovementComponent* Move = GetLEMovement())
+			{
+				Move->SetSlideInput(false);
+				if (!bCrouchInputHeld && !Move->IsTraversing())
+				{
+					UnCrouch();
+				}
+			}
+		}
+	}
+}
+
+void ALECharacter::UpdateSlideAnimation()
+{
+	const ULECharacterMovementComponent* Move = GetLEMovement();
+	UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	if (!Move || !Anim)
+	{
+		return;
+	}
+	if (Move->IsSliding())
+	{
+		UAnimMontage* Enter = SlideEnterMontage.Get();
+		UAnimMontage* Loop = SlideLoopMontage.Get();
+		if (!bSlideAnimating)
+		{
+			bSlideAnimating = true;
+			if (Enter)
+			{
+				Anim->Montage_Play(Enter, 1.f);
+			}
+		}
+		else if (Loop && !Anim->Montage_IsPlaying(Enter) && !Anim->Montage_IsPlaying(Loop))
+		{
+			Anim->Montage_Play(Loop, 1.f);
+		}
+	}
+	else if (bSlideAnimating)
+	{
+		StopSlideAnimation(true);
+	}
+}
+
+void ALECharacter::StopSlideAnimation(bool bPlayExit)
+{
+	if (!bSlideAnimating)
+	{
+		return;
+	}
+	bSlideAnimating = false;
+	UAnimInstance* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	const ULECharacterMovementComponent* Move = GetLEMovement();
+	if (!Anim)
+	{
+		return;
+	}
+	if (bPlayExit && SlideExitMontage.Get() && Move && !Move->IsTraversing())
+	{
+		Anim->Montage_Play(SlideExitMontage.Get(), 1.f); // replaces enter/loop
+	}
+	else
+	{
+		for (UAnimMontage* Montage : { SlideEnterMontage.Get(), SlideLoopMontage.Get() })
+		{
+			if (Montage && Anim->Montage_IsPlaying(Montage))
+			{
+				Anim->Montage_Stop(0.2f, Montage);
+			}
+		}
+	}
+}
+
+// ------------------------------------------------------------------------------------------------
+// Test driver
+// ------------------------------------------------------------------------------------------------
 
 void ALECharacter::UpdateTestDriver()
 {
@@ -419,17 +627,13 @@ void ALECharacter::UpdateTestDriver()
 	const int32 Mode = LETestTargets(*this) ? CVarTestAutoRun.GetValueOnGameThread() : 0;
 	if (Mode > 0)
 	{
-		AddMovementInput(GetActorForwardVector(), 1.f);
+		AddMovementInput(GetActorForwardVector().RotateAngleAxis(CVarTestAutoRunYaw.GetValueOnGameThread(), FVector::UpVector), 1.f);
 	}
 	const bool bWantSprint = Mode >= 2;
 	if (bWantSprint != bTestAutoSprinting)
 	{
 		bTestAutoSprinting = bWantSprint;
 		bWantSprint ? HandleSprintPressed() : HandleSprintReleased();
-	}
-	else if (bWantSprint && !bSprintInputHeld)
-	{
-		HandleSprintPressed();
 	}
 #endif
 }
@@ -476,56 +680,6 @@ void ALECharacter::DebugReleaseInput(FName Action)
 	}
 }
 
-void ALECharacter::UpdateLocomotionPlayRate(float DeltaSeconds)
-{
-	// The template locomotion blend space tops out at a run; speed its cycle up while sprinting so feet do not slide.
-	USkeletalMeshComponent* Body = GetMesh();
-	const UAnimInstance* Anim = Body ? Body->GetAnimInstance() : nullptr;
-	const ULECharacterMovementComponent* Move = GetLEMovement();
-	float Target = 1.f;
-	if (Anim && Move && Move->IsMovingOnGround() && !Move->IsSliding() && !Anim->IsAnyMontagePlaying() && LocomotionRunAnimSpeed > 1.f)
-	{
-		Target = FMath::Clamp(GetVelocity().Size2D() / LocomotionRunAnimSpeed, 1.f, MaxSprintAnimRate);
-	}
-	CurrentAnimRate = FMath::FInterpTo(CurrentAnimRate, Target, DeltaSeconds, 6.f);
-	if (Body && !FMath::IsNearlyEqual(Body->GlobalAnimRateScale, CurrentAnimRate, 0.001f))
-	{
-		Body->GlobalAnimRateScale = CurrentAnimRate;
-	}
-}
-
-void ALECharacter::ApplyDefaultVisuals()
-{
-	if (!FirstPersonArms->GetSkeletalMeshAsset() && !DefaultArmsMesh.IsNull())
-	{
-		if (USkeletalMesh* ArmsAsset = DefaultArmsMesh.LoadSynchronous())
-		{
-			FirstPersonArms->SetSkeletalMeshAsset(ArmsAsset);
-		}
-	}
-	if (!DefaultArmsAnimClass.IsNull())
-	{
-		if (UClass* AnimClass = DefaultArmsAnimClass.LoadSynchronous())
-		{
-			FirstPersonArms->SetAnimInstanceClass(AnimClass);
-		}
-	}
-	if (!GetMesh()->GetSkeletalMeshAsset() && !DefaultBodyMesh.IsNull())
-	{
-		if (USkeletalMesh* BodyAsset = DefaultBodyMesh.LoadSynchronous())
-		{
-			GetMesh()->SetSkeletalMeshAsset(BodyAsset);
-		}
-	}
-	if (!DefaultBodyAnimClass.IsNull())
-	{
-		if (UClass* AnimClass = DefaultBodyAnimClass.LoadSynchronous())
-		{
-			GetMesh()->SetAnimInstanceClass(AnimClass);
-		}
-	}
-}
-
 // ------------------------------------------------------------------------------------------------
 // Input
 // ------------------------------------------------------------------------------------------------
@@ -554,7 +708,6 @@ namespace LEInput
 		}
 	}
 }
-
 void ALECharacter::EnsureDefaultInput()
 {
 	if (!MoveAction)   { MoveAction = LEInput::MakeAction(this, TEXT("IA_LE_Move"), EInputActionValueType::Axis2D); }
@@ -654,61 +807,77 @@ void ALECharacter::HandleLook(const FInputActionValue& Value)
 
 void ALECharacter::HandleJumpPressed()
 {
-	// Contextual: in front of a valid obstacle Space triggers the matching traversal ability (also mid-air to catch ledges).
+	if (IsDowned())
+	{
+		return;
+	}
+	// Contextual: in front of a valid obstacle Space starts the GASP traversal (also mid-air to catch ledges).
 	if (Parkour && Parkour->bTraverseOnJump && Parkour->TryTraversal())
 	{
 		return;
 	}
-	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent())
+	const ULECharacterMovementComponent* Move = GetLEMovement();
+	if (Move && (Move->IsTraversing() || Move->IsRecoveringFromLanding()))
 	{
-		ASC->AbilityLocalInputPressed(static_cast<int32>(ELEAbilityInputID::Jump));
 		return;
 	}
-	Jump(); // no ability system yet (e.g. before the player state replicated)
+	Jump(); // CMC jump flag -> predicted and replayed by the server; GASP's jump databases animate it
 }
 
 void ALECharacter::HandleJumpReleased()
 {
-	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent())
-	{
-		ASC->AbilityLocalInputReleased(static_cast<int32>(ELEAbilityInputID::Jump));
-	}
 	StopJumping();
 }
 
 void ALECharacter::HandleSprintPressed()
 {
 	bSprintInputHeld = true;
-	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent())
+	if (bIsCrouched && GetLEMovement() && !GetLEMovement()->IsSliding())
 	{
-		ASC->AbilityLocalInputPressed(static_cast<int32>(ELEAbilityInputID::Sprint));
+		UnCrouch(); // sprinting stands the character up
 	}
 }
 
 void ALECharacter::HandleSprintReleased()
 {
 	bSprintInputHeld = false;
-	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent())
-	{
-		ASC->AbilityLocalInputReleased(static_cast<int32>(ELEAbilityInputID::Sprint));
-	}
 }
 
 void ALECharacter::HandleCrouchPressed()
 {
-	// GA_Slide (granted first) activates when moving fast enough; otherwise GA_Crouch does.
-	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent())
+	bCrouchInputHeld = true;
+	ULECharacterMovementComponent* Move = GetLEMovement();
+	if (!Move || Move->IsTraversing() || IsDowned())
 	{
-		ASC->AbilityLocalInputPressed(static_cast<int32>(ELEAbilityInputID::Crouch));
+		return;
 	}
+	// Fast enough: slide (predicted custom movement mode); otherwise crouch.
+	if (Move->CanStartSlide())
+	{
+		Move->SetSlideInput(true);
+		return;
+	}
+	Crouch();
 }
 
 void ALECharacter::HandleCrouchReleased()
 {
-	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent())
+	bCrouchInputHeld = false;
+	ULECharacterMovementComponent* Move = GetLEMovement();
+	if (!Move)
 	{
-		ASC->AbilityLocalInputReleased(static_cast<int32>(ELEAbilityInputID::Crouch));
+		return;
 	}
+	if (Move->WantsToSlide() || Move->IsSliding())
+	{
+		Move->SetSlideInput(false); // the slide ends when the movement component says so (HandleSlideStateChanged)
+		if (!Move->IsSliding())
+		{
+			UnCrouch();
+		}
+		return;
+	}
+	UnCrouch();
 }
 
 bool ALECharacter::CanJumpInternal_Implementation() const
@@ -726,7 +895,7 @@ bool ALECharacter::CanJumpInternal_Implementation() const
 }
 
 // ------------------------------------------------------------------------------------------------
-// Camera feedback hooks
+// Landing, crouch and traversal hooks
 // ------------------------------------------------------------------------------------------------
 
 void ALECharacter::Landed(const FHitResult& Hit)
@@ -738,47 +907,21 @@ void ALECharacter::Landed(const FHitResult& Hit)
 		return; // ignore landings re-simulated during client move replays
 	}
 	const float Impact = Move->GetLastLandingImpactSpeed();
+	// GASP landing animation: the Anim Blueprint picks light/heavy land databases from JustLanded + LandVelocity.
+	JustLandedRemaining = JustLandedTime;
+	LandVelocity = FVector(GetVelocity().X, GetVelocity().Y, -Impact);
 
-	if (IsLocallyControlled())
+	if (IsLocallyControlled() && Bodycam)
 	{
-		if (Bodycam)
-		{
-			Bodycam->AddLandingImpact(Impact);
-		}
-		// GA_Landing / GA_FallRecovery pick the event up by speed band (predicted; activated on the server via GAS).
-		if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent())
-		{
-			FGameplayEventData Payload;
-			Payload.EventTag = LETags::Event_Movement_LandingImpact;
-			Payload.Instigator = this;
-			Payload.Target = this;
-			Payload.EventMagnitude = Impact;
-			ASC->HandleGameplayEvent(Payload.EventTag, &Payload);
-		}
+		Bodycam->AddLandingImpact(Impact);
 	}
-
-	if (HasAuthority())
+	if (HasAuthority() && Vitals)
 	{
-		ApplyFallDamage(Impact);
+		Vitals->ApplyFallDamage(Impact); // server's own landing simulation, never a client-reported speed
 	}
-}
-
-void ALECharacter::ApplyFallDamage(float ImpactSpeed)
-{
-	// Server-authoritative: uses the server's own landing simulation, never a client-reported speed.
-	const ULEGA_FallRecovery* Rules = GetDefault<ULEGA_FallRecovery>();
-	UAbilitySystemComponent* ASC = GetAbilitySystemComponent();
-	if (!ASC || ImpactSpeed < Rules->DangerousLandingSpeed)
+	if (HasAuthority() && Impact > 350.f)
 	{
-		return;
-	}
-	const FGameplayEffectSpecHandle Spec = ASC->MakeOutgoingSpec(ULEGE_FallDamage::StaticClass(), 1.f, ASC->MakeEffectContext());
-	if (Spec.IsValid())
-	{
-		const float Damage = Rules->BaseDamage + (ImpactSpeed - Rules->DangerousLandingSpeed) * Rules->DamagePerSpeed;
-		Spec.Data->SetSetByCallerMagnitude(LETags::SetByCaller_Damage, -Damage);
-		ASC->ApplyGameplayEffectSpecToSelf(*Spec.Data.Get());
-		UE_LOG(LogLastExitGame, Log, TEXT("%s: dangerous landing at %.0f cm/s -> %.0f fall damage."), *GetName(), ImpactSpeed, Damage);
+		ReportMovementNoise(FMath::Clamp(Impact * 1.2f, 600.f, 2200.f), TEXT("Landing"));
 	}
 }
 
@@ -802,9 +945,74 @@ void ALECharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdj
 
 void ALECharacter::HandleTraversalStarted(ELETraversalType Type, float ObstacleHeight)
 {
+	if (HasAuthority())
+	{
+		ReportMovementNoise(900.f, TEXT("Traversal"));
+	}
 	if (Bodycam && IsLocallyControlled())
 	{
-		const bool bVault = Type == ELETraversalType::Vault || Type == ELETraversalType::LowVault || Type == ELETraversalType::HighVault;
-		Bodycam->AddTraversalJolt(bVault ? 2.f : (Type == ELETraversalType::Climb ? 4.5f : 3.5f));
+		Bodycam->OnTraversalStarted(Type, ObstacleHeight);
 	}
+}
+
+bool ALECharacter::IsDowned() const
+{
+	return Vitals && Vitals->GetHealth() <= 0.f;
+}
+
+void ALECharacter::HandleHealthChanged(float NewHealth, float OldHealth)
+{
+	// Server: 0 HP puts the player down (crawling, no sprint or parkour). Revive comes with the combat phase.
+	if (NewHealth <= 0.f && OldHealth > 0.f)
+	{
+		if (ALEPlayerState* PS = GetPlayerState<ALEPlayerState>())
+		{
+			PS->SetLifeState(ELELifeState::Downed);
+		}
+		if (ULECharacterMovementComponent* Move = GetLEMovement())
+		{
+			Move->SetSprintInput(false);
+		}
+		UE_LOG(LogLastExitGame, Display, TEXT("[Server] %s is down."), *GetName());
+	}
+	else if (NewHealth > 0.f && OldHealth <= 0.f)
+	{
+		if (ALEPlayerState* PS = GetPlayerState<ALEPlayerState>())
+		{
+			PS->SetLifeState(ELELifeState::Alive);
+		}
+	}
+}
+
+void ALECharacter::ReportMovementNoise(float Range, FName Tag)
+{
+	// Heard by zombies (AI perception hearing). Server only: the server's simulation of every player makes the noise.
+	UAISense_Hearing::ReportNoiseEvent(this, GetActorLocation(), 1.f, this, Range, Tag);
+}
+
+void ALECharacter::UpdateNoise(float DeltaSeconds)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	const ULECharacterMovementComponent* Move = GetLEMovement();
+	if (!Move || !Move->IsMovingOnGround())
+	{
+		return;
+	}
+	const float Speed = GetVelocity().Size2D();
+	FootstepNoiseCooldown -= DeltaSeconds;
+	if (FootstepNoiseCooldown > 0.f || Speed < 250.f || bIsCrouched)
+	{
+		return; // walking and crouching are quiet
+	}
+	const bool bSprint = Move->IsSprinting();
+	ReportMovementNoise(bSprint ? 1400.f : 600.f, TEXT("Footstep"));
+	FootstepNoiseCooldown = bSprint ? 0.35f : 0.5f;
+}
+
+UIKRetargeter* ALECharacter::GetBodyRetargeter() const
+{
+	return bUsingPlayerBody ? PlayerBodyRetargeter.Get() : ULERetargetAnimInstance::GetDefaultRetargeter().LoadSynchronous();
 }

@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Core/LETypes.h"
 #include "LEBodycamComponent.generated.h"
 
 class UCameraComponent;
@@ -106,6 +107,39 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "LastExit|Bodycam")
 	void AddTraversalJolt(float Strength);
 
+	/**
+	 * A traversal montage started (owner only). Sets the per-type head weight (how much of the animated head
+	 * motion the camera follows) and a short kick: vaults dip and roll towards the hand on the obstacle, mantles
+	 * pitch down to the ledge then pull up, climbs follow the head the most.
+	 */
+	void OnTraversalStarted(ELETraversalType Type, float ObstacleHeight);
+
+	// ---- Per-action camera (synchronised with the GASP animation through the driver mesh's head bone) ----
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Actions", meta = (ClampMin = "0", ClampMax = "1"))
+	float VaultHeadWeight = 0.6f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Actions", meta = (ClampMin = "0", ClampMax = "1"))
+	float MantleHeadWeight = 0.75f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Actions", meta = (ClampMin = "0", ClampMax = "1"))
+	float ClimbHeadWeight = 0.85f;
+
+	/** Vault: roll kick (degrees) towards the planting hand. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Actions")
+	float VaultRollKick = 4.f;
+
+	/** Extra field of view at full sprint (degrees), eased in with speed. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Actions")
+	float SprintFOVBoost = 5.f;
+
+	/** Forward pitch at full sprint (degrees): the body leans into the run. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Actions")
+	float SprintLeanPitch = 1.5f;
+
+	/** Slide: camera roll (degrees) while sliding. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Actions")
+	float SlideRoll = 3.f;
+
 	/** Applies lens settings to the camera (FOV, post-process). Call after changing lens properties at runtime. */
 	UFUNCTION(BlueprintCallable, Category = "LastExit|Bodycam")
 	void ApplyLensSettings();
@@ -120,10 +154,6 @@ public:
 	// ---- Body-driven camera (the camera follows the animated head during vaults, mantles, climbs, rolls) ----
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body")
 	FName HeadBoneName = TEXT("head");
-
-	/** How much of the head's animated motion reaches the camera during traversal / recovery montages (0..1). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body", meta = (ClampMin = "0", ClampMax = "1"))
-	float TraversalHeadWeight = 0.75f;
 
 	/** Same, while a landing reaction plays. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body", meta = (ClampMin = "0", ClampMax = "1"))
@@ -189,6 +219,10 @@ private:
 	float LandingVelocity = 0.f;
 
 	float JoltPitch = 0.f;
+	float JoltRoll = 0.f;
+	float ActionHeadWeight = 0.75f;
+	float CurrentFOVBoost = 0.f;
+	float CurrentLean = 0.f;
 
 	FRotator LastControlRotation = FRotator::ZeroRotator;
 	FRotator SwayRotation = FRotator::ZeroRotator;

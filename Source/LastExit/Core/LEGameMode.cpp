@@ -1,5 +1,7 @@
 #include "Core/LEGameMode.h"
 
+#include "AI/LEHordeDirector.h"
+
 #include "Core/LEGameState.h"
 #include "Core/LEPlayerController.h"
 #include "Core/LEPlayerState.h"
@@ -11,10 +13,14 @@
 #include "Player/LECharacter.h"
 #include "TimerManager.h"
 #include "UI/LEHUD.h"
+#include "UObject/ConstructorHelpers.h"
 
 ALEGameMode::ALEGameMode()
 {
-	DefaultPawnClass = ALECharacter::StaticClass();
+	// The GASP-animated player (Blueprint child of ALECharacter that implements the sample's pawn interface, made by
+	// Tools/setup_gasp_character.py). Falls back to the native class if the Blueprint is missing.
+	static ConstructorHelpers::FClassFinder<APawn> GASPCharacter(TEXT("/Game/LastExit/Characters/BP_LE_Character"));
+	DefaultPawnClass = GASPCharacter.Succeeded() ? GASPCharacter.Class : TSubclassOf<APawn>(ALECharacter::StaticClass());
 	PlayerControllerClass = ALEPlayerController::StaticClass();
 	PlayerStateClass = ALEPlayerState::StaticClass();
 	GameStateClass = ALEGameState::StaticClass();
@@ -52,6 +58,22 @@ void ALEGameMode::BeginPlay()
 		{
 			GS->SetExtractionZone(*It);
 			break;
+		}
+	}
+
+	// Zombies: a level can place and tune its own horde director; otherwise one is spawned with the defaults.
+	if (bSpawnHordeDirector)
+	{
+		for (TActorIterator<ALEHordeDirector> It(GetWorld()); It; ++It)
+		{
+			HordeDirector = *It;
+			break;
+		}
+		if (!HordeDirector)
+		{
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			HordeDirector = GetWorld()->SpawnActor<ALEHordeDirector>(ALEHordeDirector::StaticClass(), FTransform::Identity, Params);
 		}
 	}
 
@@ -232,6 +254,10 @@ void ALEGameMode::NotifyExtractionCalled(ALEExtractionZone* Zone, uint8 TeamId, 
 	{
 		UE_LOG(LogLastExitGame, Log, TEXT("Team %d called the helicopter (%.0fs)."), TeamId + 1, ArrivalTime);
 		SetPhase(ELEMatchPhase::ExtractionInProgress, ArrivalTime);
+		if (HordeDirector && Zone)
+		{
+			HordeDirector->SetExtractionActive(true, Zone->GetActorLocation()); // the helicopter draws the horde
+		}
 	}
 }
 
@@ -241,6 +267,10 @@ void ALEGameMode::NotifyExtractionAborted(ALEExtractionZone* Zone, uint8 TeamId)
 	{
 		UE_LOG(LogLastExitGame, Log, TEXT("Team %d left the extraction zone; extraction aborted."), TeamId + 1);
 		SetPhase(ELEMatchPhase::ExtractionAvailable, 0.f);
+		if (HordeDirector)
+		{
+			HordeDirector->SetExtractionActive(false, FVector::ZeroVector);
+		}
 	}
 }
 

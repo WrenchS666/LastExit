@@ -73,6 +73,13 @@ protected:
 	virtual void BeginPlay() override;
 
 	void AssignTeam(AController* Player);
+
+	/** Spawn a horde director (zombies) at match start when the level has none. */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|AI")
+	bool bSpawnHordeDirector = true;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class ALEHordeDirector> HordeDirector;
 	void SetPhase(ELEMatchPhase NewPhase, float Duration);
 	void UpdateMatch();
 

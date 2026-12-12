@@ -1,4 +1,4 @@
-// LAST EXIT - game instance (initialises the Gameplay Ability System globals).
+// LAST EXIT - game instance.
 
 #pragma once
 

@@ -1,27 +1,38 @@
-# AI Design (planned — not implemented yet)
+# AI Design
 
-Nothing in this document is in the build yet. It is the design for Phase 4/5 and the companion phase, written
-against the architecture that already exists (`IGenericTeamAgentInterface` on `ALECharacter`, NavMeshBoundsVolume
-in the map, extraction-zone events).
+## Zombies (implemented, `Source/LastExit/AI/`)
+Server-authoritative; clients see replicated movement, health/death state and multicast actions.
 
-## Zombies (Phase 5)
-**States**: Idle → Wander → Investigate (sound) → Chase (sight) → Attack → Search (last known location) → Wander.
-**Senses** (AIPerception): sight (cone 70°, 25 m, reduced at night/fog), hearing via `ReportNoiseEvent`:
-gunshot 60 m, sprint footsteps 12 m, landing/vault 10 m, slide 8 m. Team id 254 (hostile to all players).
-**Scalability**: no hundreds of independent agents. Plan:
-1. A server-side *Horde Director* owns spawn budgets per area and despawns out-of-sight zombies.
-2. Distant zombies use a cheap "crowd" update (timer-driven, 2–4 Hz, no perception), near ones get full AI.
-3. Significance-based animation update rates; pooled actors.
-4. Extraction call (`OnExtractionStateChanged`) raises the director's budget around the plaza (zombie pressure).
-**Parkour interaction**: zombies cannot mantle above 125 cm; vertical routes are the escape. Fast zombies can vault.
+| Class | Role |
+|---|---|
+| `ALEZombieCharacter` | Mixamo "Warzombie" mesh (scaled 0.9), types Walker / Runner (wander 90, chase 230 / 560 cm/s), health 100, melee attack (range 150 cm, 12 / 8 damage, 2.2 s cooldown; the hit lands after 0.55 s only if the player is still in reach and in front), hit reaction, scream, death (random death animation, corpse removed after 15 s). Team 254. |
+| `ULEZombieAnimInstance` | native animation graph (no Anim Blueprint): idle / walk / run blended by speed with speed-matched play rates, plus a one-shot player for attack, neck bite, scream, hit and death (death holds its last frame). |
+| `ALEZombieAIController` | AI perception: sight (26 m, 120° cone) and hearing (40 m). State machine at 5 Hz: Idle → Wander → Investigate (noise) → Chase (sight, alerts zombies within 15 m, 35 % scream) → Attack → Search (last known position, 8 s) → Idle. Ignores downed players. Nav mesh only: zombies cannot vault, mantle or climb, so parkour is the escape. |
+| `ALEHordeDirector` | server-only population manager spawned by the game mode: keeps `MaxAlive` (16) zombies 22–45 m from living players, out of their view, 25 % runners; removes zombies more than 80 m from every player; extraction raises the budget × 1.75 and spawns half of them around the zone. Builds the runtime nav mesh at match start. |
 
-## AI companion (Phase 3/4)
-One per player (configurable), same team, server-controlled `AAIController` + StateTree/Behavior Tree.
-**Commands** (enum + optional target, sent via the same server-routed command path as team messages):
-FOLLOW, HOLD POSITION, MOVE HERE, REGROUP, HELP ME, ATTACK ZOMBIES, STAY QUIET, REVIVE ME, GO TO EXTRACTION,
-DEFEND THIS AREA. Input layer: quick keys, a command wheel, and text (`Companion follow`) — voice later through the
-same command enum. No external AI service is needed for basic behaviour.
-**Autonomy**: follows sprinting owner, picks nav links for parkour routes (smart links on fire escapes/vaults),
-reacts to threats, revives the owner, moves to extraction when it starts.
-**Limits**: never teleports during play, never damages its owner/team (team check in damage), not invulnerable,
-cannot complete extraction alone (counts only alongside its owner).
+**Noise** (`ALECharacter::ReportMovementNoise`, server): sprint footsteps 14 m every 0.35 s, running 6 m, landing
+6–22 m (by impact speed), traversal 9 m, slide 8 m. Walking and crouching are silent.
+
+**Downed players**: at 0 HP the player is down (crawl 70 cm/s, no sprint/jump/parkour, life state Downed); zombies
+move on to other players. Revive comes with the combat phase.
+
+**Commands**: `le.Zombies.Enable 0/1`, `le.Zombies.Max N`, `le.Zombies.Spawn N [min] [max]`, `le.Zombies.KillAll`,
+`le.Zombies.Debug 1`. Scripted test: `Tools/run_zombie_test.py`.
+
+**Test (2-player listen server, 120 ms lag, 12 Dec 2026)**: zombies chase and attack (host 100 → 0 HP with 3 zombies,
+attack/neck-bite animations on both machines), switch to the other player when one is down, cannot reach a player on
+the 180 cm block, investigate a sprint heard behind a wall, die with their death animation on both machines and are
+removed after 15 s; the director keeps 6 alive around the players.
+
+**Not yet**: crowd LOD for distant zombies (timer-only update without perception), significance-based animation
+rates, pooling, gunshot noise (no pistol yet), fast zombies vaulting low obstacles.
+
+## AI companion (next)
+One per player (configurable), same team, server-controlled `AAIController`. It can reuse `ALECharacter` (GASP
+animation, retargeted body) with an AI controller and the traversal scan for nav links.
+**Commands** (enum + optional target, server-routed like team messages): FOLLOW, HOLD POSITION, MOVE HERE, REGROUP,
+HELP ME, ATTACK ZOMBIES, STAY QUIET, REVIVE ME, GO TO EXTRACTION, DEFEND THIS AREA. Input: quick keys, a command
+wheel, text (`Companion follow`).
+**Autonomy**: follows a sprinting owner, uses parkour routes through smart links (fire escapes, vaults), reacts to
+threats, revives the owner, moves to extraction when it starts.
+**Limits**: never teleports during play, never damages its team, not invulnerable, cannot extract alone.

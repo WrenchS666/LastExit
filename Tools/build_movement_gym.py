@@ -8,10 +8,10 @@ and facing +X, with the standard traversal obstacles in order. Hold Sprint + For
 obstacle should be traversed automatically (sprint auto-traversal), or press Jump in front of each one.
 
 Lane obstacles (distance from spawn -> expected action):
-   4 m  barricade 90 cm, 60 deep            -> LowVault (hurdle)
+   4 m  barricade 90 cm, 40 deep            -> hurdle (GASP hurdles obstacles thinner than 60 cm)
   10 m  car (body 110 cm, cabin 160 cm, 190 deep) -> Mantle (deeper than VaultMaxDepth), run across, drop
   17 m  block 180 cm, 300 deep              -> Mantle (2.5 m climb-up animation above 150 cm)
-  24 m  wall 290 cm, 300 deep, "Climbable"  -> Climb
+  24 m  wall 250 cm, 300 deep, "Climbable"  -> Climb (GASP's tallest traversal is the 2.5 m climb)
   31 m  wall with window (sill 90, 230 high)-> LowVault through the window
   38 m  plain wall 400 cm                   -> nothing (blocked; not climbable)
 Only actors tagged LE_Generated are replaced when the script is run again.
@@ -65,14 +65,14 @@ def lane(team, y):
     sp.set_actor_label("GymSpawn_T%d" % (team + 1))
 
     x = x0 + 400
-    box_minmax("Barricade_90", x, y - w, 0, x + 60, y + w, 90, M_PROP, f)
+    box_minmax("Barricade_90", x, y - w, 0, x + 40, y + w, 90, M_PROP, f)
     x = x0 + 1000
     box_minmax("Car_Body", x, y - w, 30, x + 190, y + w, 110, M_PROP, f)
     box_minmax("Car_Cabin", x + 10, y - w + 40, 110, x + 180, y + w - 40, 160, M_PROP, f)
     x = x0 + 1700
     box_minmax("Block_180", x, y - w, 0, x + 300, y + w, 180, M_PROP, f)
     x = x0 + 2400
-    box_minmax("Wall_290_Climbable", x, y - w, 0, x + 300, y + w, 290, M_WALL, f, tags=("Climbable",))
+    box_minmax("Wall_250_Climbable", x, y - w, 0, x + 300, y + w, 250, M_WALL, f, tags=("Climbable",))
     x = x0 + 3100
     box_minmax("Window_Sill", x, y - w, 0, x + 30, y + w, 90, M_WALL, f)
     box_minmax("Window_Lintel", x, y - w, 320, x + 30, y + w, 420, M_WALL, f)
@@ -106,6 +106,12 @@ def build():
         lane(team, -900.0 + team * 600.0)
 
     spawn_class("/Script/LastExit.LEExtractionZone", unreal.Vector(3200, 2200, 400), unreal.Rotator(), "Gameplay")
+
+    # Nav mesh for zombies (they walk around the obstacles players vault over).
+    nav = actor_sub.spawn_actor_from_class(unreal.NavMeshBoundsVolume, unreal.Vector(500, 0, 300), unreal.Rotator())
+    nav.set_actor_scale3d(unreal.Vector(36.0, 31.0, 6.0))  # brush is 200 cm: covers the 7000 x 6000 ground
+    nav.set_folder_path("Gameplay")
+    nav.set_editor_property("tags", [unreal.Name(GEN_TAG)])
     level_sub.save_current_level()
     unreal.log("LastExit: movement gym saved to " + MAP_PATH)
 

@@ -42,3 +42,11 @@ desktop.ini
 # Python cache from editor scripts
 __pycache__/
 *.pyc
+
+# Third-party packs that must never be committed (NoAI-flagged licence)
+Content/JustBStudios/
+
+# Raw source art (Mixamo FBX etc.) stays outside Git; only imported .uasset files are tracked
+*.fbx
+*.FBX
+*.zip

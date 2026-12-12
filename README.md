@@ -10,14 +10,15 @@ Movement beats firepower.
 | System | Status |
 |---|---|
 | Bodycam first-person character (lens, bob, sway, landing kick, comfort slider) | implemented |
-| Movement on the **Gameplay Ability System**: sprint, jump, crouch, slide, low/high vault, mantle, climb, landing, fall recovery | implemented, tested on a 2-player listen server (120 ms lag, 0 corrections) |
-| Traversal animation: Epic Game Animation Sample montages + motion warping, distance matching | implemented (third-person body; no first-person arms yet) |
-| Health / stamina attributes, stamina cost, fall damage (gameplay effects) | implemented |
+| Animation and movement on Epic's **Game Animation Sample (GASP 5.8)**: motion matching, GASP traversal chooser (hurdle, mantle, climb), warping, foot IK; sprint, crouch, slide, jump, landing | implemented, tested on a 2-player listen server (120 ms lag) |
+| Player character: Mixamo "Gas Mask" survivor, retargeted from GASP at runtime | implemented (no first-person arms yet) |
+| Health / stamina (vitals component), stamina drain, fall damage, downed state | implemented |
+| Zombies (Mixamo): sight + hearing AI, chase/attack/search, horde director, extraction pressure | implemented, tested on a 2-player listen server |
 | Teams (4 × 3, configurable), team spawns, teammate HUD, team messages | implemented |
 | Match phases + helicopter extraction + victory | implemented (graybox helicopter) |
 | Graybox city + movement gym generators | implemented (`Tools/build_graybox.py`, `Tools/build_movement_gym.py`) |
 | Post-apocalyptic parkour city `L_City_PostApo` (400 m, World Partition, Nanite, furnished interiors) | implemented (`Tools/build_postapo_city.py`); scripted 2-player interior test (`Tools/run_interior_net_test.py`); standalone ≈150 fps at 720p (`Tools/run_perf_test.py`) |
-| Pistol, health, downed/revive, zombies, AI companion | not started — see `Docs/DevelopmentRoadmap.md` |
+| Pistol, revive, AI companion | not started — see `Docs/DevelopmentRoadmap.md` |
 
 ## Requirements
 * Windows 10/11, Unreal Engine **5.8** (Epic launcher build), Visual Studio 2022 with *Game development with C++*.
@@ -39,12 +40,13 @@ Movement beats firepower.
 ## Controls
 WASD move · Mouse look · **Space** jump / vault / mantle (also catches ledges mid-air) · **Left Shift** sprint ·
 **Left Ctrl / C** crouch (slide when running) · sprinting into a low obstacle vaults it automatically ·
-`~` then `TeamSay <text>` for team chat · `le.ParkourDebug 1` shows parkour scans · `le.AbilityDebug 1` logs
-ability activation · `le.NetDebug 1` logs network corrections · test commands `le.Test.*` (see Docs/MovementSystem.md).
+`~` then `TeamSay <text>` for team chat · `le.ParkourDebug 1` shows parkour scans · `le.GASPDebug 1` logs the GASP
+inputs · `le.NetDebug 1` logs network corrections · zombies `le.Zombies.*` (Docs/AI_Design.md) · test commands
+`le.Test.*` (Docs/MovementSystem.md).
 
 ## Repository layout
 ```
-Source/LastExit/   C++ (Core, Abilities, Animation, Player, Movement, Match, UI)
+Source/LastExit/   C++ (Core, Animation, Player, Movement, AI, Match, UI); Source/LastExitEditor/ editor tools
 Config/            Engine/game/input settings (match rules in DefaultGame.ini)
 Content/           Epic template mannequins + prototyping materials, generated map
 Tools/             Editor Python (graybox + post-apocalyptic city builders, movement gym, parkour animation setup,

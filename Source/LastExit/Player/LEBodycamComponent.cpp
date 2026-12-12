@@ -10,9 +10,6 @@
 #include "Animation/AnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
-#include "Abilities/Core/LEGameplayTags.h"
-#include "AbilitySystemComponent.h"
-#include "AbilitySystemGlobals.h"
 
 ULEBodycamComponent::ULEBodycamComponent()
 {
@@ -100,6 +97,28 @@ void ULEBodycamComponent::AddTraversalJolt(float Strength)
 	JoltPitch += Strength;
 }
 
+void ULEBodycamComponent::OnTraversalStarted(ELETraversalType Type, float ObstacleHeight)
+{
+	switch (Type)
+	{
+	case ELETraversalType::LowVault:
+	case ELETraversalType::Vault:
+	case ELETraversalType::HighVault:
+		ActionHeadWeight = VaultHeadWeight;
+		JoltPitch += 2.f;
+		JoltRoll += (FMath::RandBool() ? 1.f : -1.f) * VaultRollKick;
+		break;
+	case ELETraversalType::Climb:
+		ActionHeadWeight = ClimbHeadWeight;
+		JoltPitch += 4.5f;
+		break;
+	default: // mantle
+		ActionHeadWeight = MantleHeadWeight;
+		JoltPitch += 2.5f + FMath::Clamp(ObstacleHeight / 100.f, 0.f, 2.f);
+		break;
+	}
+}
+
 FVector ULEBodycamComponent::ComputeHeadOffset(const ACharacter& Character, float DeltaTime)
 {
 	if (!Body || Body->GetBoneIndex(HeadBoneName) == INDEX_NONE)
@@ -108,10 +127,10 @@ FVector ULEBodycamComponent::ComputeHeadOffset(const ACharacter& Character, floa
 	}
 
 	const ULECharacterMovementComponent* Move = Cast<ULECharacterMovementComponent>(Character.GetCharacterMovement());
-	const UAbilitySystemComponent* ASC = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(&Character);
 	const bool bTraversing = Move && Move->IsTraversing();
-	const bool bLandingReaction = ASC && (ASC->HasMatchingGameplayTag(LETags::State_Movement_Landing) || ASC->HasMatchingGameplayTag(LETags::State_Movement_Recovering));
-	const float TargetWeight = bTraversing ? TraversalHeadWeight : (bLandingReaction ? LandingHeadWeight : 0.f);
+	// Landing reaction: the GASP land animation (heavy landings lock movement briefly) moves the head.
+	const bool bLandingReaction = Move && Move->IsRecoveringFromLanding();
+	const float TargetWeight = bTraversing ? ActionHeadWeight : (bLandingReaction ? LandingHeadWeight : 0.f);
 	HeadWeight = FMath::FInterpTo(HeadWeight, TargetWeight, DeltaTime, HeadWeightBlendSpeed);
 
 	// Head position in mesh space (stable across crouch capsule changes, which move the mesh with the feet).
@@ -168,7 +187,7 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 
 	// ---- Strafe roll ----
 	const float RightSpeed = FVector::DotProduct(Velocity, Character->GetActorRightVector());
-	const float TargetRoll = FMath::Clamp(RightSpeed / 600.f, -1.f, 1.f) * StrafeRoll + (bSliding ? 3.f : 0.f);
+	const float TargetRoll = FMath::Clamp(RightSpeed / 600.f, -1.f, 1.f) * StrafeRoll + (bSliding ? SlideRoll : 0.f);
 	CurrentRoll = FMath::FInterpTo(CurrentRoll, TargetRoll, DeltaTime, 6.f);
 
 	// ---- Landing spring ----
@@ -177,6 +196,14 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	LandingOffset += LandingVelocity * DeltaTime;
 
 	JoltPitch = FMath::FInterpTo(JoltPitch, 0.f, DeltaTime, 6.f);
+	JoltRoll = FMath::FInterpTo(JoltRoll, 0.f, DeltaTime, 5.f);
+
+	// ---- Sprint: lean into the run and widen the view a little ----
+	const bool bSprinting = LEMove && LEMove->IsSprinting() && bGrounded;
+	const float SprintTarget = bSprinting ? FMath::Clamp((Speed2D - 420.f) / 280.f, 0.f, 1.f) : 0.f;
+	CurrentFOVBoost = FMath::FInterpTo(CurrentFOVBoost, SprintTarget * SprintFOVBoost, DeltaTime, 4.f);
+	CurrentLean = FMath::FInterpTo(CurrentLean, SprintTarget * SprintLeanPitch, DeltaTime, 4.f);
+	Camera->SetFieldOfView(FieldOfView + CurrentFOVBoost * MotionIntensity);
 
 	// ---- Hand-held noise ----
 	NoiseTime += DeltaTime;
@@ -209,7 +236,7 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 
 	const float K = MotionIntensity;
 	const FVector OffsetLocation(0.f, BobY * K, (BobZ + LandingOffset) * K);
-	const FRotator OffsetRotation((NoisePitch - JoltPitch + LandingOffset * 0.25f) * K, NoiseYaw * K, (StepRoll + CurrentRoll) * K);
+	const FRotator OffsetRotation((NoisePitch - JoltPitch - CurrentLean + LandingOffset * 0.25f) * K, NoiseYaw * K, (StepRoll + CurrentRoll + JoltRoll) * K);
 
 	Camera->ClearAdditiveOffset();
 	Camera->AddAdditiveOffset(FTransform(OffsetRotation, OffsetLocation), 0.f);

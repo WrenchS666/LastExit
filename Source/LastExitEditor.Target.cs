@@ -11,5 +11,6 @@ public class LastExitEditorTarget : TargetRules
 		DefaultBuildSettings = BuildSettingsVersion.V7;
 		IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_8;
 		ExtraModuleNames.Add("LastExit");
+		ExtraModuleNames.Add("LastExitEditor");
 	}
 }

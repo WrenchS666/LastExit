@@ -15,11 +15,15 @@ public class LastExit : ModuleRules
 			"InputCore",
 			"EnhancedInput",
 			"AIModule",
-			"NetCore",
-			"GameplayAbilities",
-			"GameplayTags",
 			"GameplayTasks",
-			"MotionWarping"
+			"NavigationSystem",
+			"NetCore",
+			"GameplayTags",
+			"MotionWarping",
+			"PoseSearch",
+			"Chooser",
+			"IKRig",
+			"AnimGraphRuntime"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[] { });

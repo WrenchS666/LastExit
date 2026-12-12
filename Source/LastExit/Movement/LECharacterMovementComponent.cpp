@@ -1,5 +1,7 @@
 #include "Movement/LECharacterMovementComponent.h"
 
+#include "Player/LECharacter.h"
+
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/RootMotionSource.h"
@@ -99,8 +101,8 @@ public:
 
 ULECharacterMovementComponent::ULECharacterMovementComponent()
 {
-	MaxWalkSpeed = 420.f;
-	MaxWalkSpeedCrouched = 220.f;
+	MaxWalkSpeed = RunSpeedForward;
+	MaxWalkSpeedCrouched = CrouchSpeedForward;
 	JumpZVelocity = 520.f;
 	AirControl = 0.35f;
 	BrakingDecelerationFalling = 1500.f;
@@ -132,6 +134,22 @@ float ULECharacterMovementComponent::GetMaxSpeed() const
 {
 	float Speed = Super::GetMaxSpeed();
 
+	// Direction-dependent run/crouch speed like the GASP character (forward > strafe > backward), from the input
+	// direction relative to the facing: both are in the saved moves, so this stays deterministic for prediction.
+	if (MovementMode == MOVE_Walking && UpdatedComponent && !IsSprinting())
+	{
+		const FVector InputDir = Acceleration.GetSafeNormal2D();
+		if (!InputDir.IsNearlyZero())
+		{
+			const float Dot = FVector::DotProduct(InputDir, UpdatedComponent->GetForwardVector().GetSafeNormal2D());
+			const bool bCrouch = IsCrouching();
+			const float Forward = bCrouch ? CrouchSpeedForward : RunSpeedForward;
+			const float Strafe = bCrouch ? CrouchSpeedStrafe : RunSpeedStrafe;
+			const float Backward = bCrouch ? CrouchSpeedBackward : RunSpeedBackward;
+			Speed = Dot >= 0.f ? FMath::Lerp(Strafe, Forward, Dot) : FMath::Lerp(Strafe, Backward, -Dot);
+		}
+	}
+
 	if (IsSliding())
 	{
 		// Slide speed is limited by friction, not by a cap. Use a generous value so CalcVelocity does not clamp it.
@@ -145,6 +163,10 @@ float ULECharacterMovementComponent::GetMaxSpeed() const
 	if (IsRecoveringFromLanding())
 	{
 		Speed *= HardLandingSpeedMultiplier;
+	}
+	if (const ALECharacter* Character = Cast<ALECharacter>(CharacterOwner); Character && Character->IsDowned())
+	{
+		Speed = FMath::Min(Speed, DownedSpeed); // 0 HP: crawling until revived
 	}
 	return Speed;
 }

@@ -5,11 +5,11 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "GenericTeamAgentInterface.h"
-#include "AbilitySystemInterface.h"
 #include "Core/LETypes.h"
 #include "LECharacter.generated.h"
 
 class UCameraComponent;
+class UIKRetargeter;
 class USkeletalMeshComponent;
 class USkeletalMesh;
 class UAnimInstance;
@@ -20,23 +20,30 @@ class ULEParkourComponent;
 class ULECharacterMovementComponent;
 class ALEPlayerState;
 class UMotionWarpingComponent;
-class ULEAbilitySystemComponent;
-class ULEGameplayAbility;
-class UGameplayEffect;
+class ULEVitalsComponent;
+class UAnimMontage;
 struct FInputActionValue;
 
 /**
- * Player character (the GAS avatar; the ability system component lives on ALEPlayerState).
- * Movement abilities (sprint, jump, crouch, slide, vault/mantle/climb, landing) are Gameplay Abilities granted once
- * per player state; the network-predicted movement primitives they drive are in ULECharacterMovementComponent,
- * obstacle detection in ULEParkourComponent, animation alignment in UMotionWarpingComponent, and purely local
- * camera feel in ULEBodycamComponent.
+ * Player character, animated with the Game Animation Sample (GASP) architecture.
+ *
+ *  - Driver mesh (GetMesh()): the sample's UEFN mannequin running its motion-matching Anim Blueprint (pose search
+ *    databases picked by a chooser, pose history, trajectory, orientation/stride warping, steering, foot placement,
+ *    traversal montage slot). Nobody sees it; root motion and the bodycam's head tracking use it.
+ *  - Visible body (VisibleBody): the LAST EXIT player model (UE5 Manny), retargeted from the driver every frame
+ *    (ULERetargetAnimInstance, the sample's RTG_UEFN_to_UE5_Mannequin). Other players see it; the owner sees its shadow.
+ *  - The Anim Blueprint reads the character through the sample's BPI_SandboxCharacter_Pawn interface. A Blueprint
+ *    child (BP_LE_Character) implements it with plain variables (Tools/setup_gasp_character.py) and this class fills
+ *    them every frame (UpdateGASPProperties): gait, stance, movement mode, velocity, acceleration, landing...
+ *  - Movement (sprint, jump, crouch, slide, traversal) is native and network-predicted in
+ *    ULECharacterMovementComponent; traversal selection/execution in ULEParkourComponent (GASP chooser + montage).
+ *  - Health/stamina: ULEVitalsComponent. Camera feel: ULEBodycamComponent.
  *
  * Input actions are created at runtime with sensible keyboard/mouse defaults, so the project plays
  * without any input assets. Assign InputAction / MappingContext assets in a Blueprint child to override.
  */
 UCLASS()
-class LASTEXIT_API ALECharacter : public ACharacter, public IGenericTeamAgentInterface, public IAbilitySystemInterface
+class LASTEXIT_API ALECharacter : public ACharacter, public IGenericTeamAgentInterface
 {
 	GENERATED_BODY()
 
@@ -58,9 +65,18 @@ public:
 	UFUNCTION(BlueprintPure, Category = "LastExit|Character")
 	UMotionWarpingComponent* GetMotionWarping() const { return MotionWarping; }
 
-	// IAbilitySystemInterface: the player state's ASC.
-	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
-	ULEAbilitySystemComponent* GetLEAbilitySystem() const;
+	UFUNCTION(BlueprintPure, Category = "LastExit|Character")
+	ULEVitalsComponent* GetVitals() const { return Vitals; }
+
+	/** The visible player model (retargeted from the GASP driver mesh). */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Character")
+	USkeletalMeshComponent* GetVisibleBody() const { return VisibleBody; }
+
+	/** GASP gait of this frame: Walk, Run or Sprint. */
+	const TCHAR* GetGaitName() const;
+
+	/** GASP movement mode of this frame: OnGround, InAir, Sliding or Traversing. */
+	const TCHAR* GetGASPMovementModeName() const;
 
 	/**
 	 * Test driver (development builds): presses an input exactly like the player would.
@@ -77,15 +93,19 @@ public:
 	UFUNCTION(BlueprintPure, Category = "LastExit|Team")
 	uint8 GetTeamId() const;
 
+	/** 0 HP: the player is down (crawl speed, no sprint/jump/parkour, ignored by zombies). */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Vitals")
+	bool IsDowned() const;
+
+	/** Server: AI hearing noise at the player's location (zombies investigate it). */
+	void ReportMovementNoise(float Range, FName Tag);
+
 	// IGenericTeamAgentInterface (used later by AI perception)
 	virtual FGenericTeamId GetGenericTeamId() const override;
 
 	virtual void PostInitializeComponents() override;
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
-	virtual void PossessedBy(AController* NewController) override;
-	virtual void UnPossessed() override;
-	virtual void OnRep_PlayerState() override;
 	virtual void PawnClientRestart() override;
 	virtual void Landed(const FHitResult& Hit) override;
 	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
@@ -113,23 +133,34 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<UMotionWarpingComponent> MotionWarping;
 
-	// ---------- Abilities ----------
-	/** Granted once per player state, in this order (slide before crouch: same input, slide wins when possible). */
-	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Abilities")
-	TArray<TSubclassOf<ULEGameplayAbility>> DefaultAbilities;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+	TObjectPtr<ULEVitalsComponent> Vitals;
 
-	/** Applied once per player state when abilities are granted (stamina regeneration). */
-	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Abilities")
-	TArray<TSubclassOf<UGameplayEffect>> DefaultEffects;
+	/** The LAST EXIT player model, retargeted from the GASP driver mesh. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+	TObjectPtr<USkeletalMeshComponent> VisibleBody;
 
-	// ---------- Animation ----------
-	/** Ground speed at which the locomotion blend space plays its fastest (run) cycle unscaled. */
+	// ---------- GASP animation bridge ----------
+	/**
+	 * Prefix of the variables that back the BPI_SandboxCharacter_Pawn interface in the Blueprint child
+	 * (created by LEGraphTools: "<Prefix><Function>_<Output>", e.g. LE_Get_PropertiesForAnimation_ReturnValue).
+	 */
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Animation")
-	float LocomotionRunAnimSpeed = 500.f;
+	FString GASPVariablePrefix = TEXT("LE_");
 
-	/** Max play-rate boost of the run cycle while sprinting (keeps feet from sliding at 720 cm/s). */
+	/** Seconds the GASP "JustLanded" flag stays on after a landing (selects the land databases). */
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Animation")
-	float MaxSprintAnimRate = 1.4f;
+	float JustLandedTime = 0.3f;
+
+	/** Slide animation (the GASP character has no CMC slide: its slide anims are played as montages). */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Animation")
+	TSoftObjectPtr<UAnimMontage> SlideEnterMontage;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Animation")
+	TSoftObjectPtr<UAnimMontage> SlideLoopMontage;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Animation")
+	TSoftObjectPtr<UAnimMontage> SlideExitMontage;
 
 	// ---------- Camera ----------
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LastExit|Camera")
@@ -164,11 +195,32 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Visuals")
 	TSoftClassPtr<UAnimInstance> DefaultArmsAnimClass;
 
+	/** Fallback visible player model (UE5 Manny) when the player character asset is missing. */
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Visuals")
 	TSoftObjectPtr<USkeletalMesh> DefaultBodyMesh;
 
+	/** The player character model (Mixamo "Gas Mask" survivor, imported by Tools/import_mixamo.py). */
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Visuals")
-	TSoftClassPtr<UAnimInstance> DefaultBodyAnimClass;
+	TSoftObjectPtr<USkeletalMesh> PlayerBodyMesh;
+
+	/** IK Retargeter from the GASP driver (UEFN mannequin) to PlayerBodyMesh's skeleton. */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Visuals")
+	TSoftObjectPtr<UIKRetargeter> PlayerBodyRetargeter;
+
+public:
+	/** Retargeter for the visible body: the player character's, or the GASP sample's UEFN->Manny one for the fallback. */
+	UIKRetargeter* GetBodyRetargeter() const;
+
+protected:
+	bool bUsingPlayerBody = false;
+
+	/** GASP driver skeleton mesh (the sample's UEFN mannequin; hidden). */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Visuals")
+	TSoftObjectPtr<USkeletalMesh> DriverMesh;
+
+	/** GASP motion-matching Anim Blueprint for the driver mesh (ABP_LE_GASP, from the sample's CMC Anim Blueprint). */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Visuals")
+	TSoftClassPtr<UAnimInstance> DriverAnimClass;
 
 	UPROPERTY(EditAnywhere, Category = "LastExit|Input", meta = (ClampMin = "0.01"))
 	float MouseSensitivity = 1.f;
@@ -186,19 +238,33 @@ protected:
 	UFUNCTION()
 	void HandleTraversalStarted(ELETraversalType Type, float ObstacleHeight);
 
+	UFUNCTION()
+	void HandleSlideStateChanged(bool bIsSliding);
+
+	UFUNCTION()
+	void HandleHealthChanged(float NewHealth, float OldHealth);
+
+	void UpdateNoise(float DeltaSeconds);
+	float FootstepNoiseCooldown = 0.f;
+
 private:
 	void EnsureDefaultInput();
 	void ApplyDefaultVisuals();
-	void InitAbilitySystem();
-	void UpdateLocomotionPlayRate(float DeltaSeconds);
-	void ApplyFallDamage(float ImpactSpeed);
+	void UpdateGASPProperties();
+	void UpdateMovementRequests();
+	void UpdateSlideAnimation();
+	void StopSlideAnimation(bool bPlayExit);
+	void UpdateTestDriver();
 
 	bool bSprintInputHeld = false;
+	bool bCrouchInputHeld = false;
 	bool bTestAutoSprinting = false;
-	void UpdateTestDriver();
-	float CurrentAnimRate = 1.f;
+	bool bSlideAnimating = false;
+	float JustLandedRemaining = 0.f;
+	FVector LandVelocity = FVector::ZeroVector;
+	bool bWarnedMissingBridge = false;
 
-	/** Keeps the movement montages loaded (loaded once at BeginPlay, never per action). */
+	/** Keeps animation assets loaded (once at BeginPlay, never per action). */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UObject>> PreloadedAnimations;
 };

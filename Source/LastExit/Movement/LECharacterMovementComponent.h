@@ -17,7 +17,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FLEOnTraversalFinished);
 /**
  * Character movement for LAST EXIT.
  *
- * Gameplay decisions (when to sprint, slide, vault...) live in the GAS abilities (Source/LastExit/Abilities).
+ * Gameplay decisions (when to sprint, slide, vault...) are made by ALECharacter (input) and ULEParkourComponent
+ * (traversal: GASP chooser + montage); this component only moves the capsule, predicted and replicated.
  * This component only provides the network-predicted movement primitives those abilities drive:
  *  - Sprint and slide requests travel inside the saved-move compressed flags (FLAG_Custom_0 / FLAG_Custom_1), so they
  *    are client-predicted and re-simulated on the server like the built-in crouch/jump. Slide is a custom mode (PhysSlide).
@@ -35,9 +36,33 @@ class LASTEXIT_API ULECharacterMovementComponent : public UCharacterMovementComp
 public:
 	ULECharacterMovementComponent();
 
+	// ---------- Speeds (the Game Animation Sample's CMC character values: its databases are authored for them) ----------
+	/** Run speed moving forward (MaxWalkSpeed is set to this). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Speed", meta = (ClampMin = "0"))
+	float RunSpeedForward = 500.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Speed", meta = (ClampMin = "0"))
+	float RunSpeedStrafe = 350.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Speed", meta = (ClampMin = "0"))
+	float RunSpeedBackward = 300.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Speed", meta = (ClampMin = "0"))
+	float CrouchSpeedForward = 225.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Speed", meta = (ClampMin = "0"))
+	float CrouchSpeedStrafe = 200.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Speed", meta = (ClampMin = "0"))
+	float CrouchSpeedBackward = 180.f;
+
+	/** Max speed while the player is downed (0 HP). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Speed", meta = (ClampMin = "0"))
+	float DownedSpeed = 70.f;
+
 	// ---------- Sprint ----------
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Sprint", meta = (ClampMin = "0"))
-	float SprintSpeed = 720.f;
+	float SprintSpeed = 700.f;
 
 	/** Sprint only applies when moving roughly forward (dot of input vs facing). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Sprint", meta = (ClampMin = "-1", ClampMax = "1"))
@@ -169,7 +194,7 @@ public:
 	bool IsMontageTraversing() const { return bMontageTraversal; }
 
 	/**
-	 * Server, remote clients: the traversal ability ended (usually the client's predicted EndAbility arriving) before
+	 * Server, remote clients: the traversal ended (usually the client's predicted end arriving) before
 	 * the client's moves left the traversal. Keep trusting the client along the traversal path until its moves report
 	 * the end, or MaxDeferredEndTime passes.
 	 */
