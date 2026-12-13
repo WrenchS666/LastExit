@@ -18,7 +18,8 @@ Source/LastExit/
              (native runtime retarget onto the visible body), LETraversalWarping (warp windows)
   Player/    LECharacter (GASP driver + visible body, noise, downed), LEBodycamComponent, LEVitalsComponent
   Movement/  LECharacterMovementComponent, LEParkourComponent (scan + GASP traversal chooser), LETraversalRootMotion
-  AI/        LEZombieCharacter, LEZombieAnimInstance, LEZombieAIController, LEHordeDirector
+  AI/        LEZombieCharacter, LEZombieAnimInstance (+ LEAnimNode_HitFlinch), LEZombieAIController, LEHordeDirector,
+             LEZombieSpawnZone, LEZombieSubsystem (registry, client visual LOD, perf sampling), LEZombieTypes
 Source/LastExitEditor/  LEGraphTools (implement a Blueprint interface with variables, compile, PIE settings)
   Match/     LEExtractionZone
   UI/        LEHUD (canvas, asset-free)
@@ -31,6 +32,10 @@ Tools/migrate_gasp.py         editor-Python (run in a GASP 5.8 project): migrate
 Tools/setup_gasp_character.py editor-Python: ABP_LE_GASP (child of the GASP ABP) + BP_LE_Character interface variables
 Tools/import_mixamo.py        editor-Python: Mixamo zombie/player meshes, animations, IK rig + retargeter
 Tools/run_gasp_net_test.py, run_zombie_test.py, run_chooser_sweep.py   scripted PIE tests
+Tools/place_zombie_zones.py     editor-Python: zombie population zones from the generated city
+Tools/optimize_zombie_assets.py editor-Python: zombie mesh LODs, material / Nanite report
+Tools/run_zombie_city_test.py   scripted 2-player PIE test in L_City_PostApo (population, nav, perception, hits, load)
+Tools/run_zombie_perf.py        standalone server + client processes, le.Zombies.PerfRun load stages
 ```
 
 ## Responsibilities
@@ -42,7 +47,8 @@ Tools/run_gasp_net_test.py, run_zombie_test.py, run_chooser_sweep.py   scripted 
 | `ALEPlayerController` | Teammate queries (client), team message RPCs | owner |
 | `ALECharacter` | Input, GASP property bridge, components (bodycam, parkour, vitals, motion warping), noise for AI, downed state, test driver | server-authoritative movement |
 | `ULEVitalsComponent` | Health, stamina (sprint drain/regen), fall damage | server writes, replicated |
-| `ALEZombieCharacter` / `ALEZombieAIController` / `ALEHordeDirector` | Zombies, their perception and state machine, population | server only (clients see replicated state) |
+| `ALEZombieCharacter` / `ALEZombieAIController` / `ALEHordeDirector` / `ALEZombieSpawnZone` | Zombies, their perception and state machine, zone population and streaming, LOD | server only (clients see replicated state) |
+| `ULEZombieSubsystem` | per-world zombie registry, client visual LOD (shadows, draw distance), performance sampling | every machine |
 | `ULECharacterMovementComponent` | Sprint/crouch/slide simulation, montage-traversal state, client-move synchronisation | predicted + server-validated |
 | `ULEParkourComponent` | Obstacle scan, traversal events, server re-validation | owner + server |
 | `ALEExtractionZone` | Extraction rules, helicopter state | server decides, clients animate |

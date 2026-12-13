@@ -191,9 +191,20 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	CurrentRoll = FMath::FInterpTo(CurrentRoll, TargetRoll, DeltaTime, 6.f);
 
 	// ---- Landing spring ----
-	const float SpringAccel = -LandingSpringStiffness * LandingOffset - LandingSpringDamping * LandingVelocity;
-	LandingVelocity += SpringAccel * DeltaTime;
-	LandingOffset += LandingVelocity * DeltaTime;
+	// Sub-stepped: one explicit step over a long frame (hitch, background window, teleport) diverges to infinity and
+	// the non-finite camera location then breaks ServerUpdateCamera every frame. Same result at normal frame rates.
+	for (float Remaining = FMath::Min(DeltaTime, 0.25f); Remaining > 0.f; Remaining -= 1.f / 120.f)
+	{
+		const float Step = FMath::Min(Remaining, 1.f / 120.f);
+		const float SpringAccel = -LandingSpringStiffness * LandingOffset - LandingSpringDamping * LandingVelocity;
+		LandingVelocity += SpringAccel * Step;
+		LandingOffset += LandingVelocity * Step;
+	}
+	if (!FMath::IsFinite(LandingOffset) || !FMath::IsFinite(LandingVelocity))
+	{
+		LandingOffset = 0.f;
+		LandingVelocity = 0.f;
+	}
 
 	JoltPitch = FMath::FInterpTo(JoltPitch, 0.f, DeltaTime, 6.f);
 	JoltRoll = FMath::FInterpTo(JoltRoll, 0.f, DeltaTime, 5.f);

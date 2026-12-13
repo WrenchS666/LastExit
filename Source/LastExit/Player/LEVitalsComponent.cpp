@@ -3,7 +3,13 @@
 #include "Core/LETypes.h"
 #include "GameFramework/Character.h"
 #include "Movement/LECharacterMovementComponent.h"
+#include "HAL/IConsoleManager.h"
 #include "Net/UnrealNetwork.h"
+
+static TAutoConsoleVariable<int32> CVarNoDamage(
+	TEXT("le.Cheat.NoDamage"), 0,
+	TEXT("1: players take no damage (load tests: zombies keep attacking instead of switching to search)."),
+	ECVF_Cheat);
 
 ULEVitalsComponent::ULEVitalsComponent()
 {
@@ -51,7 +57,7 @@ void ULEVitalsComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 
 void ULEVitalsComponent::ApplyDamage(float Amount)
 {
-	if (GetOwner() && GetOwner()->HasAuthority() && Amount > 0.f)
+	if (GetOwner() && GetOwner()->HasAuthority() && Amount > 0.f && CVarNoDamage.GetValueOnGameThread() == 0)
 	{
 		SetHealth(Health - Amount);
 	}

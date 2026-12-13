@@ -39,7 +39,11 @@ Legend: ✅ implemented and verified in play · 🟢 implemented and compiled, n
 - ⬜ Pistol (hitscan, magazine, reload, recoil, sway, sounds), health, damage
 - ✅ Zombies (Mixamo mesh/animations): sight + hearing, wander/investigate/chase/attack/search, horde director,
   extraction pressure, death; 2-player test at 120 ms lag
-- ⬜ Zombie crowd LOD / pooling, gunshot noise, companion combat
+- ✅ Zombie population zones across the city (629 zones, ≈720 residents, streamed around players), behaviour types
+- ✅ Zombie performance: distance LOD (AI, movement, network), players-only sight, path de-duplication, dormancy,
+  mesh LODs, client shadow culling; measured at 8 / 16 / 24 / 32 / 48 zombies
+- ✅ Zombie hit reactions: directional procedural flinch + Mixamo clips, heavy-hit stagger, replicated
+- ⬜ Actor pooling for zombies, gunshot noise (needs the pistol), companion combat
 
 ## Phase 5 — Downed / extraction polish
 - 🟢 Extraction zone, helicopter states, match flow, victory (graybox helicopter)

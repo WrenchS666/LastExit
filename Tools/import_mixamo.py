@@ -8,7 +8,10 @@ are not redistributed and are not committed to Git): the folder in LE_MIXAMO_DIR
     Warzombie F Pedroso.fbx           zombie character (T-pose, with skin)
     Scary Zombie Pack.zip             12 zombie animations (no skin)
     Zombie Walk.fbx, Zombie Run.fbx   in-place walk / run (no skin)
-    Zombie Reaction Hit.fbx           optional hit reaction
+    Standing React Small From Front/Back/Left/Right.fbx   directional hit reactions (no skin, downloaded on the
+                                                          Warzombie character so Mixamo retargets them to it)
+    Standing React Large From Front/Back.fbx              optional heavy hit reactions
+    Zombie Reaction Hit.fbx / Standing React Small From Headshot.fbx   optional
     Ch35_nonPBR.fbx                   "Gas Mask" survivor: the player character
 
 Creates
@@ -51,6 +54,15 @@ ZOMBIE_ANIMS = {
     "Zombie Walk.fbx": "A_Zombie_Walk_InPlace",
     "Zombie Run.fbx": "A_Zombie_Run_InPlace",
     "Zombie Reaction Hit.fbx": "A_Zombie_Reaction_Hit",
+    # Hit reactions (ALEZombieCharacter::HitAnims / HeavyHitAnims / HeadHitAnim). Missing ones are skipped: the
+    # procedural flinch covers every direction without them.
+    "Standing React Small From Front.fbx": "A_Zombie_Hit_Front",
+    "Standing React Small From Back.fbx": "A_Zombie_Hit_Back",
+    "Standing React Small From Left.fbx": "A_Zombie_Hit_Left",
+    "Standing React Small From Right.fbx": "A_Zombie_Hit_Right",
+    "Standing React Large From Front.fbx": "A_Zombie_Hit_Heavy_Front",
+    "Standing React Large From Back.fbx": "A_Zombie_Hit_Heavy_Back",
+    "Standing React Small From Headshot.fbx": "A_Zombie_Hit_Head",
 }
 
 REPORT = []

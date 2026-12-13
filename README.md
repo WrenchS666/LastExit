@@ -13,7 +13,10 @@ Movement beats firepower.
 | Animation and movement on Epic's **Game Animation Sample (GASP 5.8)**: motion matching, GASP traversal chooser (hurdle, mantle, climb), warping, foot IK; sprint, crouch, slide, jump, landing | implemented, tested on a 2-player listen server (120 ms lag) |
 | Player character: Mixamo "Gas Mask" survivor, retargeted from GASP at runtime | implemented (no first-person arms yet) |
 | Health / stamina (vitals component), stamina drain, fall damage, downed state | implemented |
-| Zombies (Mixamo): sight + hearing AI, chase/attack/search, horde director, extraction pressure | implemented, tested on a 2-player listen server |
+| Zombies (Mixamo): sight + hearing AI, chase/attack/search, extraction pressure | implemented, tested on a 2-player listen server |
+| Zombie population: 629 zones in the city (streets, interiors, roofs, shops, warehouses, alleys, wrecks, guard posts), ≈720 residents streamed in around players (32 actors, 48 during extraction), behaviour types, respawn rules | implemented (`Tools/place_zombie_zones.py`), tested in `L_City_PostApo` (2-player listen server) |
+| Zombie performance: distance LOD for AI / movement / network, players-only sight, de-duplicated paths, dormancy, 4 mesh LODs, client shadow culling | implemented, measured (Docs/AI_Design.md) |
+| Zombie hit reactions: procedural directional flinch + Mixamo directional / heavy clips, stagger, replicated state | implemented, tested on a 2-player listen server |
 | Teams (4 × 3, configurable), team spawns, teammate HUD, team messages | implemented |
 | Match phases + helicopter extraction + victory | implemented (graybox helicopter) |
 | Graybox city + movement gym generators | implemented (`Tools/build_graybox.py`, `Tools/build_movement_gym.py`) |
@@ -36,13 +39,16 @@ Movement beats firepower.
 5. Parkour test map: `L_MovementGym` (one lane per team: barricade, car, block, climbable wall, window, blocked wall).
 6. Post-apocalyptic city: `L_City_PostApo` (400 × 400 m, World Partition, needs the JustBStudios pack in
    `Content/JustBStudios`). Rebuild with `py "<path-to-project>/Tools/build_postapo_city.py"`; see Docs/Environment.md.
+   After a rebuild re-run `Tools/place_zombie_zones.py` (zombie population zones).
+7. Mixamo assets (zombie, player, hit reactions) are imported with `Tools/import_mixamo.py` from the owner's Downloads
+   folder; the raw FBX files are never committed (Docs/ThirdPartyAssets.md).
 
 ## Controls
 WASD move · Mouse look · **Space** jump / vault / mantle (also catches ledges mid-air) · **Left Shift** sprint ·
 **Left Ctrl / C** crouch (slide when running) · sprinting into a low obstacle vaults it automatically ·
 `~` then `TeamSay <text>` for team chat · `le.ParkourDebug 1` shows parkour scans · `le.GASPDebug 1` logs the GASP
-inputs · `le.NetDebug 1` logs network corrections · zombies `le.Zombies.*` (Docs/AI_Design.md) · test commands
-`le.Test.*` (Docs/MovementSystem.md).
+inputs · `le.NetDebug 1` logs network corrections · zombies `le.Zombies.*` (`le.Zombies.Stats`, `le.Zombies.PerfLog 1`,
+Docs/AI_Design.md) · test commands `le.Test.*` (Docs/MovementSystem.md).
 
 ## Repository layout
 ```
@@ -50,7 +56,7 @@ Source/LastExit/   C++ (Core, Animation, Player, Movement, AI, Match, UI); Sourc
 Config/            Engine/game/input settings (match rules in DefaultGame.ini)
 Content/           Epic template mannequins + prototyping materials, generated map
 Tools/             Editor Python (graybox + post-apocalyptic city builders, movement gym, parkour animation setup,
-                   interior network test, standalone performance capture)
+                   Mixamo import, zombie zones / LODs, scripted PIE tests, standalone performance capture)
 Docs/              GDD, architecture, multiplayer, movement, AI design, roadmap, asset licences
 ```
 

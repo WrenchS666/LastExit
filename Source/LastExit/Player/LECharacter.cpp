@@ -25,6 +25,8 @@
 #include "Player/LEBodycamComponent.h"
 #include "Player/LEVitalsComponent.h"
 #include "Perception/AISense_Hearing.h"
+#include "Perception/AISense_Sight.h"
+#include "Perception/AIPerceptionStimuliSourceComponent.h"
 #include "TimerManager.h"
 
 // ------------------------------------------------------------------------------------------------
@@ -283,6 +285,10 @@ ALECharacter::ALECharacter(const FObjectInitializer& ObjectInitializer)
 	Parkour = CreateDefaultSubobject<ULEParkourComponent>(TEXT("Parkour"));
 	Vitals = CreateDefaultSubobject<ULEVitalsComponent>(TEXT("Vitals"));
 
+	// Players are the only sight targets of the zombies (DefaultEngine.ini turns off automatic registration of every
+	// pawn, so zombies do not run sight queries against each other).
+	PerceptionSource = CreateDefaultSubobject<UAIPerceptionStimuliSourceComponent>(TEXT("PerceptionSource"));
+
 	MotionWarping = CreateDefaultSubobject<UMotionWarpingComponent>(TEXT("MotionWarping"));
 	MotionWarping->SetIsReplicated(true);
 
@@ -335,6 +341,10 @@ void ALECharacter::BeginPlay()
 	if (HasAuthority() && Vitals)
 	{
 		Vitals->OnHealthChanged.AddDynamic(this, &ALECharacter::HandleHealthChanged);
+	}
+	if (HasAuthority() && PerceptionSource)
+	{
+		PerceptionSource->RegisterForSense(UAISense_Sight::StaticClass());
 	}
 	for (const TSoftObjectPtr<UAnimMontage>* Montage : { &SlideEnterMontage, &SlideLoopMontage, &SlideExitMontage })
 	{

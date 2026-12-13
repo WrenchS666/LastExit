@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "AIController.h"
+#include "AI/LEZombieTypes.h"
 #include "Perception/AIPerceptionTypes.h"
 #include "LEZombieAIController.generated.h"
 
@@ -23,13 +24,16 @@ enum class ELEZombieState : uint8
 
 /**
  * Server-only zombie brain (Docs/AI_Design.md). Senses: sight (cone) and hearing (players' sprint footsteps,
- * landings, vaults, slides report noise). A small state machine ticks five times a second:
- *   Idle -> Wander (random reachable point)       ... no stimulus
+ * landings, vaults, slides report noise). A small state machine, event driven by perception and ticked by a timer
+ * whose rate follows the zombie's LOD (5 Hz near players / in combat ... 0.7 Hz far away):
+ *   Idle -> Wander (behaviour-specific, see ELEZombieBehavior)   ... no stimulus
  *   any  -> Investigate (walk to the noise)        ... heard something, nothing seen
  *   any  -> Chase (move to the player, chase speed) ... sees a living player (alerts nearby zombies)
  *   Chase -> Attack (melee when in reach)
  *   Chase -> Search (last known spot, then look around) ... lost sight for LoseSightTime
+ *   Search -> Idle -> back to the behaviour (idlers and guards walk back to their post)
  * Navigation uses the nav mesh only: zombies cannot vault, mantle or climb, so parkour is the players' escape.
+ * Path requests are only made when the previous one finished, failed or its goal really changed.
  */
 UCLASS()
 class LASTEXIT_API ALEZombieAIController : public AAIController
@@ -45,11 +49,27 @@ public:
 	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie AI")
 	AActor* GetTarget() const { return Target.Get(); }
 
+	/** Seconds between two Think() calls at the current LOD. */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie AI")
+	float GetThinkInterval() const { return ThinkInterval; }
+
 	/** Called by the zombie when it takes damage: turn on the attacker. */
 	void NotifyDamaged(AActor* Attacker);
 
 	/** Another zombie spotted Target nearby: join the chase (no scream, no further alerts). */
 	void NotifyAlerted(AActor* NewTarget, const FVector& Location);
+
+	/** Heavy hit: path following pauses for Duration, then resumes where it was (state unchanged). */
+	void NotifyStaggered(float Duration);
+
+	/** Director: behaviour and home were set on the pawn (after possession). */
+	void ApplyBehavior(uint8 InFeedingVariant);
+
+	/** Director: think rate and sight on/off for the zombie's LOD. */
+	void ApplyLOD(ELEZombieLOD LOD);
+
+	/** True while chasing / attacking / searching (the director never despawns these). */
+	bool IsInCombat() const { return State == ELEZombieState::Chase || State == ELEZombieState::Attack || State == ELEZombieState::Search; }
 
 	UPROPERTY(EditAnywhere, Category = "LastExit|Zombie AI")
 	float SightRadius = 2600.f;
@@ -86,11 +106,19 @@ protected:
 	void HandlePerception(AActor* Actor, FAIStimulus Stimulus);
 
 	void Think();
+	void ThinkIdle(ALEZombieCharacter* Me, double Now);
 	void SetState(ELEZombieState NewState);
 	bool IsValidTarget(const AActor* Actor) const;
 	bool CanSeeTarget() const;
 	void StartChase(AActor* NewTarget, bool bAlertOthers);
 	void MoveToRandomPoint(const FVector& Center, float Radius);
+	void RestartThinkTimer();
+	void EndStagger();
+	void CheckStuck(ALEZombieCharacter* Me, double Now);
+
+	/** De-duplicated path requests. */
+	void RequestMoveToActor(AActor* Goal);
+	void RequestMoveToLocation(const FVector& Goal, float Acceptance);
 
 	UPROPERTY(VisibleAnywhere, Category = "LastExit|Zombie AI")
 	TObjectPtr<UAIPerceptionComponent> Perception;
@@ -111,4 +139,17 @@ protected:
 	double NextWanderTime = 0.0;
 	bool bHasScreamed = false;
 	FTimerHandle ThinkTimer;
+	FTimerHandle StaggerTimer;
+	float ThinkInterval = 0.2f;
+	ELEZombieLOD CurrentLOD = ELEZombieLOD::Near;
+	uint8 FeedingVariant = 0;
+
+	// Path request de-duplication
+	TWeakObjectPtr<AActor> MoveGoalActor;
+	FVector MoveGoalLocation = FVector(FLT_MAX);
+	double LastMoveRequestTime = -100.0;
+
+	// Stuck detection
+	FVector StuckCheckLocation = FVector::ZeroVector;
+	double StuckCheckTime = 0.0;
 };

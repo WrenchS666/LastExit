@@ -2,15 +2,26 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "AI/LEZombieTypes.h"
 #include "LEHordeDirector.generated.h"
 
 class ALEZombieCharacter;
+class ALEZombieSpawnZone;
 
 /**
- * Server-only zombie population manager (Docs/AI_Design.md "Horde director"). Keeps MaxAlive zombies around the
- * living players: spawns them on the nav mesh between SpawnRadiusMin and SpawnRadiusMax from a random player and out of
- * every player's view, and removes zombies that drift beyond DespawnDistance from all players. Extraction raises the
- * pressure (more zombies, spawning around the extraction zone). Spawned by ALEGameMode when the level has no director.
+ * Server-only zombie population manager (Docs/AI_Design.md "Population and streaming"). Spawned by ALEGameMode when
+ * the level has none. Three layers share one actor budget (MaxActive, x ExtractionPressure during an extraction):
+ *
+ *  1. Zones (ALEZombieSpawnZone, placed by Tools/place_zombie_zones.py): the map's resident population. Each zone has
+ *     a head count; zones within ActivationDistance of a living player turn part of it into actors (a few per update,
+ *     nearest zones first, never in a player's view or closer than MinSpawnDistance); zombies of zones every player
+ *     has left go back into the head count when nobody sees them and they are not in combat.
+ *  2. Ambient roamers (the previous director): up to AmbientMax wanderers around random players, so open ground
+ *     between zones is not empty.
+ *  3. Extraction horde: while an extraction runs, up to ExtractionHordeMax extra zombies converge on the zone.
+ *
+ * Every update it also sets each zombie's LOD from the distance to the nearest player (combat always counts as
+ * near): think rate, sight on/off, movement tick rate and network update frequency follow it.
  */
 UCLASS()
 class LASTEXIT_API ALEHordeDirector : public AActor
@@ -20,39 +31,87 @@ class LASTEXIT_API ALEHordeDirector : public AActor
 public:
 	ALEHordeDirector();
 
+	// ---------- Budget ----------
+	/** Zombies that may exist as actors at once (zones + ambient + horde). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde")
-	int32 MaxAlive = 16;
+	int32 MaxActive = 32;
 
-	/** MaxAlive is multiplied by this while an extraction is in progress. */
+	/** MaxActive is multiplied by this while an extraction is in progress (32 -> 48). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde")
-	float ExtractionPressure = 1.75f;
+	float ExtractionPressure = 1.5f;
 
+	/** Actors created per update at most (spawning is spread over frames). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde")
-	float SpawnInterval = 1.5f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde")
-	float SpawnRadiusMin = 2200.f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde")
-	float SpawnRadiusMax = 4500.f;
+	int32 SpawnsPerUpdate = 3;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde")
-	float DespawnDistance = 8000.f;
+	float UpdateInterval = 0.5f;
 
-	/** Share of spawned zombies that are fast runners. */
+	/** Share of fast runners (zones may override). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde", meta = (ClampMin = "0", ClampMax = "1"))
 	float RunnerChance = 0.25f;
 
 	/** Seconds after the match starts before the first zombie spawns. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde")
-	float StartDelay = 5.f;
+	float StartDelay = 3.f;
+
+	// ---------- Zones ----------
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Zones")
+	bool bUseZones = true;
+
+	/** Zones closer than this to a living player are populated. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Zones")
+	float ActivationDistance = 9000.f;
+
+	/** Zone zombies further than this from every player go back into their zone's head count (if unseen, not fighting). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Zones")
+	float DeactivationDistance = 11500.f;
+
+	/** No zombie is created closer than this to a living player. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Zones")
+	float MinSpawnDistance = 2500.f;
+
+	/** No zombie is created within this radius of a team spawn point (players must not start in a fight). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Zones")
+	float TeamSpawnSafeRadius = 3000.f;
+
+	/** Multiplies every zone's InitialPopulation (and MaxZombies). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Zones")
+	float PopulationScale = 1.f;
+
+	/** Per-area density on top of PopulationScale (missing areas = 1). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Zones")
+	TMap<ELEZoneArea, float> AreaDensity;
+
+	// ---------- Ambient / extraction ----------
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Ambient")
+	int32 AmbientMax = 4;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Ambient")
+	float SpawnRadiusMin = 2500.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Ambient")
+	float SpawnRadiusMax = 5000.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Ambient")
+	int32 ExtractionHordeMax = 16;
+
+	// ---------- LOD ----------
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|LOD")
+	float LODNearDistance = 2500.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|LOD")
+	float LODMidDistance = 5000.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|LOD")
+	float LODFarDistance = 8000.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde")
 	TSubclassOf<ALEZombieCharacter> ZombieClass;
 
 	void SetExtractionActive(bool bActive, const FVector& ZoneLocation);
 
-	/** Server: spawns Count zombies on the nav mesh between MinRadius and MaxRadius of Center. */
+	/** Server: spawns Count ambient zombies on the nav mesh between MinRadius and MaxRadius of Center. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "LastExit|Horde")
 	int32 SpawnNear(const FVector& Center, int32 Count, float MinRadius, float MaxRadius, bool bIgnoreView);
 
@@ -63,26 +122,88 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "LastExit|Horde")
 	void KillAll();
 
-	int32 GetAliveCount() const { return Alive.Num(); }
+	/** Removes every zombie without killing it (no corpses, zone head counts kept). */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "LastExit|Horde")
+	void DespawnAll();
+
+	/** Load test: stops normal spawning, gathers the players and spawns Count zombies around them. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "LastExit|Horde")
+	void RunScenario(int32 Count, bool bWithExtraction);
+
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "LastExit|Horde")
+	void EndScenario();
+
+	/** Counters since the match started (spawns, rejections, despawns, LOD histogram, nav state). */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Horde")
+	FString GetStats() const;
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Horde")
+	int32 GetAliveCount() const { return Tracked.Num(); }
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Horde")
+	bool IsNavReady() const { return bNavReady; }
 
 protected:
 	virtual void BeginPlay() override;
 
+	struct FTracked
+	{
+		TWeakObjectPtr<ALEZombieCharacter> Zombie;
+		TWeakObjectPtr<ALEZombieSpawnZone> Zone;
+		bool bHorde = false;
+	};
+
+	struct FPlayerView
+	{
+		FVector Location;
+		FVector EyeLocation;
+		FVector EyeDirection;
+		const AActor* Pawn = nullptr;
+	};
+
 	void Update();
-	bool FindSpawnPoint(const FVector& Center, float MinRadius, float MaxRadius, bool bIgnoreView, FVector& OutLocation) const;
-	bool IsVisibleToAnyPlayer(const FVector& Location) const;
-	ALEZombieCharacter* SpawnZombie(const FVector& Location);
-	void GetLivingPlayerLocations(TArray<FVector>& OutLocations) const;
+	void InitZones();
+	void UpdateLODAndDespawn(const TArray<FPlayerView>& Players);
+	int32 SpawnFromZones(const TArray<FPlayerView>& Players, int32 Budget);
+	int32 SpawnAmbient(const TArray<FPlayerView>& Players, int32 Budget);
+	bool SpawnPackInZone(ALEZombieSpawnZone* Zone, const TArray<FPlayerView>& Players, int32& InOutBudget);
+	bool IsSpawnPointAllowed(const FVector& Location, const TArray<FPlayerView>& Players, bool bIgnoreView);
+	bool FindAmbientSpawnPoint(const FVector& Center, float MinRadius, float MaxRadius, bool bIgnoreView, const TArray<FPlayerView>& Players, FVector& OutLocation);
+	bool FindPointNear(const FVector& Center, float Radius, FVector& OutLocation) const;
+	bool IsVisibleToAnyPlayer(const FVector& Location, const TArray<FPlayerView>& Players) const;
+	ALEZombieCharacter* SpawnZombie(const FVector& Location, bool bRunner);
+	void GetPlayers(TArray<FPlayerView>& Out) const;
+	int32 GetBudget() const;
+	int32 CountTracked(bool bZoneZombies, bool bHorde) const;
 
 	UFUNCTION()
 	void HandleZombieDied(ALEZombieCharacter* Zombie);
 
+	TArray<FTracked> Tracked;
 	UPROPERTY(Transient)
-	TArray<TObjectPtr<ALEZombieCharacter>> Alive;
+	TArray<TObjectPtr<ALEZombieSpawnZone>> Zones;
+	TArray<FVector> TeamSpawns;
 
+	FRandomStream Rng;
 	bool bExtraction = false;
+	bool bScenario = false;
+	bool bNavReady = false;
+	bool bZonesInitialised = false;
 	FVector ExtractionLocation = FVector::ZeroVector;
 	double StartTime = 0.0;
+	double NavRequestTime = 0.0;
+	double NavReadyTime = -1.0;
 	bool bWarnedNoNavMesh = false;
 	FTimerHandle UpdateTimer;
+
+	// Counters
+	int32 StatSpawnedZone = 0;
+	int32 StatSpawnedAmbient = 0;
+	int32 StatSpawnedHorde = 0;
+	int32 StatNoPoint = 0;
+	int32 StatRejectedView = 0;
+	int32 StatRejectedClose = 0;
+	int32 StatDespawned = 0;
+	int32 StatKilled = 0;
+	int32 LODCount[4] = { 0, 0, 0, 0 };
 };

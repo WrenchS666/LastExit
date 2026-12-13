@@ -136,6 +136,10 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<ULEVitalsComponent> Vitals;
 
+	/** Registers the player as a sight stimulus for zombie perception. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+	TObjectPtr<class UAIPerceptionStimuliSourceComponent> PerceptionSource;
+
 	/** The LAST EXIT player model, retargeted from the GASP driver mesh. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<USkeletalMeshComponent> VisibleBody;
