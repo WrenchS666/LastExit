@@ -63,6 +63,15 @@ public:
 	/** Summary of the window since BeginCapture (one line, key=value pairs). */
 	FString EndCapture(bool bLog) { return EndWindow(Capture, bLog); }
 
+	/**
+	 * Server: melee slots. At most MaxSlots zombies engage one player at a time; the others hold a ring around them
+	 * (pressure without a wall of bodies on a narrow route). A holder farther than KeepDistance, dead or retargeted
+	 * loses its slot; a zombie clearly closer than a holder takes the slot over. Returns true if Zombie holds a slot.
+	 */
+	bool ClaimAttackSlot(AActor* Target, ALEZombieCharacter* Zombie, int32 MaxSlots, float KeepDistance);
+	void ReleaseAttackSlot(AActor* Target, ALEZombieCharacter* Zombie);
+	int32 CountAttackSlots(AActor* Target) const;
+
 	/** Server: scripted load test (le.Zombies.PerfRun), see .cpp. */
 	void StartPerfRun(const TArray<int32>& Counts, float WarmUp, float Sample);
 
@@ -71,6 +80,7 @@ private:
 	void PerfRunStep();
 
 	TArray<TWeakObjectPtr<ALEZombieCharacter>> Zombies;
+	TMap<TWeakObjectPtr<AActor>, TArray<TWeakObjectPtr<ALEZombieCharacter>>> AttackSlots;
 	int32 VisualCursor = 0;
 	float VisualAccumulator = 0.f;
 
@@ -120,6 +130,17 @@ public:
 	/** Applies point damage to a zombie as a weapon would (server): ShotFrom is where the shot came from. */
 	UFUNCTION(BlueprintCallable, Category = "LastExit|Zombie", meta = (WorldContext = "WorldContext"))
 	static float DamageZombie(UObject* WorldContext, ALEZombieCharacter* Zombie, float Amount, FVector ShotFrom, FName HitBone, AActor* Instigator);
+
+	/**
+	 * Server: a noise zombies can hear (AI hearing), e.g. a gunshot or an explosion: Range in cm, Tag "Gunshot" /
+	 * "Explosion" makes hearing zombies hurry (chase speed) to the spot. Weapons call this when they fire.
+	 */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "LastExit|Zombie", meta = (WorldContext = "WorldContext"))
+	static void ReportNoise(UObject* WorldContext, FVector Location, float Range, AActor* Instigator, FName Tag);
+
+	/** AI state of a zombie (server), "" if it has no zombie controller. */
+	UFUNCTION(BlueprintCallable, Category = "LastExit|Zombie")
+	static FString DescribeZombie(ALEZombieCharacter* Zombie);
 
 	/** Every population zone of the world, one line each, plus totals. */
 	UFUNCTION(BlueprintCallable, Category = "LastExit|Zombie", meta = (WorldContext = "WorldContext"))

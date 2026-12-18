@@ -1,12 +1,15 @@
 #include "AI/LEZombieSubsystem.h"
 
 #include "AI/LEHordeDirector.h"
+#include "AI/LEZombieAIController.h"
+#include "Perception/AISense_Hearing.h"
 #include "AI/LEZombieCharacter.h"
 #include "AI/LEZombieSpawnZone.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Core/LETypes.h"
 #include "Engine/DamageEvents.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/NetDriver.h"
 #include "Engine/World.h"
@@ -115,6 +118,70 @@ void ULEZombieSubsystem::Register(ALEZombieCharacter* Zombie)
 void ULEZombieSubsystem::Unregister(ALEZombieCharacter* Zombie)
 {
 	Zombies.RemoveSwap(Zombie);
+}
+
+bool ULEZombieSubsystem::ClaimAttackSlot(AActor* Target, ALEZombieCharacter* Zombie, int32 MaxSlots, float KeepDistance)
+{
+	if (!Target || !Zombie)
+	{
+		return false;
+	}
+	TArray<TWeakObjectPtr<ALEZombieCharacter>>& Holders = AttackSlots.FindOrAdd(Target);
+	const FVector TargetLocation = Target->GetActorLocation();
+	Holders.RemoveAll([&](const TWeakObjectPtr<ALEZombieCharacter>& Weak)
+	{
+		const ALEZombieCharacter* Z = Weak.Get();
+		const ALEZombieAIController* AI = Z ? Cast<ALEZombieAIController>(Z->GetController()) : nullptr;
+		return !Z || Z->IsDead() || !AI || AI->GetTarget() != Target
+			|| FVector::DistSquared2D(Z->GetActorLocation(), TargetLocation) > FMath::Square(KeepDistance);
+	});
+	if (Holders.Contains(Zombie))
+	{
+		return true;
+	}
+	if (Holders.Num() < MaxSlots)
+	{
+		Holders.Add(Zombie);
+		return true;
+	}
+	// A clearly closer zombie takes over from the farthest holder (it would otherwise wait in front of it).
+	const float MyDist = FVector::Dist2D(Zombie->GetActorLocation(), TargetLocation);
+	int32 Farthest = INDEX_NONE;
+	float FarthestDist = MyDist + 200.f;
+	for (int32 i = 0; i < Holders.Num(); ++i)
+	{
+		const ALEZombieCharacter* Z = Holders[i].Get();
+		const float D = FVector::Dist2D(Z->GetActorLocation(), TargetLocation);
+		if (D > FarthestDist && !Z->IsAttacking())
+		{
+			FarthestDist = D;
+			Farthest = i;
+		}
+	}
+	if (Farthest != INDEX_NONE)
+	{
+		Holders[Farthest] = Zombie;
+		return true;
+	}
+	return false;
+}
+
+void ULEZombieSubsystem::ReleaseAttackSlot(AActor* Target, ALEZombieCharacter* Zombie)
+{
+	if (TArray<TWeakObjectPtr<ALEZombieCharacter>>* Holders = AttackSlots.Find(Target))
+	{
+		Holders->Remove(Zombie);
+		if (Holders->Num() == 0)
+		{
+			AttackSlots.Remove(Target);
+		}
+	}
+}
+
+int32 ULEZombieSubsystem::CountAttackSlots(AActor* Target) const
+{
+	const TArray<TWeakObjectPtr<ALEZombieCharacter>>* Holders = AttackSlots.Find(Target);
+	return Holders ? Holders->Num() : 0;
 }
 
 int32 ULEZombieSubsystem::CountAlive() const
@@ -393,6 +460,30 @@ float ULEZombieStatics::DamageZombie(UObject* WorldContext, ALEZombieCharacter* 
 	FPointDamageEvent Event(Amount, Hit, Dir, UDamageType::StaticClass());
 	APawn* Pawn = Cast<APawn>(Instigator);
 	return Zombie->TakeDamage(Amount, Event, Pawn ? Pawn->GetController() : nullptr, Instigator);
+}
+
+void ULEZombieStatics::ReportNoise(UObject* WorldContext, FVector Location, float Range, AActor* Instigator, FName Tag)
+{
+	UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContext, EGetWorldErrorMode::ReturnNull) : nullptr;
+	if (World && World->GetNetMode() != NM_Client)
+	{
+		UAISense_Hearing::ReportNoiseEvent(World, Location, 1.f, Instigator, Range, Tag);
+	}
+}
+
+FString ULEZombieStatics::DescribeZombie(ALEZombieCharacter* Zombie)
+{
+	if (!IsValid(Zombie))
+	{
+		return FString();
+	}
+	const ALEZombieAIController* AI = Cast<ALEZombieAIController>(Zombie->GetController());
+	const FVector V = Zombie->GetVelocity();
+	return FString::Printf(TEXT("state=%s target=%s speed=%.0f maxspeed=%.0f attacking=%d phase=%d staggered=%d knockdown=%d slot=%d miss=%s"),
+		AI ? *StaticEnum<ELEZombieState>()->GetNameStringByValue(static_cast<int64>(AI->GetState())) : TEXT("none"),
+		AI ? *GetNameSafe(AI->GetTarget()) : TEXT("none"), V.Size2D(), Zombie->GetCharacterMovement()->MaxWalkSpeed,
+		Zombie->IsAttacking() ? 1 : 0, Zombie->GetAttackPhase(), Zombie->IsStaggered() ? 1 : 0, Zombie->IsKnockedDown() ? 1 : 0,
+		AI && AI->HasAttackSlot() ? 1 : 0, *Zombie->GetLastMissReason());
 }
 
 FString ULEZombieStatics::DescribePopulation(UObject* WorldContext)

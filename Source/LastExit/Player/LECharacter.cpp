@@ -908,6 +908,16 @@ bool ALECharacter::CanJumpInternal_Implementation() const
 // Landing, crouch and traversal hooks
 // ------------------------------------------------------------------------------------------------
 
+void ALECharacter::OnJumped_Implementation()
+{
+	Super::OnJumped_Implementation();
+	if (HasAuthority())
+	{
+		// Pushing off is audible nearby (the landing that follows is louder, see Landed).
+		ReportMovementNoise(GetVelocity().Size2D() > 450.f ? 900.f : 600.f, TEXT("Jump"));
+	}
+}
+
 void ALECharacter::Landed(const FHitResult& Hit)
 {
 	Super::Landed(Hit);

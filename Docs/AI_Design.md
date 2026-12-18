@@ -6,8 +6,8 @@ replicated movement and a few bytes of state (see "Replication").
 
 | Class | Role |
 |---|---|
-| `ALEZombieCharacter` | Mixamo "Warzombie" mesh, types Walker / Runner (wander 90, chase 230 / 560 cm/s), health 100, melee attack (range 150 cm, 12 / 8 damage, 2.2 s cooldown; the hit lands after 0.55 s only if the player is still in reach and in front), directional hit reactions, stagger on heavy hits, scream, death (random death animation, corpse removed after 15 s). Per-zombie variety (scale 0.84–0.97, play rate ±12 %, idle phase) from one replicated seed. Team 254. |
-| `ULEZombieAnimInstance` | native animation graph (no Anim Blueprint): idle / walk / run blended by speed with speed-matched play rates, a one-shot player (attack, neck bite, scream, full-body hit clip, death) and on top of everything the procedural hit flinch (`FLEAnimNode_HitFlinch`). Feeding idles for crouched zombies. |
+| `ALEZombieCharacter` | Mixamo "Warzombie" mesh, types Walker / Runner (see "Movement and attacks"), health 100, attacks in three phases (wind-up / strike / recovery), body-part hit reactions, stagger, knockdown + get-up, player collision (slide = knockdown, sprint = shove), scream, death (corpse removed after 15 s). Per-zombie variety from one replicated seed: scale 0.84–0.97, speeds inside the type's range, walk cycle, idle clip, animation phase. Team 254. |
+| `ULEZombieAnimInstance` | native animation graph (no Anim Blueprint): `Flinch(Lean(Action(UpperBody(Locomotion, upper clip), one-shot)))`. Locomotion = idle / turn-in-place blended with walk → jog → run by speed, each at its stride-matched rate. Upper-body layer (from Spine up, mesh-space rotation) for hits and alerts while the legs keep walking; one-shot player with chaining (fall → get-up) and early stop; lean into turns and accelerations; procedural flinch (`FLEAnimNode_HitFlinch`). |
 | `ALEZombieAIController` | AI perception: sight (26 m, 120° cone, players only) and hearing (40 m, 60 m for investigators). Event-driven state machine (perception callbacks) plus a timer whose rate follows the zombie's LOD: Idle → Wander → Investigate (noise) → Chase (sight, alerts zombies within 15 m, 35 % scream) → Attack → Search (last known position, 8 s) → Idle → back to its behaviour. Ignores downed players. Nav mesh only: zombies cannot vault, mantle or climb, so parkour is the escape. |
 | `ALEZombieSpawnZone` | a box in the map owning part of the resident population (area type, initial population, per-zone maximum, behaviour mix, respawn delay / count, leash). |
 | `ALEHordeDirector` | server-only population manager spawned by the game mode: zones, ambient roamers, extraction horde, one actor budget, LOD for every zombie, load-test scenario. |
@@ -67,7 +67,50 @@ placed in the corner spawn yards, and zones within 30 m of a team spawn get no p
   clients turn zombie shadows off beyond `le.Zombies.ShadowDistance` (35 m) and cull zombies beyond
   `le.Zombies.DrawDistance` (120 m).
 
+### Movement and attacks (animation & gameplay rework, 18 Dec 2026)
+Built for fast parkour extraction: zombies are pressure, not walls. Player run 600 / sprint 700 cm/s.
+
+| | Walker | Runner |
+|---|---|---|
+| Wander speed (per zombie) | 45–110 cm/s | 110–140 cm/s |
+| Chase speed (per zombie) | 250–330 cm/s (a jog: slower than a running player) | 500–600 cm/s (slower than a sprint) |
+| Acceleration / braking / turn rate | 500 / 650 cm/s² / 220 °/s | 1100 / 1300 cm/s² / 360 °/s |
+| Attacks (clip, wind-up until the blow, start range) | swipe 1.3 s, claw 1.1 s, punch 0.5 s, headbutt 1.3 s (only on a slow target), 1.7–2.0 m | lunging swipe / claw from 3.3–3.6 m, the lunge (600–650 cm/s) starts just early enough to close to ~1.2 m by the blow |
+
+* Speeds ramp (no instant direction or speed changes); there is no `StopMovementImmediately` anywhere except death.
+* **Attack phases** are replicated as state (`FLEZombieAttackRep`: serial, index, cancelled), so every machine plays
+  the same clip. Wind-up: the zombie slows down (at its braking rate) and keeps turning towards the player at its turn
+  rate (no snap); a walker keeps shuffling in. Strike: damage only if the player is still within reach, in front and
+  at the same height — sidestepping, sliding past, jumping onto something or vaulting away dodges it. Recovery: no
+  turning, no new attack (the punish / escape window). Clip tails are cut (`EndTime`).
+* **Melee slots** (`ULEZombieSubsystem::ClaimAttackSlot`, `le.Zombies.MaxAttackers` = 3): within 6 m at most three
+  zombies engage one player; the others hold a ring 3.2–4.4 m around the player, facing them. A clearly closer zombie
+  takes a slot over from a far one.
+* **Crowd**: Detour crowd following (`UCrowdFollowingComponent`, separation, anticipated turns) instead of RVO; far
+  zombies are obstacles only. `[/Script/AIModule.CrowdManager] MaxAgents=120`. `le.Zombies.Crowd 0` turns it off (A/B).
+* **Noise**: sprint footsteps, landings, traversal, slides and now jumps (6–9 m). `ULEZombieStatics::ReportNoise(...,
+  "Gunshot"/"Explosion")` is the hook for weapons: within 20 m the zombie chases the shooter, further away it runs
+  (chase speed) to the nearest reachable spot below the noise.
+* **Unreachable players** (roof, container): zombies come below and look up; without sight they search after 4 s and
+  give up (`UnreachableGiveUpTime` 7 s if they keep seeing the player). Climbing stays an escape.
+* **Player collision** (`NotifyHit` on the server when a player's move hits the zombie): a slide faster than 450 cm/s
+  knocks it down, a sprint barge faster than 520 cm/s shoves it (heavy reaction, attack cancelled).
+* **Root motion handled properly**: falls, get-ups and heavy reactions travel up to 2.8 m in the original clips.
+  `Tools/zombie_anim_prep.py` makes `_InPlace` copies (the smoothed hips path removed) and writes the path out
+  (`LEZombieClipDrift.h`); the server moves the capsule along it via movement input, so the body never pops back to the
+  capsule and walls still stop it. Locomotion clips are in-place too (walk A/B, jog).
+* Locomotion clips and their measured authored speeds: walks 110 / 54 / 34 cm/s (a zombie only gets a walk whose
+  speed range covers its wander speed), jog 299, run 450; turn-in-place clip ~90 °/s (left turns shuffle).
+* Idle variety: 6 standing idles (+2 feeding), one per zombie.
+
 ### Hit reactions
+* **Body parts** (from the hit bone, or the height in the capsule): head, arm, leg, torso. Leg hits make the zombie
+  limp (60 % speed, 3 s, 4.5 s when heavy); heavy leg hits knock it down (60 %), heavy head hits 30 %, explosions
+  always. Knockdown = fall + matching get-up (pose-matched pairs: Death→StandUp_B, Dying→StandUp_C,
+  Stumble→StandUp_A; chosen by the push direction), ~5–7.5 s on the ground, then the AI continues.
+* **Moving zombies** play light reactions on the upper body only (legs keep walking); standing zombies play the
+  full-body clip; heavy hits always play a full-body clip (variety: 3 front clips) and stagger for as long as the
+  clip shows it (≤ 1.8 s).
 * **Every hit** (point, radial or generic damage, server only) sets a replicated `FLEZombieHitReact` (serial,
   quantised direction relative to the zombie's facing, head / heavy / clip flags). Every machine — the listen server
   directly, clients in `OnRep` — plays the same reaction; late joiners do not replay old ones.
@@ -95,9 +138,28 @@ move on to other players. Revive comes with the combat phase.
 **Commands**: `le.Zombies.Enable 0/1`, `le.Zombies.Max N`, `le.Zombies.Zones 0/1`, `le.Zombies.Ambient N`,
 `le.Zombies.Spawn N [min] [max]`, `le.Zombies.KillAll`, `le.Zombies.Stats`, `le.Zombies.Debug 1`,
 `le.Zombies.HitClips 0/1`, `le.Zombies.ShadowDistance`, `le.Zombies.DrawDistance`, `le.Zombies.PerfLog 1`,
-`le.Zombies.PerfRun [counts]`, `le.Zombies.PerfRunAuto N`, `le.Cheat.NoDamage 1`.
+`le.Zombies.PerfRun [counts]`, `le.Zombies.PerfRunAuto N`, `le.Zombies.MaxAttackers N`, `le.Zombies.Crowd 0/1`,
+`le.Cheat.NoDamage 1`.
 Tools: `Tools/place_zombie_zones.py`, `Tools/optimize_zombie_assets.py`, `Tools/run_zombie_city_test.py` (2-player
-PIE in the city), `Tools/run_zombie_perf.py` (standalone server + client processes), `Tools/run_zombie_test.py` (gym).
+PIE in the city), `Tools/run_zombie_rework_test.py` (locomotion / attacks / body parts / crowd / roof / extraction),
+`Tools/zombie_anim_prep.py` (imports the zombie pack, makes in-place clips, measures clips), `Tools/run_zombie_perf.py`
+(standalone server + client processes), `Tools/run_zombie_test.py` (gym).
+
+### Rework test results (18 Dec 2026, `Tools/run_zombie_rework_test.py`, 2-player PIE in the city, 100 ms lag)
+* Locomotion (6 zombies chasing the client): foot / ground speed mismatch on the client median 0–6 %, p90 2–17 %
+  (was ~110 % for the walker playing its walk at 2.1×); speed changes ≤ 510–1250 cm/s² for walkers; yaw rate capped
+  at 220–230 °/s (walker) / 180 °/s (runner); 3–4 different idles among 6 zombies; turn-in-place alpha reached 1.0.
+* Attacks: a walker facing a standing player landed 3 of 3; runners landed after the lunge fix; when the client stepped
+  3 m aside at the start of the wind-up the blow missed (reason logged: out of range). Client played the same clips.
+* Interruption: a heavy hit in the wind-up cancelled the attack (no damage, client played the heavy clip instead), the
+  zombie attacked again 3 s later.
+* Body parts: leg hit → max speed 259 → 155; arm hit while walking → upper-body side clip on both machines (alpha 1.0);
+  heavy leg hit → knockdown Death→StandUp_B on both machines, back to Chase after 8 s.
+* Crowd (24 zombies on 2 players): at most 3 slot holders per player, 0 pairs of zombies closer than 50 cm.
+* Roof: a gunshot from the roof made 3 zombies chase; they waited below and switched to Search after ~4 s.
+* Standalone server + client (`Tools/run_zombie_perf.py`), 48 zombies with extraction pressure: server 83.3 fps (game
+  thread 11.0 ms; before the rework 89.5 fps / 12.4 ms), client 79 fps (before 84.7), net out 14 KB/s, stuck
+  recoveries 0 (before 11). Zombie AI 0.06 ms per server frame.
 
 ### Test results (12 Dec 2026, this PC, `L_City_PostApo`)
 **2-player listen server in PIE** (`Tools/run_zombie_city_test.py`, 100 ms simulated lag, players take no damage):

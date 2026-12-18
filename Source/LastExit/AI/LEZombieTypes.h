@@ -62,7 +62,7 @@ enum class ELEZombieLOD : uint8
 /**
  * Last hit reaction, replicated as state (not an RPC): Serial changes on every reaction, so every client plays each
  * one it receives, late joiners do not replay old ones (the serial is remembered when it first arrives) and nothing is
- * lost to an unreliable multicast being dropped. 3 bytes.
+ * lost to an unreliable multicast being dropped. 4 bytes.
  */
 USTRUCT(BlueprintType)
 struct FLEZombieHitReact
@@ -77,13 +77,22 @@ struct FLEZombieHitReact
 	UPROPERTY()
 	uint8 DirectionByte = 0;
 
-	/** Bit 0: head hit, bit 1: heavy hit, bit 2: full-body clip allowed (zombie was not attacking). */
+	/** Bit 0: head, 1: heavy, 2: full-body clip, 3: knockdown (fall + get up), 4: leg, 5: arm, 6: upper-body clip
+	 *  (moving zombie: clip on the spine only, legs keep walking). */
 	UPROPERTY()
 	uint8 Flags = 0;
+
+	/** Knockdown variant (which fall / get-up pair) or 0. */
+	UPROPERTY()
+	uint8 Variant = 0;
 
 	static constexpr uint8 FlagHead = 1;
 	static constexpr uint8 FlagHeavy = 2;
 	static constexpr uint8 FlagClip = 4;
+	static constexpr uint8 FlagKnockdown = 8;
+	static constexpr uint8 FlagLeg = 16;
+	static constexpr uint8 FlagArm = 32;
+	static constexpr uint8 FlagUpperBody = 64;
 
 	float GetRelativeYaw() const { return static_cast<float>(DirectionByte) * (360.f / 256.f); }
 	static uint8 QuantizeYaw(float Yaw) { return static_cast<uint8>(FMath::RoundToInt(FRotator::ClampAxis(Yaw) * (256.f / 360.f)) & 0xFF); }
@@ -111,3 +120,34 @@ namespace LEZombie
 		return Y > 0.f ? ELEHitSide::Left : ELEHitSide::Right;     // travelling to the right: came from the left
 	}
 }
+
+/** Body part a hit landed on (from the hit bone, or the impact height when there is none). */
+enum class ELEHitPart : uint8
+{
+	Torso,
+	Head,
+	Arm,
+	Leg
+};
+
+/**
+ * Replicated attack state: which attack and when its phases change, so every machine plays the same wind-up /
+ * strike / recovery without an RPC per phase. 3 bytes.
+ */
+USTRUCT(BlueprintType)
+struct FLEZombieAttackRep
+{
+	GENERATED_BODY()
+
+	/** Changes on every attack (0 = none yet). */
+	UPROPERTY()
+	uint8 Serial = 0;
+
+	/** Index into the zombie's attack set (see ALEZombieCharacter::Attacks). */
+	UPROPERTY()
+	uint8 Index = 0;
+
+	/** 1 = the attack was cancelled (heavy hit / knockdown): clients stop the clip. */
+	UPROPERTY()
+	uint8 bCancelled = 0;
+};

@@ -43,7 +43,10 @@ Legend: ✅ implemented and verified in play · 🟢 implemented and compiled, n
 - ✅ Zombie performance: distance LOD (AI, movement, network), players-only sight, path de-duplication, dormancy,
   mesh LODs, client shadow culling; measured at 8 / 16 / 24 / 32 / 48 zombies
 - ✅ Zombie hit reactions: directional procedural flinch + Mixamo clips, heavy-hit stagger, replicated
-- ⬜ Actor pooling for zombies, gunshot noise (needs the pistol), companion combat
+- ✅ Zombie animation & gameplay rework: stride-matched walk/jog/run, turn in place, idle variety, telegraphed
+  attacks (wind-up / strike / recovery, runner lunge), melee slots + Detour crowd, body-part reactions (limp, upper
+  body, knockdown + get-up), player slide / barge collision, root-motion clips handled, gunshot noise hook
+- ⬜ Actor pooling for zombies, pistol calling `ULEZombieStatics::ReportNoise` + point damage, companion combat
 
 ## Phase 5 — Downed / extraction polish
 - 🟢 Extraction zone, helicopter states, match flow, victory (graybox helicopter)

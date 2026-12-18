@@ -18,19 +18,93 @@ enum class ELEZombieType : uint8
 	Runner
 };
 
+/**
+ * One melee attack: the clip and its timing. Phases (server timeline, every machine plays the same clip):
+ *   wind-up   0 .. ImpactTime   readable tell: the zombie slows down and keeps turning towards the player
+ *   strike    ImpactTime        damage if the player is still within Reach, in front and at the same height
+ *   recovery  .. EndTime        no turning, no new attack: the window in which a player can punish or slip past
+ */
+USTRUCT(BlueprintType)
+struct FLEZombieAttackDef
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	TSoftObjectPtr<UAnimSequenceBase> Clip;
+
+	/** Seconds into the clip (at PlayRate 1) when the blow lands. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	float ImpactTime = 0.6f;
+
+	/** Seconds into the clip where the attack ends (< 0: the clip's end). Long tails are cut: the zombie recovers. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	float EndTime = -1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	float PlayRate = 1.f;
+
+	/** The attack starts when the player is within this distance (centre to centre, cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	float StartRange = 190.f;
+
+	/** The blow hits a player within this distance at the impact time. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	float Reach = 165.f;
+
+	/** > 0: lunge forward at this speed at the end of the wind-up (runners close the last metres). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	float LungeSpeed = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	float DamageScale = 1.f;
+
+	/** Bit 0: walkers use it, bit 1: runners use it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	uint8 TypeMask = 3;
+
+	/** Only against a slow target (grab / bite): a moving player is not grabbed. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	bool bOnlySlowTargets = false;
+};
+
+/** A fall and the get-up that starts in the pose the fall ends in. */
+USTRUCT(BlueprintType)
+struct FLEZombieKnockdownDef
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	TSoftObjectPtr<UAnimSequenceBase> Fall;
+
+	/** Where the fall clip is cut (< 0: its end). Death clips are cut once the body is on the ground. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	float FallEnd = -1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	TSoftObjectPtr<UAnimSequenceBase> GetUp;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	float GetUpRate = 1.f;
+
+	/** True: the body falls backwards (used for hits from the front / players running into the zombie's front). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	bool bFallsBackwards = true;
+};
+
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FLEOnZombieDied, class ALEZombieCharacter*, Zombie);
 
 /**
  * Server-controlled zombie (ALEZombieAIController). Health, attacks, hit reactions and death are decided on the
  * server; clients see replicated movement and a few replicated bytes of state:
- *   ZombieType (initial only), DeathState (alive / which death animation), IdleVariant (stand / feed), HitReact
- *   (serial + direction + flags of the last hit), plus an unreliable multicast for attack and scream one-shots.
+ *   ZombieType + VariantSeed (initial only), DeathState (alive / which death animation), IdleVariant (stand / feed),
+ *   HitReact (serial + direction + flags + variant of the last hit), Attack (serial + index + cancelled), plus an
+ *   unreliable multicast for the scream / alert one-shots.
  * Visuals: a Mixamo zombie mesh and Mixamo animations driven by ULEZombieAnimInstance (no Anim Blueprint).
  *
- * Hit reactions (see TakeDamage): every hit plays the procedural directional flinch on all machines; a heavy hit,
- * or a hit while the zombie stands still, also plays a full-body directional clip when one is imported; a heavy hit
- * staggers the zombie for StaggerTime on the server (path following paused, attack cancelled). The AI state is never
- * changed by the reaction itself (only the existing "turn on the attacker" rule applies).
+ * Hit reactions (see TakeDamage): every hit plays a small procedural flinch; a standing zombie plays a full-body
+ * directional clip, a moving one the clip on its upper body only (legs keep walking); a heavy hit staggers it (attack
+ * cancelled, pushed back, path following paused); leg hits make it limp, heavy leg / head hits and players sliding
+ * into it can knock it down (fall + get up). The AI state is never changed by the reaction itself.
  */
 UCLASS()
 class LASTEXIT_API ALEZombieCharacter : public ACharacter, public IGenericTeamAgentInterface
@@ -62,11 +136,46 @@ public:
 	/** Server: chase speed on (true) or the shambling walk speed (false). */
 	void SetChasing(bool bChasing);
 
-	/** Server: starts a melee attack on Target if it is in range and the cooldown allows. Returns true if started. */
+	/** Server: starts a melee attack on Target if one of the attacks fits the distance and the cooldown allows. */
 	bool TryAttack(AActor* Target);
+
+	/** Server: distance at which this zombie starts its attacks (the largest StartRange of its attack set). */
+	float GetAttackStartRange() const;
+
+	/** Server: a heavy hit / knockdown interrupts the attack (its blow never lands, clients stop the clip). */
+	void CancelAttack();
 
 	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
 	bool IsAttacking() const;
+
+	/** 0 none, 1 wind-up, 2 strike landed / missed, 3 recovery (server). */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	int32 GetAttackPhase() const;
+
+	/** Server: lying on the ground or getting up (no moves, no attacks). */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	bool IsKnockedDown() const;
+
+	/** Server: knocks the zombie down (fall + get up for everyone). Travel = direction the push went. */
+	void Knockdown(const FVector& Travel);
+
+	/** Server: a player ran / slid into the zombie (AI checks nearby players): knockdown or shove. */
+	bool HandlePlayerCollision(class ALECharacter* Player);
+
+	/** Server: the zombie turns towards Target at its turn rate until it faces it (no instant snaps). */
+	void FaceTowards(AActor* Target);
+
+	/** Number of attacks started / blows that landed / blows dodged (server, tests). */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	FIntVector GetAttackStats() const { return FIntVector(AttacksStarted, AttacksLanded, AttacksDodged); }
+
+	/** Name of the last attack clip (server) / one-shot played on this machine. */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	FString GetCurrentActionName() const;
+
+	/** Why the last blow missed (server, tests): "range", "front", "height". */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	FString GetLastMissReason() const { return LastMissReason; }
 
 	/** Server, tests: sets maximum and current health. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "LastExit|Zombie")
@@ -126,17 +235,50 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie")
 	float MaxHealth = 100.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie")
-	float WanderSpeed = 90.f;
+	/** Speed ranges per type; each zombie gets its own value inside the range (VariantSeed). Player: run 600, sprint 700. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Movement")
+	FVector2D WalkerWanderSpeed = FVector2D(45.f, 110.f);
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie")
-	float WalkerChaseSpeed = 230.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Movement")
+	FVector2D WalkerChaseSpeed = FVector2D(250.f, 330.f);
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie")
-	float RunnerChaseSpeed = 560.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Movement")
+	FVector2D RunnerWanderSpeed = FVector2D(110.f, 140.f);
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Movement")
+	FVector2D RunnerChaseSpeed = FVector2D(500.f, 600.f);
+
+	/** Acceleration / braking (cm/s^2) and turn rate (deg/s) per type: speed builds up and turns take time. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Movement")
+	FVector WalkerAccelBrakeTurn = FVector(500.f, 650.f, 220.f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Movement")
+	FVector RunnerAccelBrakeTurn = FVector(1100.f, 1300.f, 360.f);
+
+	/** Leg hits: speed multiplier and seconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Hit Reactions")
+	float LimpSpeedScale = 0.6f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Hit Reactions")
+	float LimpTime = 3.f;
+
+	/** Chance that a heavy leg / head hit knocks the zombie down (heavy radial hits always do). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Hit Reactions")
+	float HeavyLegKnockdownChance = 0.6f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Hit Reactions")
+	float HeavyHeadKnockdownChance = 0.3f;
+
+	/** Speed of a sliding player that knocks a zombie down; a sprinting player only shoves it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Hit Reactions")
+	float SlideKnockdownSpeed = 450.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Hit Reactions")
+	float ShoveSpeed = 520.f;
+
+	/** Reference reach used by the AI (centre to centre, cm); each attack has its own start range / reach. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie")
-	float AttackRange = 150.f;
+	float AttackRange = 165.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie")
 	float WalkerAttackDamage = 12.f;
@@ -147,9 +289,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie")
 	float AttackCooldown = 2.2f;
 
-	/** Time into the attack animation when the hit lands (checked again for range then). */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie")
-	float AttackHitDelay = 0.55f;
+	/** Melee attacks (see FLEZombieAttackDef); index replicated in Attack. */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie")
+	TArray<FLEZombieAttackDef> Attacks;
+
+	/** Falls and their get-ups (index = HitReact.Variant - 1). */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie")
+	TArray<FLEZombieKnockdownDef> Knockdowns;
 
 	/** Seconds the corpse stays before it is removed. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie")
@@ -174,6 +320,35 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
 	TSoftObjectPtr<UAnimSequenceBase> IdleAnim;
 
+	/** Standing idles; each zombie picks one (VariantSeed), so a street of zombies never sways in unison. */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
+	TArray<TSoftObjectPtr<UAnimSequenceBase>> IdleAnims;
+
+	/** Walk cycles (in place) with their authored speeds (cm/s); walkers pick one each. */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
+	TArray<TSoftObjectPtr<UAnimSequenceBase>> WalkAnims;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
+	TArray<float> WalkAnimSpeeds;
+
+	/** Jog (between walk and run) and its authored speed. */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
+	TSoftObjectPtr<UAnimSequenceBase> JogAnim;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
+	float JogAnimSpeed = 260.f;
+
+	/** Turning in place (right; left turns shuffle) and its turn rate (deg/s). */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
+	TSoftObjectPtr<UAnimSequenceBase> TurnAnim;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
+	float TurnAnimYawRate = 90.f;
+
+	/** Alert (idle -> aggressive) one-shots played when a zombie spots a player without screaming. */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
+	TArray<TSoftObjectPtr<UAnimSequenceBase>> AlertAnims;
+
 	/** Feeding idles (zombies crouched over a body); index = IdleVariant - 1. */
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
 	TArray<TSoftObjectPtr<UAnimSequenceBase>> FeedingAnims;
@@ -190,9 +365,6 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
 	float RunAnimSpeed = 450.f;
-
-	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
-	TArray<TSoftObjectPtr<UAnimSequenceBase>> AttackAnims;
 
 	/** Full-body hit clips by side (index = ELEHitSide: Front, Back, Left, Right). Missing ones fall back to the flinch. */
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
@@ -214,6 +386,9 @@ public:
 	/** Server: plays the alert scream for everyone (when a zombie first spots a player). */
 	void PlayScream();
 
+	/** Server: short alert one-shot (spotting a player without a scream). */
+	void PlayAlert();
+
 	/** Server: takes the zombie out of network dormancy before anything it replicates changes. */
 	void WakeForReplication();
 
@@ -224,6 +399,10 @@ protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void PostInitializeComponents() override;
+	virtual void Tick(float DeltaSeconds) override;
+	/** Server: a player's movement sweep hit this zombie (sliding / sprinting into it). */
+	virtual void NotifyHit(class UPrimitiveComponent* MyComp, AActor* Other, class UPrimitiveComponent* OtherComp, bool bSelfMoved,
+		FVector HitLocation, FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit) override;
 
 	UPROPERTY(ReplicatedUsing = OnRep_ZombieType)
 	ELEZombieType ZombieType = ELEZombieType::Walker;
@@ -242,6 +421,9 @@ protected:
 	UPROPERTY(ReplicatedUsing = OnRep_HitReact)
 	FLEZombieHitReact HitReact;
 
+	UPROPERTY(ReplicatedUsing = OnRep_Attack)
+	FLEZombieAttackRep Attack;
+
 	float Health = 100.f;
 
 	UFUNCTION()
@@ -259,12 +441,30 @@ protected:
 	UFUNCTION()
 	void OnRep_HitReact();
 
+	UFUNCTION()
+	void OnRep_Attack();
+
 	UFUNCTION(NetMulticast, Unreliable)
 	void Multicast_PlayAction(uint8 Action, uint8 Index);
 
 	void PlayActionLocal(uint8 Action, uint8 Index);
 	void PlayHitReactLocal(const FLEZombieHitReact& React);
+	void PlayAttackLocal(const FLEZombieAttackRep& Rep);
 	void ApplyAttackHit(TWeakObjectPtr<AActor> Target);
+	void AttackLunge();
+	void EndKnockdown();
+	void PublishHitReact(FLEZombieHitReact React);
+	ELEHitPart ClassifyHit(FName Bone, const FVector& ImpactPoint) const;
+	/** Full-body / upper-body clip for a reaction (same choice on every machine: side + Variant). */
+	UAnimSequenceBase* ChooseHitClip(const FLEZombieHitReact& React) const;
+	/** Server: moves the capsule along a clip's extracted root path (Tools/zombie_anim_prep.py) so the body never pops
+	 *  back to the capsule when the clip ends. Delay: seconds until it starts (chained clips). */
+	void StartDrift(const UAnimSequenceBase* Clip, float Rate, float Delay, float EndTime = -1.f);
+	void UpdateDrift(double Now);
+	/** Server: moves at Velocity this frame via movement input (speed cap = its size, near-instant acceleration). */
+	void SteerAt(const FVector& Velocity);
+	class ULEZombieAnimInstance* GetZombieAnim() const;
+	float GetPlayLength(const TSoftObjectPtr<UAnimSequenceBase>& Clip, float Fallback) const;
 	void ApplyMovementSpeeds();
 	void ApplyVariant();
 	void ApplyIdleVariant();
@@ -274,12 +474,42 @@ protected:
 
 	bool bChasingSpeed = false;
 	double LastAttackTime = -100.0;
+	double LungeStartTime = -1.0;     // server: lunge ramps in over 0.15 s (no velocity snap)
+	FString LastMissReason;
 	double AttackEndTime = 0.0;
 	double StaggerEndTime = 0.0;
 	double LastHitClipTime = -100.0;
 	double ScreamEndTime = 0.0;
+	double AttackImpactTime = 0.0;   // world time of the current attack's blow
+	double KnockdownEndTime = 0.0;
+	double LimpEndTime = 0.0;
+	double LastCollisionTime = -100.0;
+	int32 CurrentAttack = INDEX_NONE;
+	int32 AttacksStarted = 0;
+	int32 AttacksLanded = 0;
+	int32 AttacksDodged = 0;
+	float WanderSpeed = 90.f;
+	float ChaseSpeed = 280.f;
+	float TurnRate = 220.f;
+	TWeakObjectPtr<AActor> FaceTarget;
+	struct FDriftSegment
+	{
+		const TArray<FVector2f>* Points = nullptr;
+		float Step = 0.1f;
+		float Rate = 1.f;
+		float EndTime = 0.f;
+		double Start = 0.0;
+		FVector Forward = FVector::ForwardVector;
+		FVector Right = FVector::RightVector;
+	};
+	TArray<FDriftSegment> Drifts;
 	FTimerHandle AttackHitTimer;
+	FTimerHandle LungeTimer;
 	FTimerHandle StaggerTimer;
+	FTimerHandle KnockdownTimer;
+	uint8 LastPlayedAttackSerial = 0;
+	bool bAttackSerialInitialised = false;
+	FString LastActionName;
 
 	// Population (server)
 	TWeakObjectPtr<ALEZombieSpawnZone> Zone;

@@ -4,6 +4,7 @@
 #include "AIController.h"
 #include "AI/LEZombieTypes.h"
 #include "Perception/AIPerceptionTypes.h"
+#include "Navigation/CrowdFollowingComponent.h"
 #include "LEZombieAIController.generated.h"
 
 class UAIPerceptionComponent;
@@ -32,7 +33,10 @@ enum class ELEZombieState : uint8
  *   Chase -> Attack (melee when in reach)
  *   Chase -> Search (last known spot, then look around) ... lost sight for LoseSightTime
  *   Search -> Idle -> back to the behaviour (idlers and guards walk back to their post)
- * Navigation uses the nav mesh only: zombies cannot vault, mantle or climb, so parkour is the players' escape.
+ * Navigation uses the nav mesh only: zombies cannot vault, mantle or climb, so parkour is the players' escape; a
+ * zombie below an unreachable player waits looking up, then gives up after UnreachableGiveUpTime.
+ * Crowd: Detour crowd following (separation, steering around each other); at most le.Zombies.MaxAttackers zombies
+ * engage one player, the rest hold a ring around them (ULEZombieSubsystem attack slots).
  * Path requests are only made when the previous one finished, failed or its goal really changed.
  */
 UCLASS()
@@ -68,6 +72,9 @@ public:
 	/** Director: think rate and sight on/off for the zombie's LOD. */
 	void ApplyLOD(ELEZombieLOD LOD);
 
+	/** True while this zombie holds one of its target's melee slots. */
+	bool HasAttackSlot() const { return bHasSlot; }
+
 	/** True while chasing / attacking / searching (the director never despawns these). */
 	bool IsInCombat() const { return State == ELEZombieState::Chase || State == ELEZombieState::Attack || State == ELEZombieState::Search; }
 
@@ -97,6 +104,14 @@ public:
 	UPROPERTY(EditAnywhere, Category = "LastExit|Zombie AI")
 	float AlertRadius = 1500.f;
 
+	/** A gunshot / explosion closer than this makes the zombie chase the shooter instead of investigating the spot. */
+	UPROPERTY(EditAnywhere, Category = "LastExit|Zombie AI")
+	float CloseShotRadius = 2000.f;
+
+	/** Seconds a zombie waits below a player it cannot reach (roof, container) before it gives up and searches. */
+	UPROPERTY(EditAnywhere, Category = "LastExit|Zombie AI")
+	float UnreachableGiveUpTime = 7.f;
+
 protected:
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
@@ -115,6 +130,11 @@ protected:
 	void RestartThinkTimer();
 	void EndStagger();
 	void CheckStuck(ALEZombieCharacter* Me, double Now);
+	void ThinkChase(ALEZombieCharacter* Me, AActor* Victim, double Now);
+	void CheckPlayerCollisions(ALEZombieCharacter* Me);
+	bool IsTargetUnreachable(const AActor* Victim) const;
+	void ReleaseSlot();
+	void ApplyCrowdState();
 
 	/** De-duplicated path requests. */
 	void RequestMoveToActor(AActor* Goal);
@@ -143,6 +163,11 @@ protected:
 	float ThinkInterval = 0.2f;
 	ELEZombieLOD CurrentLOD = ELEZombieLOD::Near;
 	uint8 FeedingVariant = 0;
+	bool bHasSlot = false;
+	TWeakObjectPtr<AActor> SlotTarget;
+	double UnreachableSince = -1.0;
+	FName LastNoiseTag;
+	ECrowdSimulationState AppliedCrowdState = ECrowdSimulationState::Enabled;
 
 	// Path request de-duplication
 	TWeakObjectPtr<AActor> MoveGoalActor;

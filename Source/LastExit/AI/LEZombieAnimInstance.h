@@ -1,4 +1,4 @@
-// LAST EXIT - native animation graph for zombies (Mixamo skeleton): locomotion blend by speed plus one-shot actions.
+// LAST EXIT - native animation graph for zombies (Mixamo skeleton).
 
 #pragma once
 
@@ -6,6 +6,7 @@
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimInstanceProxy.h"
 #include "Animation/AnimNode_SequencePlayer.h"
+#include "AnimNodes/AnimNode_LayeredBoneBlend.h"
 #include "AnimNodes/AnimNode_TwoWayBlend.h"
 #include "AI/LEAnimNode_HitFlinch.h"
 #include "LEZombieAnimInstance.generated.h"
@@ -13,12 +14,20 @@
 class UAnimSequenceBase;
 
 /**
- * Graph: Flinch(Blend(Locomotion, OneShot, ActionAlpha)), Locomotion = Blend(Idle, Blend(Walk, Run, RunAlpha), MoveAlpha).
- * Walk/run playback rates follow the real ground speed so the feet do not slide. One-shot actions (attack, scream,
- * full-body hit reaction, death) play through their own sequence player and blend over the locomotion; death holds
- * its last frame. The procedural flinch (FLEAnimNode_HitFlinch) bends the spine away from every hit on top of all of
- * it, so a zombie that is walking, running or attacking reacts without stopping what it does.
- * No Slot node: montage slots need Anim Blueprint subsystems (MovieSceneAnimMixer) that a native graph does not have.
+ * Graph (no Anim Blueprint; montage slots need Anim Blueprint subsystems a native graph does not have):
+ *
+ *   Flinch( Lean( Action( Upper( Locomotion, UpperClip ), OneShot ) ) )
+ *
+ *   Locomotion = Blend( IdleOrTurn, Gait )
+ *     IdleOrTurn = Blend( Idle, Turn )              turn-in-place clip / shuffle when the zombie rotates standing still
+ *     Gait       = Blend( Blend( Walk, Jog ), Run ) three gaits weighted by the real ground speed, each played at the
+ *                                                   rate that matches its authored speed (no sliding, no 2x walk)
+ *   Upper     = layered blend from the spine up: a hit clip on a moving zombie plays on the upper body while the
+ *               legs keep walking / running
+ *   Action    = full-body one-shots (attack wind-up / strike / recovery, standing hit clips, scream, knockdown fall +
+ *               get-up chain, death) with blend in / out
+ *   Lean      = procedural lean into turns and accelerations
+ *   Flinch    = procedural directional flinch on every hit (secondary detail on top of the clips)
  */
 struct FLEZombieAnimInstanceProxy : public FAnimInstanceProxy
 {
@@ -31,15 +40,24 @@ struct FLEZombieAnimInstanceProxy : public FAnimInstanceProxy
 	virtual void GetCustomNodes(TArray<FAnimNode_Base*>& OutNodes) override;
 
 	FAnimNode_SequencePlayer_Standalone Idle;
+	FAnimNode_SequencePlayer_Standalone Turn;
 	FAnimNode_SequencePlayer_Standalone Walk;
+	FAnimNode_SequencePlayer_Standalone Jog;
 	FAnimNode_SequencePlayer_Standalone Run;
+	FAnimNode_SequencePlayer_Standalone UpperClip;
 	FAnimNode_SequencePlayer_Standalone OneShot;
-	FAnimNode_TwoWayBlend MoveBlend;   // A = walk, B = run
-	FAnimNode_TwoWayBlend IdleBlend;   // A = idle, B = MoveBlend
-	FAnimNode_TwoWayBlend ActionBlend; // A = IdleBlend (locomotion), B = OneShot
-	FLEAnimNode_HitFlinch Flinch;      // Source = ActionBlend (root)
+	FAnimNode_TwoWayBlend IdleTurnBlend;  // A = idle, B = turn
+	FAnimNode_TwoWayBlend WalkJogBlend;   // A = walk, B = jog
+	FAnimNode_TwoWayBlend GaitBlend;      // A = WalkJog, B = run
+	FAnimNode_TwoWayBlend LocoBlend;      // A = IdleTurn, B = gait
+	FAnimNode_LayeredBoneBlend UpperLayer; // base = locomotion, layer 0 = UpperClip from the spine up
+	FAnimNode_TwoWayBlend ActionBlend;    // A = UpperLayer, B = OneShot
+	FLEAnimNode_HitFlinch Lean;           // Source = ActionBlend
+	FLEAnimNode_HitFlinch Flinch;         // Source = Lean (root)
 	uint32 PlayedOneShotSerial = 0;
+	uint32 PlayedUpperSerial = 0;
 	bool bPhaseApplied = false;
+	bool bUpperLayerReady = false;
 };
 
 UCLASS(Transient, NotBlueprintable)
@@ -48,64 +66,132 @@ class LASTEXIT_API ULEZombieAnimInstance : public UAnimInstance
 	GENERATED_BODY()
 
 public:
-	UPROPERTY(Transient)
-	TObjectPtr<UAnimSequenceBase> IdleSequence;
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> IdleSequence;
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> TurnSequence;   // turning right in place (left turns shuffle)
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> WalkSequence;
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> JogSequence;
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> RunSequence;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UAnimSequenceBase> WalkSequence;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UAnimSequenceBase> RunSequence;
-
+	/** Speeds (cm/s) the gait clips are authored at; the play rate follows the real speed. */
 	float WalkAnimSpeed = 110.f;
+	float JogAnimSpeed = 260.f;
 	float RunAnimSpeed = 450.f;
+	/** Degrees per second the turn clip turns at. */
+	float TurnAnimYawRate = 90.f;
 
-	/** Per-zombie variety (set once from the replicated variant seed): playback rate scale and idle start phase. */
+	/** Per-zombie variety (from the replicated variant seed): playback rate scale and idle start phase. */
 	float RateScale = 1.f;
 	float PhaseOffset = 0.f;
 
 	/** Starts the procedural flinch. TravelDirection: world direction the hit travelled (from the shooter). */
 	void TriggerFlinch(const FVector& TravelDirection, bool bHead, bool bHeavy);
 
-	/** Seconds since the last flinch started (large when none). */
-	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
-	float GetTimeSinceFlinch() const { return FlinchTime; }
+	/** Full-body one-shot. StartTime skips into the clip; Next (optional) plays right after it (fall -> get up). */
+	void PlayOneShot(UAnimSequenceBase* Sequence, bool bHoldLastFrame, float PlayRate = 1.f, float StartTime = 0.f,
+		UAnimSequenceBase* Next = nullptr, float NextRate = 1.f, float EndTime = -1.f);
 
-	/** Current bend angle in degrees (0 when not flinching). */
-	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
-	float GetFlinchAngle() const { return FMath::RadiansToDegrees(FlinchAngle); }
+	/** Ends the current one-shot early with a blend out (cancelled attack). */
+	void StopOneShot(float BlendOut = 0.2f);
 
-	/** Plays a one-shot action over the locomotion. bHoldLastFrame keeps it at full weight on its last frame (death). */
-	void PlayOneShot(UAnimSequenceBase* Sequence, bool bHoldLastFrame, float PlayRate = 1.f);
-	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
-	bool IsPlayingOneShot() const { return OneShotSequence != nullptr && (bOneShotHold || OneShotElapsed < OneShotLength); }
+	/** Hit clip on the upper body only (legs keep the locomotion). */
+	void PlayUpperBody(UAnimSequenceBase* Sequence, float PlayRate = 1.f);
 
-	/** Name of the one-shot action playing now (empty when none). */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	bool IsPlayingOneShot() const { return OneShotSequence != nullptr && (bOneShotHold || OneShotElapsed < OneShotLength || QueuedSequence != nullptr); }
+
 	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
 	FString GetOneShotName() const { return IsPlayingOneShot() ? OneShotSequence->GetName() : FString(); }
 
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	float GetTimeSinceFlinch() const { return FlinchTime; }
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	float GetFlinchAngle() const { return FMath::RadiansToDegrees(FlinchAngle); }
+
+	/** Gait weights for tests: walk, jog, run (sum 1 while moving) and the walk play rate. */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	FVector GetGaitWeights() const { return GaitWeights; }
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	float GetDominantGaitRate() const { return DominantRate; }
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	float GetTurnAlpha() const { return TurnAlpha; }
+
+	/** Ground speed the feet show (blend of each gait's play rate x authored speed); vs. the real speed = foot sliding. */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	float GetAnimatedGroundSpeed() const { return AnimatedGroundSpeed; }
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	float GetLocomotionAlpha() const { return LocoAlpha; }
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	FString GetIdleName() const { return IdleSequence ? IdleSequence->GetName() : FString(); }
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	FString GetUpperBodyName() const { return UpperSequence && UpperElapsed < UpperLength ? UpperSequence->GetName() : FString(); }
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	float GetUpperBodyAlpha() const { return UpperAlpha; }
+
 	// Read by the proxy (game thread -> worker thread copy in PreUpdate).
 	float Speed = 0.f;
+	float YawRate = 0.f;
 	float ActionAlpha = 0.f;
+	float UpperAlpha = 0.f;
+	float TurnAlpha = 0.f;
+	float WalkJogAlpha = 0.f;
+	float GaitAlpha = 0.f;
+	float LocoAlpha = 0.f;
+	float WalkRate = 1.f, JogRate = 1.f, RunRate = 1.f, TurnRate = 1.f;
+	bool bTurnLeft = false;
+	FVector GaitWeights = FVector::ZeroVector;
+	float DominantRate = 1.f;
+	float AnimatedGroundSpeed = 0.f;
 	FVector FlinchAxis = FVector::RightVector;
 	float FlinchAngle = 0.f;
 	float FlinchTwist = 0.f;
 	float FlinchHeadBias = 0.f;
+	FVector LeanAxis = FVector::RightVector;
+	float LeanAngle = 0.f;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimSequenceBase> OneShotSequence;
-
 	float OneShotRate = 1.f;
+	float OneShotStart = 0.f;
 	uint32 OneShotSerial = 0;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequenceBase> UpperSequence;
+	float UpperRate = 1.f;
+	uint32 UpperSerial = 0;
+
+	/** Name of the first spine bone (upper-body layer branch), found from the mesh. */
+	FName SpineBone;
 
 protected:
 	virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override { return new FLEZombieAnimInstanceProxy(this); }
-	virtual void DestroyAnimInstanceProxy(FAnimInstanceProxy* InProxy) override { delete InProxy; }
+	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
 
 	float OneShotElapsed = 0.f;
 	float OneShotLength = 0.f;
+	float OneShotBlendOutTime = 0.25f;
 	bool bOneShotHold = false;
+	bool bOneShotStopping = false;
+	float StopElapsed = 0.f;
+	float StopDuration = 0.2f;
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequenceBase> QueuedSequence;
+	float QueuedRate = 1.f;
+
+	float UpperElapsed = 0.f;
+	float UpperLength = 0.f;
+
+	float LastYaw = 0.f;
+	bool bHasLastYaw = false;
+	FVector LastVelocity = FVector::ZeroVector;
+	float SmoothedAccel = 0.f;
 
 	// Flinch envelope (game thread)
 	float FlinchTime = 1000.f;

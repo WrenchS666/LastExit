@@ -18,7 +18,7 @@ Source/LastExit/
              (native runtime retarget onto the visible body), LETraversalWarping (warp windows)
   Player/    LECharacter (GASP driver + visible body, noise, downed), LEBodycamComponent, LEVitalsComponent
   Movement/  LECharacterMovementComponent, LEParkourComponent (scan + GASP traversal chooser), LETraversalRootMotion
-  AI/        LEZombieCharacter, LEZombieAnimInstance (+ LEAnimNode_HitFlinch), LEZombieAIController, LEHordeDirector,
+  AI/        LEZombieCharacter, LEZombieAnimInstance (+ LEAnimNode_HitFlinch, LEZombieClipDrift.h generated root paths), LEZombieAIController, LEHordeDirector,
              LEZombieSpawnZone, LEZombieSubsystem (registry, client visual LOD, perf sampling), LEZombieTypes
 Source/LastExitEditor/  LEGraphTools (implement a Blueprint interface with variables, compile, PIE settings)
   Match/     LEExtractionZone
