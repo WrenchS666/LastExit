@@ -84,6 +84,8 @@ public:
 	 * Used by the le.Test.* console commands for repeatable multiplayer tests (PIE clients share the process).
 	 */
 	void DebugPressInput(FName Action, float HoldTime);
+	/** Test driver: press on the next tick (console commands run outside the world tick). */
+	void QueueDebugPress(FName Action, float HoldTime) { PendingDebugPress = Action; PendingDebugHold = HoldTime; }
 	void DebugReleaseInput(FName Action);
 
 	/** True while the sprint key is held (used to resume sprinting after a slide). */
@@ -227,10 +229,18 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "LastExit|Input")
 	TObjectPtr<UInputAction> CrouchAction;
 
+	/** Interact (E / gamepad X): buttons of elevators, bridges and barricades. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Input")
+	TObjectPtr<UInputAction> InteractAction;
+
 	// ---------- Default visuals (soft references so a missing asset never breaks loading) ----------
 	/** First person: the owner sees their own body (head hidden) instead of nothing. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Visuals")
 	bool bShowOwnBody = true;
+
+	/** Landings slower than this (cm/s: stairs, kerbs, small steps) play no landing animation and no camera dip. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Movement")
+	float MinLandingReactionSpeed = 300.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Visuals")
 	TSoftObjectPtr<USkeletalMesh> DefaultArmsMesh;
@@ -272,6 +282,8 @@ protected:
 	void HandleMove(const FInputActionValue& Value);
 	void HandleLook(const FInputActionValue& Value);
 	void HandleJumpPressed();
+	void HandleInteract();
+	class ALEButton* FindInteractTarget() const;
 	void HandleJumpReleased();
 	void HandleSprintPressed();
 	void HandleSprintReleased();
@@ -298,6 +310,20 @@ protected:
 
 	TWeakObjectPtr<ALECharacter> Companion;
 	int32 PendingCompanionOrder = 0;
+
+	FName PendingDebugPress = NAME_None;
+	float PendingDebugHold = 0.f;
+
+	/** Owner only: turns the visible body with the view (cancels the animation's turn-in-place root offset). */
+	void UpdateOwnBodyFacing();
+	FRotator OwnBodyBaseRotation = FRotator::ZeroRotator;
+	bool bOwnBodyFacing = false;
+
+	/** Jump held after a press: keeps catching Climbable ledges in the air for AirCatchWindow seconds. */
+	void UpdateAirLedgeCatch();
+	bool bJumpInputHeld = false;
+	double JumpPressTime = -10.0;
+	double LastAirCatchScanTime = -10.0;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UInputAction>> CompanionOrderActions;

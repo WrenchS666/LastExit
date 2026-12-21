@@ -201,6 +201,13 @@ public:
 	bool IsSliding() const { return IsCustomMovementMode(ELECustomMovementMode::Slide); }
 
 	UFUNCTION(BlueprintPure, Category = "LastExit|Movement")
+	bool IsOnLadder() const { return IsCustomMovementMode(ELECustomMovementMode::Ladder); }
+
+	/** Horizontal speed of a jump off a ladder (away from it). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Movement|Ladder")
+	float LadderJumpOffSpeed = 300.f;
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Movement")
 	bool IsTraversing() const { return ActiveTraversalType != ELETraversalType::None; }
 	bool IsMontageTraversing() const { return bMontageTraversal; }
 
@@ -254,6 +261,7 @@ public:
 	virtual bool IsMovingOnGround() const override;
 	virtual bool CanCrouchInCurrentState() const override;
 	virtual bool CanAttemptJump() const override;
+	virtual bool DoJump(bool bReplayingMoves, float DeltaTime) override;
 	virtual void UpdateCharacterStateBeforeMovement(float DeltaSeconds) override;
 	virtual void UpdateFromCompressedFlags(uint8 Flags) override;
 	virtual class FNetworkPredictionData_Client* GetPredictionData_Client() const override;
@@ -274,6 +282,9 @@ private:
 	void EnterSlide();
 	void ExitSlide();
 	void PhysSlide(float DeltaTime, int32 Iterations);
+	void TryEnterLadder();
+	void PhysLadder(float DeltaTime, int32 Iterations);
+	TWeakObjectPtr<class ALELadder> CurrentLadder;
 	bool FindSlideSurface(FHitResult& OutHit) const;
 	void FinishTraversal();
 	bool IsInTraversalGrace(uint8 ClientMovementMode);

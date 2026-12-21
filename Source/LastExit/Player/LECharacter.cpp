@@ -1,5 +1,6 @@
 #include "Player/LECharacter.h"
 #include "AI/LECompanionAIController.h"
+#include "World/LEMechanism.h"
 #include "Core/LEGameMode.h"
 #include "Net/UnrealNetwork.h"
 
@@ -80,7 +81,9 @@ static FAutoConsoleCommand CmdTestPress(
 		}
 		const FName Action(*Args[0]);
 		const float Hold = Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.15f;
-		LEForEachLocalCharacter([&](ALECharacter& Character) { Character.DebugPressInput(Action, Hold); });
+		// Queued and pressed on the character's next tick: a console command runs outside the client world's tick,
+		// where the server RPCs a press can start (traversal, interaction) are not sent.
+		LEForEachLocalCharacter([&](ALECharacter& Character) { Character.QueueDebugPress(Action, Hold); });
 	}),
 	ECVF_Cheat);
 
@@ -377,6 +380,13 @@ void ALECharacter::Tick(float DeltaSeconds)
 	JustLandedRemaining = FMath::Max(0.f, JustLandedRemaining - DeltaSeconds);
 	UpdateNoise(DeltaSeconds);
 	UpdateTestDriver();
+	if (!PendingDebugPress.IsNone())
+	{
+		const FName Action = PendingDebugPress;
+		PendingDebugPress = NAME_None;
+		DebugPressInput(Action, PendingDebugHold);
+	}
+	UpdateAirLedgeCatch();
 	if (PendingCompanionOrder > 0)
 	{
 		const int32 Key = PendingCompanionOrder;
@@ -386,6 +396,7 @@ void ALECharacter::Tick(float DeltaSeconds)
 	UpdateMovementRequests();
 	UpdateSlideAnimation();
 	UpdateGASPProperties();
+	UpdateOwnBodyFacing();
 }
 
 void ALECharacter::ApplyDefaultVisuals()
@@ -685,6 +696,11 @@ void ALECharacter::DebugPressInput(FName Action, float HoldTime)
 	{
 		HandleCrouchPressed();
 	}
+	else if (Action == TEXT("Interact"))
+	{
+		HandleInteract();
+		return;
+	}
 	else
 	{
 		UE_LOG(LogLastExitGame, Warning, TEXT("le.Test.Press: unknown action %s (Jump, Sprint, Crouch)."), *Action.ToString());
@@ -748,6 +764,7 @@ void ALECharacter::EnsureDefaultInput()
 	if (!JumpAction)   { JumpAction = LEInput::MakeAction(this, TEXT("IA_LE_Jump"), EInputActionValueType::Boolean); }
 	if (!SprintAction) { SprintAction = LEInput::MakeAction(this, TEXT("IA_LE_Sprint"), EInputActionValueType::Boolean); }
 	if (!CrouchAction) { CrouchAction = LEInput::MakeAction(this, TEXT("IA_LE_Crouch"), EInputActionValueType::Boolean); }
+	if (!InteractAction) { InteractAction = LEInput::MakeAction(this, TEXT("IA_LE_Interact"), EInputActionValueType::Boolean); }
 
 	if (!MappingContext)
 	{
@@ -783,6 +800,8 @@ void ALECharacter::EnsureDefaultInput()
 		Context->MapKey(CrouchAction, EKeys::LeftControl);
 		Context->MapKey(CrouchAction, EKeys::C);
 		Context->MapKey(CrouchAction, EKeys::Gamepad_FaceButton_Right);
+		Context->MapKey(InteractAction, EKeys::E);
+		Context->MapKey(InteractAction, EKeys::Gamepad_FaceButton_Left);
 
 		// AI teammate orders: 1 move here, 2 hold, 3 regroup, 4 distract (d-pad on a gamepad).
 		const FKey OrderKeys[4] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four };
@@ -828,6 +847,33 @@ void ALECharacter::EnableFirstPersonBody()
 		}
 	}
 	VisibleBody->MarkRenderStateDirty();
+
+	// The camera rides on this body's head (not the hidden driver's), so the view and the body the player sees are
+	// one even while UpdateOwnBodyFacing turns the body with the view.
+	OwnBodyBaseRotation = VisibleBody->GetRelativeRotation();
+	bOwnBodyFacing = true;
+	if (Bodycam && VisibleBody->GetBoneIndex(Bodycam->HeadBoneName) != INDEX_NONE)
+	{
+		Bodycam->SetBodyMesh(VisibleBody);
+	}
+}
+
+void ALECharacter::UpdateOwnBodyFacing()
+{
+	// Turning in place, the animation keeps the feet planted and rotates the root bone against the capsule (GASP
+	// offset root). Seen from the eyes, the shoulders and chest then swing through the camera. On the owning machine
+	// only, turn the visible body back by that offset: the body always faces where the player looks.
+	if (!bOwnBodyFacing || !VisibleBody || !IsLocallyControlled())
+	{
+		return;
+	}
+	const USkeletalMeshComponent* Driver = GetMesh();
+	if (!Driver || Driver->GetNumBones() == 0)
+	{
+		return;
+	}
+	const FRotator RootCS = Driver->GetSocketTransform(Driver->GetBoneName(0), RTS_Component).Rotator();
+	VisibleBody->SetRelativeRotation(FRotator(OwnBodyBaseRotation.Pitch, OwnBodyBaseRotation.Yaw - RootCS.Yaw, OwnBodyBaseRotation.Roll));
 }
 
 void ALECharacter::PawnClientRestart()
@@ -865,6 +911,10 @@ void ALECharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompone
 	Input->BindAction(SprintAction, ETriggerEvent::Completed, this, &ALECharacter::HandleSprintReleased);
 	Input->BindAction(CrouchAction, ETriggerEvent::Started, this, &ALECharacter::HandleCrouchPressed);
 	Input->BindAction(CrouchAction, ETriggerEvent::Completed, this, &ALECharacter::HandleCrouchReleased);
+	if (InteractAction)
+	{
+		Input->BindAction(InteractAction, ETriggerEvent::Started, this, &ALECharacter::HandleInteract);
+	}
 	if (CompanionOrderActions.Num() == 4)
 	{
 		Input->BindAction(CompanionOrderActions[0], ETriggerEvent::Started, this, &ALECharacter::HandleCompanionOrder1);
@@ -973,8 +1023,95 @@ void ALECharacter::HandleLook(const FInputActionValue& Value)
 	AddControllerPitchInput(Axis.Y);
 }
 
+ALEButton* ALECharacter::FindInteractTarget() const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return nullptr;
+	}
+	FVector ViewLoc;
+	FRotator ViewRot;
+	GetActorEyesViewPoint(ViewLoc, ViewRot);
+	if (const AController* C = GetController())
+	{
+		C->GetPlayerViewPoint(ViewLoc, ViewRot);
+	}
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(LEInteract), false, this);
+	FHitResult Hit;
+	const FVector End = ViewLoc + ViewRot.Vector() * 300.f;
+	if (World->SweepSingleByChannel(Hit, ViewLoc, End, FQuat::Identity, ECC_Visibility, FCollisionShape::MakeSphere(12.f), Params))
+	{
+		if (ALEButton* Button = Cast<ALEButton>(Hit.GetActor()))
+		{
+			return Button;
+		}
+	}
+	// Forgiving fallback: the nearest button within reach roughly in front of us.
+	ALEButton* Best = nullptr;
+	float BestDist = 230.f;
+	for (TActorIterator<ALEButton> It(World); It; ++It)
+	{
+		const FVector To = It->GetActorLocation() - GetActorLocation();
+		const float Dist = To.Size();
+		if (Dist < BestDist && FVector::DotProduct(To.GetSafeNormal2D(), ViewRot.Vector().GetSafeNormal2D()) > 0.3f)
+		{
+			Best = *It;
+			BestDist = Dist;
+		}
+	}
+	return Best;
+}
+
+void ALECharacter::HandleInteract()
+{
+	if (IsDowned() || !IsLocallyControlled())
+	{
+		return;
+	}
+	ALEButton* Button = FindInteractTarget();
+	if (!Button)
+	{
+		return;
+	}
+	UE_LOG(LogLastExitGame, Display, TEXT("[%s] %s: interact %s"), HasAuthority() ? TEXT("Server") : TEXT("Client"), *GetName(), *Button->GetName());
+	if (ALEPlayerController* PC = Cast<ALEPlayerController>(GetController()))
+	{
+		PC->Server_Interact(Button);
+	}
+}
+
+void ALECharacter::UpdateAirLedgeCatch()
+{
+	// Holding jump after a jump keeps catching Climbable ledges in the air (sill to sill up a facade): the climb
+	// starts as soon as the next sill is within reach, which is usually on the way up, not at the jump press.
+	// Pushing forward while in the air does the same for any ledge in reach (THE FINALS-style auto mantle).
+	if (!Parkour || !IsLocallyControlled() || !IsPlayerControlled() || IsDowned())
+	{
+		return;
+	}
+	const ULECharacterMovementComponent* Move = GetLEMovement();
+	const UWorld* World = GetWorld();
+	if (!Move || !World || !Move->IsFalling() || Parkour->IsDoingTraversal())
+	{
+		return;
+	}
+	const double Now = World->GetTimeSeconds();
+	const bool bJumpCatch = bJumpInputHeld && Now - JumpPressTime <= Parkour->AirCatchWindow;
+	const FVector Input = GetLastMovementInputVector().GetSafeNormal2D();
+	const bool bForwardCatch = Parkour->bAirMantleOnForward && FVector::DotProduct(Input, GetActorForwardVector().GetSafeNormal2D()) > 0.6f;
+	if (!(bJumpCatch || bForwardCatch) || Now - LastAirCatchScanTime < 0.06)
+	{
+		return;
+	}
+	LastAirCatchScanTime = Now;
+	Parkour->TryTraversal();
+}
+
 void ALECharacter::HandleJumpPressed()
 {
+	bJumpInputHeld = true;
+	JumpPressTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 	if (IsDowned())
 	{
 		return;
@@ -994,6 +1131,7 @@ void ALECharacter::HandleJumpPressed()
 
 void ALECharacter::HandleJumpReleased()
 {
+	bJumpInputHeld = false;
 	StopJumping();
 }
 
@@ -1085,11 +1223,17 @@ void ALECharacter::Landed(const FHitResult& Hit)
 		return; // ignore landings re-simulated during client move replays
 	}
 	const float Impact = Move->GetLastLandingImpactSpeed();
+	// Stepping down a stair or off a kerb is a "landing" of a few cm: no landing animation (it ducks the head) and no
+	// camera dip for those, only for real drops.
+	const bool bRealLanding = Impact >= MinLandingReactionSpeed;
 	// GASP landing animation: the Anim Blueprint picks light/heavy land databases from JustLanded + LandVelocity.
-	JustLandedRemaining = JustLandedTime;
-	LandVelocity = FVector(GetVelocity().X, GetVelocity().Y, -Impact);
+	if (bRealLanding)
+	{
+		JustLandedRemaining = JustLandedTime;
+		LandVelocity = FVector(GetVelocity().X, GetVelocity().Y, -Impact);
+	}
 
-	if (IsLocallyControlled() && Bodycam)
+	if (bRealLanding && IsLocallyControlled() && Bodycam)
 	{
 		Bodycam->AddLandingImpact(Impact);
 	}

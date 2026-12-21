@@ -34,7 +34,9 @@ enum class ELECustomMovementMode : uint8
 {
 	None = 0 UMETA(Hidden),
 	Slide = 1,
-	Traversal = 2
+	Traversal = 2,
+	/** Climbing an ALELadder. */
+	Ladder = 3
 };
 
 /** Which traversal action an obstacle supports. Chosen from obstacle height, depth and the space around it. */

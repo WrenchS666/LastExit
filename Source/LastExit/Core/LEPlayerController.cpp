@@ -1,4 +1,5 @@
 #include "Core/LEPlayerController.h"
+#include "World/LEMechanism.h"
 
 #include "Core/LEGameMode.h"
 #include "Core/LEGameState.h"
@@ -84,4 +85,20 @@ void ALEPlayerController::Server_CompanionOrder_Implementation(uint8 OrderKey, F
 	{
 		Leader->ApplyCompanionOrder(OrderKey, Target);
 	}
+}
+
+void ALEPlayerController::Server_Interact_Implementation(ALEButton* Button)
+{
+	const APawn* MyPawn = GetPawn();
+	if (!Button || !MyPawn)
+	{
+		return;
+	}
+	// Reach check on the server's copy (a little looser than the client's 300 cm view trace).
+	if (FVector::Dist(MyPawn->GetActorLocation(), Button->GetActorLocation()) > 420.f)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[Server] %s: interact with %s rejected (too far)"), *GetNameSafe(MyPawn), *Button->GetName());
+		return;
+	}
+	Button->Press(GetPawn());
 }

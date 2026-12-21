@@ -71,6 +71,10 @@ public:
 	UFUNCTION(Server, Reliable)
 	void Server_CompanionOrder(uint8 OrderKey, FVector_NetQuantize Target);
 
+	/** Presses a button (elevator, bridge, barricade) for the possessed pawn, if it is within reach. */
+	UFUNCTION(Server, Reliable)
+	void Server_Interact(class ALEButton* Button);
+
 protected:
 	UFUNCTION(Server, Reliable)
 	void Server_SendTeamMessage(const FString& Message);

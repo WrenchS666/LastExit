@@ -26,7 +26,7 @@ void ULEBodycamComponent::Initialise(UCameraComponent* InCamera, USceneComponent
 	if (Camera)
 	{
 		CameraBaseLocation = Camera->GetRelativeLocation();
-		CurrentEyeHeight = TargetEyeHeight = CameraBaseLocation.Z;
+		CurrentEyeHeight = TargetEyeHeight = DefaultEyeHeight = CameraBaseLocation.Z;
 	}
 	if (Arms)
 	{
@@ -239,6 +239,35 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 		FVector Target = HeadActor + HeadEyeOffset;
 		Target.X = FMath::Clamp(Target.X, -HeadFollowLimit.Z, HeadFollowLimit.X);
 		Target.Y = FMath::Clamp(Target.Y, -HeadFollowLimit.Y, HeadFollowLimit.Y);
+
+		// Vertical: learn the standing head height (still, flat, not crouched), then keep the eye near it on the
+		// ground (stairs, slopes, foot placement) and limit how far it follows the head down during traversals.
+		const bool bTraversing = LEMove && LEMove->IsTraversing();
+		// Short airborne moments on stairs and kerbs count as ground for the eye.
+		const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+		if (bGrounded)
+		{
+			LastGroundedTime = Now;
+		}
+		const bool bGroundedEye = bGrounded || (Now - LastGroundedTime < 0.25 && Velocity.Z > -350.f);
+		const bool bStandingTall = FMath::IsNearlyEqual(TargetEyeHeight, DefaultEyeHeight, 1.f) && FMath::IsNearlyEqual(CurrentEyeHeight, DefaultEyeHeight, 2.f);
+		if (bGrounded && !bTraversing && bStandingTall && Speed2D < 60.f)
+		{
+			StandingHeadZ = bHasStandingHead ? FMath::FInterpTo(StandingHeadZ, Target.Z, DeltaTime, 1.5f) : Target.Z;
+			bHasStandingHead = true;
+		}
+		if (bHasStandingHead)
+		{
+			const float RefZ = StandingHeadZ + (CurrentEyeHeight - DefaultEyeHeight);
+			if (bTraversing)
+			{
+				Target.Z = FMath::Max(Target.Z, RefZ - TraversalHeadDip);
+			}
+			else if (bGroundedEye)
+			{
+				Target.Z = FMath::Clamp(Target.Z, RefZ - GroundedHeadDip, RefZ + GroundedHeadRise);
+			}
+		}
 		if (!bHasFollowedEye || DeltaTime > 0.25f)
 		{
 			FollowedEye = Target;
@@ -261,7 +290,9 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	if (HeadOffset.SizeSquared() > 1.f && GetWorld())
 	{
 		const FTransform ActorTransform = Character->GetActorTransform();
-		const FVector SafeOrigin = ActorTransform.TransformPosition(FVector(0.f, 0.f, CurrentEyeHeight * 0.5f));
+		// From the capsule centre: it is always in free space (during a window dive it is inside the opening,
+		// so the lens stays under the lintel and above the sill).
+		const FVector SafeOrigin = Character->GetActorLocation();
 		const FVector Desired = ActorTransform.TransformPosition(CameraLocation);
 		FHitResult Hit;
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(LEBodycamClip), false, Character);

@@ -142,6 +142,26 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
 	float ClimbMaxHeight = 265.f; // tallest GASP traversal animation (Climb_Start 2.5 m)
 
+	/** Looking up at least this many degrees climbs onto Climbable ledges (sills) instead of vaulting through them. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
+	float LookUpClimbPitch = 20.f;
+
+	/** Standing in a window opening, the next sill up a Climbable facade can be this high (one floor). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
+	float FacadeClimbMaxHeight = 360.f;
+
+	/** Narrowest Climbable ledge (window sill, AC unit) that can be stood on. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
+	float MinLedgeDepth = 20.f;
+
+	/** Standing in a window opening, the scan for the next sill starts this far (plus the radius) outside the facade. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
+	float FacadePullBack = 25.f;
+
+	/** Seconds after pressing jump during which the jump button keeps catching Climbable ledges in the air. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
+	float AirCatchWindow = 0.9f;
+
 	/** Clearance above the obstacle top while crossing it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
 	float TopClearance = 8.f;
@@ -165,9 +185,21 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
 	bool bTraverseOnJump = true;
 
-	/** Sprinting into a traversable obstacle vaults/mantles it automatically (no jump press needed). */
+	/**
+	 * Sprinting into a traversable obstacle vaults/mantles it automatically (no jump press needed). Off: as in
+	 * THE FINALS, sprint only runs; jump vaults or mantles, and pushing forward in the air catches ledges.
+	 * (Sprinting along a roof into its parapet must not throw the player over it.)
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
-	bool bAutoTraverseWhenSprinting = true;
+	bool bAutoTraverseWhenSprinting = false;
+
+	/** In the air, pushing forward into a wall mantles/climbs any reachable ledge (no jump press needed). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
+	bool bAirMantleOnForward = true;
+
+	/** Only tagged (Climbable) geometry may be climbed above MantleMaxHeight. Off: any ledge in reach (THE FINALS). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
+	bool bRequireClimbableTagForClimb = false;
 
 	/** Minimum seconds between automatic traversal scans triggered by bumping into geometry. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
@@ -266,6 +298,8 @@ private:
 	void OnSafetyTimeout();
 
 	float LastAutoScanTime = -1.f;
+	/** Unbroken glass near the last scan: ignored by its traces and clearance checks. */
+	mutable TArray<TWeakObjectPtr<AActor>> ScanIgnoredGlass;
 	bool bTraversalActive = false;
 	bool bEndInFalling = false;
 	ELETraversalType CurrentType = ELETraversalType::None;

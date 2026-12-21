@@ -13,6 +13,8 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
+#include "World/LEMechanism.h"
 #include "GameFramework/Character.h"
 #include "HAL/IConsoleManager.h"
 #include "MotionWarpingComponent.h"
@@ -79,6 +81,10 @@ UAnimInstance* ULEParkourComponent::GetAnimInstance() const
 bool ULEParkourComponent::IsCapsuleFree(const FVector& Location, float Radius, float HalfHeight) const
 {
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(LEParkourClearance), false, GetOwner());
+	for (const TWeakObjectPtr<AActor>& Glass : ScanIgnoredGlass)
+	{
+		Params.AddIgnoredActor(Glass.Get());
+	}
 	return !GetWorld()->OverlapBlockingTestByChannel(Location, FQuat::Identity, ECC_Pawn,
 		FCollisionShape::MakeCapsule(Radius, HalfHeight), Params);
 }
@@ -108,15 +114,46 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 	const FVector Forward = OwnerCharacter->GetActorForwardVector().GetSafeNormal2D();
 
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(LEParkourScan), false, OwnerCharacter);
+	// Glass panes nearby do not block a traversal: diving through a window breaks them (StartTraversal).
+	ScanIgnoredGlass.Reset();
+	for (TActorIterator<ALEBreakableGlass> It(GetWorld()); It; ++It)
+	{
+		if (!It->IsBroken() && FVector::DistSquared(It->GetActorLocation(), OwnerCharacter->GetActorLocation()) < FMath::Square(400.f))
+		{
+			ScanIgnoredGlass.Add(*It);
+			Params.AddIgnoredActor(*It);
+		}
+	}
+
+	// Looking up means "climb up onto it", not "go through it" (a jump at a window dives through): a window sill is then a
+	// ledge to stand on instead of a window to vault through (facade climbing, sill to sill).
+	const float ViewPitch = FRotator::NormalizeAxis(OwnerCharacter->GetControlRotation().Pitch);
+	const bool bPreferUp = ViewPitch >= LookUpClimbPitch;
 
 	// 1) Find a facing wall within reach, in the vertical band where traversal is possible.
 	const float BandBottom = FeetZ + MinTraversalHeight;
-	const float BandTop = FeetZ + ClimbMaxHeight;
-	const float SweepHalfHeight = FMath::Max(10.f, (BandTop - BandBottom) * 0.5f);
-	const FVector SweepCentre(Location.X, Location.Y, (BandBottom + BandTop) * 0.5f);
+	float BandTop = FeetZ + ClimbMaxHeight;
+	float SweepHalfHeight = FMath::Max(10.f, (BandTop - BandBottom) * 0.5f);
+	FVector SweepCentre(Location.X, Location.Y, (BandBottom + BandTop) * 0.5f);
+	const float Reach = ReachDistance + FMath::Max(0.f, ExtraReach);
 	FHitResult WallHit;
-	if (!World->SweepSingleByChannel(WallHit, SweepCentre, SweepCentre + Forward * (ReachDistance + FMath::Max(0.f, ExtraReach)), FQuat::Identity,
-		ECC_Visibility, FCollisionShape::MakeCapsule(12.f, SweepHalfHeight), Params) || WallHit.bStartPenetrating)
+	bool bWall = World->SweepSingleByChannel(WallHit, SweepCentre, SweepCentre + Forward * Reach, FQuat::Identity,
+		ECC_Visibility, FCollisionShape::MakeCapsule(12.f, SweepHalfHeight), Params) && !WallHit.bStartPenetrating;
+	bool bFacadeClimb = false;
+	if (!bWall && bPreferUp)
+	{
+		// Standing in a window opening (on the sill) the wall above starts inside the sweep. Sweep again from just
+		// outside the facade, behind us, so the next sill up is found on the outer face. The lintel keeps us from
+		// jumping in the opening, so this climb reaches a full floor (sill to sill) from standing.
+		bFacadeClimb = true;
+		BandTop = FeetZ + FMath::Max(ClimbMaxHeight, FacadeClimbMaxHeight);
+		SweepHalfHeight = FMath::Max(10.f, (BandTop - BandBottom) * 0.5f);
+		SweepCentre.Z = (BandBottom + BandTop) * 0.5f;
+		const FVector Back = SweepCentre - Forward * (Radius + FacadePullBack);
+		bWall = World->SweepSingleByChannel(WallHit, Back, Back + Forward * (Reach + Radius + FacadePullBack), FQuat::Identity,
+			ECC_Visibility, FCollisionShape::MakeCapsule(12.f, SweepHalfHeight), Params) && !WallHit.bStartPenetrating;
+	}
+	if (!bWall)
 	{
 		LE_PARKOUR_REJECT("no obstacle within reach");
 	}
@@ -164,13 +201,14 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 
 	const float TopZ = TopHit.ImpactPoint.Z;
 	const float Height = TopZ - FeetZ;
-	if (Height < MinTraversalHeight || Height > ClimbMaxHeight)
+	const bool bClimbable = HitActor->ActorHasTag(ClimbableTag) || (WallHit.GetComponent() && WallHit.GetComponent()->ComponentHasTag(ClimbableTag));
+	const float MaxHeight = (bFacadeClimb && bClimbable) ? FMath::Max(ClimbMaxHeight, FacadeClimbMaxHeight) : ClimbMaxHeight;
+	if (Height < MinTraversalHeight || Height > MaxHeight)
 	{
 		LE_PARKOUR_REJECT("obstacle height outside traversal range");
 	}
 
-	const bool bClimbable = HitActor->ActorHasTag(ClimbableTag) || (WallHit.GetComponent() && WallHit.GetComponent()->ComponentHasTag(ClimbableTag));
-	if (Height > MantleMaxHeight && !bClimbable)
+	if (Height > MantleMaxHeight && !bClimbable && bRequireClimbableTagForClimb)
 	{
 		LE_PARKOUR_REJECT("too tall to mantle and not tagged Climbable");
 	}
@@ -178,14 +216,15 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 	// Ledge on the near face, shared by every traversal type (motion-warping "FrontLedge").
 	const FVector FrontLedge(WallHit.ImpactPoint.X, WallHit.ImpactPoint.Y, TopZ);
 
-	const float WallDistance = FVector::Dist2D(Location, WallPoint);
+	// Signed distance along the climb direction (negative when we already stand inside the wall's thickness).
+	const float WallDistance = FMath::Max(0.f, FVector::DotProduct(FVector(WallPoint.X - Location.X, WallPoint.Y - Location.Y, 0.f), Into));
 	const float RiseHalfHeight = StandingHalfHeight;
 	const FVector RiseXY = FVector(Location.X, Location.Y, 0.f) + Into * FMath::Max(0.f, WallDistance - Radius - 3.f);
 	const FVector Rise(RiseXY.X, RiseXY.Y, TopZ + RiseHalfHeight + TopClearance);
 
 	// 3) Vault check: does the obstacle end within VaultMaxDepth, with free ground beyond it?
 	//    Probes record the tallest point crossed so the path clears all of it.
-	if (Height <= HighVaultMaxHeight)
+	if (Height <= HighVaultMaxHeight && !(bPreferUp && bClimbable))
 	{
 		float FarEdgeDistance = -1.f;
 		float CrossTopZ = TopZ;
@@ -275,7 +314,7 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 	}
 
 	// 4) Mantle / climb onto the top.
-	if (!Result.IsValid() && Height <= ClimbMaxHeight)
+	if (!Result.IsValid() && Height <= MaxHeight)
 	{
 		// Try a few landing spots on top (the first may be blocked by something standing on the obstacle).
 		FVector End = FVector::ZeroVector;
@@ -296,6 +335,47 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 				break;
 			}
 		}
+		// Narrow ledge on a Climbable facade (window sill, AC unit, cornice): stand on it, partly overhanging,
+		// as long as the capsule fits (in a window opening, or in front of the wall above the ledge).
+		bool bLedgeStand = false;
+		if (!bEndFree && bClimbable)
+		{
+			float LedgeDepth = 0.f;
+			for (float Depth = 5.f; Depth <= 80.f; Depth += 5.f)
+			{
+				const FVector P = WallPoint + Into * Depth;
+				FHitResult LedgeHit;
+				if (!World->LineTraceSingleByChannel(LedgeHit, FVector(P.X, P.Y, TopZ + 10.f), FVector(P.X, P.Y, TopZ - 10.f), ECC_Visibility, Params)
+					|| LedgeHit.bStartPenetrating)
+				{
+					break;
+				}
+				LedgeDepth = Depth;
+			}
+			if (LedgeDepth >= MinLedgeDepth)
+			{
+				for (const float Inset : { LedgeDepth * 0.5f, LedgeDepth - Radius * 0.9f - 1.f })
+				{
+					if (Inset < 4.f)
+					{
+						continue;
+					}
+					const FVector TopXY = WallPoint + Into * Inset;
+					const FVector Candidate(TopXY.X, TopXY.Y, TopZ + StandingHalfHeight + 2.f);
+					if (IsCapsuleFree(Candidate, Radius * 0.9f, StandingHalfHeight))
+					{
+						End = Candidate;
+						bEndFree = true;
+						bLedgeStand = true;
+						break;
+					}
+				}
+			}
+			if (bDebug)
+			{
+				UE_LOG(LogLastExitGame, Display, TEXT("  ledge: depth %.0f stand %d"), LedgeDepth, bLedgeStand);
+			}
+		}
 		const bool bMantleRiseFree = IsCapsuleFree(Rise, Radius * 0.9f, RiseHalfHeight);
 		if (bDebug)
 		{
@@ -311,7 +391,7 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 			// Depth of the top surface: the GASP chooser picks its mantle rows by obstacle depth (>= 60 cm), so measure
 			// where the top ends (capped at MantleDepthProbe: "deep" is all the chooser needs to know).
 			Result.ObstacleDepth = MantleDepthProbe;
-			for (float Depth = 30.f; Depth <= MantleDepthProbe; Depth += 15.f)
+			for (float Depth = 30.f; !bLedgeStand && Depth <= MantleDepthProbe; Depth += 15.f)
 			{
 				const FVector P = WallPoint + Into * Depth;
 				FHitResult DepthHit;
@@ -379,7 +459,8 @@ bool ULEParkourComponent::ChooseTraversalMontage(const FLETraversalData& Data, F
 	Query.bHasFrontLedge = true;
 	Query.bHasBackLedge = bVault;
 	Query.bHasBackFloor = bVault;
-	Query.ObstacleHeight = Data.ObstacleHeight;
+	// Facade climbs (sill to sill) are taller than the tallest sample climb: pick it, motion warping lifts it.
+	Query.ObstacleHeight = FMath::Min(Data.ObstacleHeight, ClimbMaxHeight - 15.f);
 	Query.ObstacleDepth = Data.ObstacleDepth;
 	// Height of the back ledge above the floor behind it (a drop on the far side picks the GASP "vault" family).
 	Query.BackLedgeHeight = bVault ? FMath::Max(0.f, static_cast<float>(Data.BackLedgeLocation.Z - Data.BackFloorLocation.Z)) : 0.f;
@@ -387,7 +468,15 @@ bool ULEParkourComponent::ChooseTraversalMontage(const FLETraversalData& Data, F
 	Query.Speed = OwnerCharacter->GetVelocity().Size2D();
 	Query.MovementMode = FName(Movement && Movement->IsFalling() ? TEXT("InAir") : TEXT("OnGround"));
 	Query.Gait = FName(Movement && Movement->IsSprinting() ? TEXT("Sprint") : TEXT("Run"));
-	const bool bChosen = EvaluateTraversalChooser(Query, OutChoice);
+	bool bChosen = EvaluateTraversalChooser(Query, OutChoice);
+	if (!bChosen && Query.MovementMode == TEXT("InAir"))
+	{
+		// Ledge caught in the air (facade climbing): the sample has few in-air rows; the grounded mantle/climb
+		// animations fit once warped onto the ledge.
+		Query.MovementMode = TEXT("OnGround");
+		Query.Speed = FMath::Min(Query.Speed, 150.f);
+		bChosen = EvaluateTraversalChooser(Query, OutChoice);
+	}
 	if (bDrawDebug || CVarParkourDebug.GetValueOnGameThread() > 0)
 	{
 		UE_LOG(LogLastExitGame, Display, TEXT("[%s] GASP chooser: height %.0f depth %.0f backLedge %.0f dist %.0f speed %.0f -> %s (%s) start %.2f"),
@@ -598,6 +687,20 @@ bool ULEParkourComponent::StartTraversal(const FLETraversalData& Data, UAnimMont
 		EndTraversal(true);
 	}
 
+	// Break the glass on the way (window dives): the owning client predicts it, the server replicates it.
+	for (TActorIterator<ALEBreakableGlass> It(GetWorld()); It; ++It)
+	{
+		if (It->IsBroken())
+		{
+			continue;
+		}
+		const FVector P = It->GetActorLocation();
+		const float D = FMath::Min3(FVector::Dist(P, Data.RiseLocation), FVector::Dist(P, Data.CrossLocation), FVector::Dist(P, Data.EndLocation));
+		if (D < 130.f)
+		{
+			It->BreakGlass(P, (FVector(Data.EndLocation) - FVector(Data.RiseLocation)).GetSafeNormal());
+		}
+	}
 	ApplyWarpTargets(Montage, Data);
 	bEndInFalling = Data.IsVaultFamily();
 	CurrentType = Data.Type;

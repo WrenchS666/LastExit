@@ -7,6 +7,7 @@
 #include "GameFramework/RootMotionSource.h"
 #include "Movement/LEParkourComponent.h"
 #include "Movement/LETraversalRootMotion.h"
+#include "World/LEMechanism.h"
 #include "HAL/IConsoleManager.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
@@ -204,7 +205,143 @@ bool ULECharacterMovementComponent::CanAttemptJump() const
 	{
 		return false;
 	}
-	return Super::CanAttemptJump() || (IsSliding() && IsJumpAllowed());
+	return Super::CanAttemptJump() || ((IsSliding() || IsOnLadder()) && IsJumpAllowed());
+}
+
+bool ULECharacterMovementComponent::DoJump(bool bReplayingMoves, float DeltaTime)
+{
+	if (IsOnLadder())
+	{
+		// Push off the ladder, backwards and up.
+		const ALELadder* Ladder = CurrentLadder.Get();
+		const FVector Inward = Ladder ? Ladder->GetInward() : CharacterOwner->GetActorForwardVector().GetSafeNormal2D();
+		CurrentLadder = nullptr;
+		Velocity = -Inward * LadderJumpOffSpeed + FVector(0.f, 0.f, JumpZVelocity * 0.7f);
+		SetMovementMode(MOVE_Falling);
+		return true;
+	}
+	return Super::DoJump(bReplayingMoves, DeltaTime);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Ladder
+// ------------------------------------------------------------------------------------------------
+
+void ULECharacterMovementComponent::TryEnterLadder()
+{
+	if (!CharacterOwner || !UpdatedComponent || IsTraversing() || IsOnLadder() || !(MovementMode == MOVE_Walking || MovementMode == MOVE_Falling))
+	{
+		return;
+	}
+	const float HalfHeight = CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	ALELadder* Ladder = ALELadder::FindLadderAt(GetWorld(), UpdatedComponent->GetComponentLocation(), HalfHeight);
+	if (!Ladder)
+	{
+		return;
+	}
+	// Grab it by pushing towards it (walking up to it, or falling past it while holding forward). Falling past it
+	// backwards (stepping off the roof onto the ladder) grabs it too.
+	const float Towards = FVector::DotProduct(Acceleration.GetSafeNormal2D(), Ladder->GetInward());
+	const bool bGrab = MovementMode == MOVE_Walking ? Towards > 0.6f : (FMath::Abs(Towards) > 0.6f && Velocity.Z < 150.f);
+	if (!bGrab)
+	{
+		return;
+	}
+	if (IsCrouching())
+	{
+		bWantsToCrouch = false;
+		UnCrouch(false);
+	}
+	CurrentLadder = Ladder;
+	Velocity = FVector::ZeroVector;
+	SetMovementMode(MOVE_Custom, static_cast<uint8>(ELECustomMovementMode::Ladder));
+}
+
+void ULECharacterMovementComponent::PhysLadder(float DeltaTime, int32 Iterations)
+{
+	if (DeltaTime < MIN_TICK_TIME || !CharacterOwner)
+	{
+		return;
+	}
+	const float HalfHeight = CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const float Radius = CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleRadius();
+	ALELadder* Ladder = CurrentLadder.Get();
+	if (!Ladder)
+	{
+		// Corrected into ladder mode by the server, or replaying: find the ladder we are on again.
+		Ladder = ALELadder::FindLadderAt(GetWorld(), UpdatedComponent->GetComponentLocation(), HalfHeight);
+		CurrentLadder = Ladder;
+	}
+	if (!Ladder)
+	{
+		SetMovementMode(MOVE_Falling);
+		StartNewPhysics(DeltaTime, Iterations);
+		return;
+	}
+
+	const FVector Inward = Ladder->GetInward();
+	const FVector Right = FVector::CrossProduct(FVector::UpVector, Inward);
+	const FVector Input = Acceleration.GetSafeNormal2D();
+	const float Climb = FMath::Abs(FVector::DotProduct(Input, Inward)) > 0.3f ? FMath::Sign(FVector::DotProduct(Input, Inward)) : 0.f;
+
+	const FVector Loc = UpdatedComponent->GetComponentLocation();
+	const FVector Local = Ladder->GetActorTransform().InverseTransformPosition(Loc);
+	const float FeetLocalZ = Local.Z - HalfHeight;
+
+	// Top: step over onto the surface behind the ladder.
+	if (Climb > 0.f && FeetLocalZ >= Ladder->Height - 35.f)
+	{
+		const FVector TopBase = Ladder->GetActorTransform().TransformPosition(FVector(0.f, 0.f, Ladder->Height));
+		for (const float Ahead : { Radius + 30.f, Radius + 70.f })
+		{
+			const FVector Target = TopBase + Inward * Ahead + FVector(0.f, 0.f, HalfHeight + 3.f);
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(LELadderTop), false, CharacterOwner);
+			if (!GetWorld()->OverlapBlockingTestByChannel(Target, FQuat::Identity, UpdatedComponent->GetCollisionObjectType(),
+				FCollisionShape::MakeCapsule(Radius * 0.95f, HalfHeight), Params))
+			{
+				FHitResult Hit;
+				SafeMoveUpdatedComponent(Target - Loc, UpdatedComponent->GetComponentQuat(), false, Hit, ETeleportType::TeleportPhysics);
+				CurrentLadder = nullptr;
+				Velocity = Inward * 150.f;
+				SetMovementMode(MOVE_Walking);
+				StartNewPhysics(FMath::Max(0.f, DeltaTime - MIN_TICK_TIME), Iterations);
+				return;
+			}
+		}
+		// Blocked at the top: hold on.
+	}
+
+	// Bottom: stepping down onto the ground ends the climb.
+	if (Climb < 0.f)
+	{
+		FFindFloorResult Floor;
+		FindFloor(Loc, Floor, false);
+		if (Floor.IsWalkableFloor() && Floor.FloorDist < 6.f)
+		{
+			CurrentLadder = nullptr;
+			SetMovementMode(MOVE_Walking);
+			StartNewPhysics(DeltaTime, Iterations);
+			return;
+		}
+	}
+
+	// Stay on the ladder line: centred, StandOff in front of the rails.
+	const float PullX = FMath::Clamp((-Ladder->StandOff - Local.X) * 8.f, -200.f, 200.f);
+	const float PullY = FMath::Clamp(-Local.Y * 8.f, -200.f, 200.f);
+	const float TopLimit = Ladder->Height - 35.f;
+	float UpSpeed = Climb * Ladder->ClimbSpeed;
+	if (UpSpeed > 0.f && FeetLocalZ >= TopLimit)
+	{
+		UpSpeed = 0.f;
+	}
+	Velocity = FVector::UpVector * UpSpeed + Inward * PullX + Right * PullY;
+
+	FHitResult Hit;
+	SafeMoveUpdatedComponent(Velocity * DeltaTime, UpdatedComponent->GetComponentQuat(), true, Hit);
+	if (Hit.IsValidBlockingHit())
+	{
+		SlideAlongSurface(Velocity * DeltaTime, 1.f - Hit.Time, Hit.Normal, Hit, true);
+	}
 }
 
 void ULECharacterMovementComponent::UpdateFromCompressedFlags(uint8 Flags)
@@ -234,6 +371,7 @@ void ULECharacterMovementComponent::UpdateCharacterStateBeforeMovement(float Del
 	{
 		EnterSlide();
 	}
+	TryEnterLadder();
 }
 
 bool ULECharacterMovementComponent::CanStartSlide(float SpeedTolerance) const
@@ -302,6 +440,7 @@ void ULECharacterMovementComponent::ProcessLanded(const FHitResult& Hit, float R
 void ULECharacterMovementComponent::HandleImpact(const FHitResult& Hit, float TimeSlice, const FVector& MoveDelta)
 {
 	Super::HandleImpact(Hit, TimeSlice, MoveDelta);
+	ALEBreakableGlass::NotifyCharacterImpact(CharacterOwner, Hit, Velocity);
 	if (CharacterOwner && !IsTraversing())
 	{
 		if (ULEParkourComponent* Parkour = CharacterOwner->FindComponentByClass<ULEParkourComponent>())
@@ -363,6 +502,10 @@ void ULECharacterMovementComponent::PhysCustom(float DeltaTime, int32 Iterations
 	if (IsSliding())
 	{
 		PhysSlide(DeltaTime, Iterations);
+	}
+	else if (IsOnLadder())
+	{
+		PhysLadder(DeltaTime, Iterations);
 	}
 }
 

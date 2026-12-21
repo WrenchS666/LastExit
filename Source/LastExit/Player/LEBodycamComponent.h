@@ -195,12 +195,26 @@ public:
 
 	/** Sphere radius used to keep the camera out of walls when body motion pushes it forward. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body")
-	float CameraCollisionRadius = 10.f;
+	float CameraCollisionRadius = 14.f;
 
 	void Initialise(UCameraComponent* InCamera, USceneComponent* InArms);
 
 	/** Full-body mesh whose head bone drives the camera during traversal. */
-	void SetBodyMesh(USkeletalMeshComponent* InBody) { Body = InBody; }
+	void SetBodyMesh(USkeletalMeshComponent* InBody) { Body = InBody; bHasStandingHead = false; }
+
+	/**
+	 * On the ground (walking, stairs, slopes) the eye may sink at most this far below the standing head height. The
+	 * animation's foot placement lowers the pelvis on stairs and uneven ground; following that dips the view.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body")
+	float GroundedHeadDip = 4.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body")
+	float GroundedHeadRise = 6.f;
+
+	/** During vaults, mantles and window dives the eye follows the head down at most this far (no view into the sill). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body")
+	float TraversalHeadDip = 30.f;
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
@@ -232,6 +246,11 @@ private:
 	FVector CameraBaseLocation = FVector::ZeroVector;
 	float CurrentEyeHeight = 0.f;
 	float TargetEyeHeight = 0.f;
+	float DefaultEyeHeight = 0.f;
+	/** Head height (actor space, with HeadEyeOffset) when standing still on flat ground: the reference for the clamps. */
+	float StandingHeadZ = 0.f;
+	bool bHasStandingHead = false;
+	double LastGroundedTime = -10.0;
 
 	FVector ArmsBaseLocation = FVector::ZeroVector;
 	FRotator ArmsBaseRotation = FRotator::ZeroRotator;
