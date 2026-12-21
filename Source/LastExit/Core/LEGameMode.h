@@ -69,6 +69,13 @@ public:
 	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
 	virtual bool ShouldSpawnAtStartSpot(AController* Player) override { return false; }
 
+	/** Server: spawns Leader's AI teammate next to them (once per player; le.Companion.Enable 0 turns it off). */
+	void SpawnCompanionFor(class ALECharacter* Leader);
+
+	/** Every player gets an AI teammate that follows them (keys 1-4 give orders). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|AI")
+	bool bSpawnCompanions = true;
+
 protected:
 	virtual void BeginPlay() override;
 

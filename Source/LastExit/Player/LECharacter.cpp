@@ -1,4 +1,7 @@
 #include "Player/LECharacter.h"
+#include "AI/LECompanionAIController.h"
+#include "Core/LEGameMode.h"
+#include "Net/UnrealNetwork.h"
 
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
@@ -7,6 +10,7 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Core/LEPlayerController.h"
 #include "Core/LEPlayerState.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/SkeletalMesh.h"
@@ -58,7 +62,7 @@ static void LEForEachLocalCharacter(TFunctionRef<void(ALECharacter&)> Fn)
 	for (TObjectIterator<ALECharacter> It; It; ++It)
 	{
 		ALECharacter* Character = *It;
-		if (IsValid(Character) && Character->GetWorld() && Character->GetWorld()->IsGameWorld() && Character->IsLocallyControlled() && LETestTargets(*Character))
+		if (IsValid(Character) && Character->GetWorld() && Character->GetWorld()->IsGameWorld() && Character->IsLocallyControlled() && Character->IsPlayerControlled() && LETestTargets(*Character))
 		{
 			Fn(*Character);
 		}
@@ -135,6 +139,18 @@ static FAutoConsoleCommand CmdTestFace(
 		});
 	}),
 	ECVF_Cheat);
+
+static FAutoConsoleCommand CmdCompanionOrder(
+	TEXT("le.Companion.Order"),
+	TEXT("le.Companion.Order <1-4> - gives the AI teammate an order as if key 1-4 was pressed (local players, le.Test.Target filter): 1 move here, 2 hold, 3 regroup, 4 distract."),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		const int32 Key = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 3;
+		// Queued and sent from the character's tick: console commands run outside the client world's network context
+		// in single-process PIE, where a server RPC would not go out.
+		LEForEachLocalCharacter([Key](ALECharacter& Character) { Character.QueueCompanionOrder(Key); });
+	}),
+	ECVF_Default);
 
 static FAutoConsoleCommand CmdTestLaunch(
 	TEXT("le.Test.Launch"),
@@ -361,6 +377,12 @@ void ALECharacter::Tick(float DeltaSeconds)
 	JustLandedRemaining = FMath::Max(0.f, JustLandedRemaining - DeltaSeconds);
 	UpdateNoise(DeltaSeconds);
 	UpdateTestDriver();
+	if (PendingCompanionOrder > 0)
+	{
+		const int32 Key = PendingCompanionOrder;
+		PendingCompanionOrder = 0;
+		IssueCompanionOrder(Key);
+	}
 	UpdateMovementRequests();
 	UpdateSlideAnimation();
 	UpdateGASPProperties();
@@ -466,7 +488,8 @@ void ALECharacter::UpdateGASPProperties()
 
 	const bool bCrouched = (bIsCrouched && !Move->IsSliding()) || IsDowned(); // downed: low crouch-crawl
 	LEGASP::SetEnumByName(Type, Props, TEXT("MovementMode"), GetGASPMovementModeName());
-	LEGASP::SetEnumByName(Type, Props, TEXT("RotationMode"), TEXT("Strafe")); // first person: the body faces the view
+	// First person: the body faces the view; AI teammates face where they run.
+	LEGASP::SetEnumByName(Type, Props, TEXT("RotationMode"), IsCompanion() ? TEXT("OrientToMovement") : TEXT("Strafe"));
 	LEGASP::SetEnumByName(Type, Props, TEXT("Gait"), GetGaitName());
 	LEGASP::SetEnumByName(Type, Props, TEXT("Stance"), bCrouched ? TEXT("Crouch") : TEXT("Stand"));
 	LEGASP::SetTransform(Type, Props, TEXT("ActorTransform"), GetActorTransform());
@@ -491,9 +514,9 @@ void ALECharacter::UpdateGASPProperties()
 	{
 		void* Input = InputProp->ContainerPtrToValuePtr<void>(Props);
 		const bool bLocal = IsLocallyControlled();
-		LEGASP::SetBool(InputProp->Struct, Input, TEXT("WantsToSprint"), bLocal ? bSprintInputHeld : Move->IsSprinting());
+		LEGASP::SetBool(InputProp->Struct, Input, TEXT("WantsToSprint"), bLocal && IsPlayerControlled() ? bSprintInputHeld : Move->IsSprinting());
 		LEGASP::SetBool(InputProp->Struct, Input, TEXT("WantsToWalk"), false);
-		LEGASP::SetBool(InputProp->Struct, Input, TEXT("WantsToStrafe"), true);
+		LEGASP::SetBool(InputProp->Struct, Input, TEXT("WantsToStrafe"), !IsCompanion());
 		LEGASP::SetBool(InputProp->Struct, Input, TEXT("WantsToAim"), false);
 		LEGASP::SetBool(InputProp->Struct, Input, TEXT("WantsToCrouch"), bCrouched);
 	}
@@ -529,9 +552,9 @@ void ALECharacter::UpdateGASPProperties()
 void ALECharacter::UpdateMovementRequests()
 {
 	ULECharacterMovementComponent* Move = GetLEMovement();
-	if (!Move || !IsLocallyControlled())
+	if (!Move || !IsLocallyControlled() || !IsPlayerControlled())
 	{
-		return;
+		return; // AI teammates: their controller sets the sprint request
 	}
 	const bool bBusy = Move->IsTraversing() || Move->IsSliding() || Move->IsRecoveringFromLanding();
 	// Sprint: held key, enough stamina, not crouched/sliding/traversing. Stamina is spent on the server (vitals).
@@ -630,7 +653,7 @@ void ALECharacter::StopSlideAnimation(bool bPlayExit)
 void ALECharacter::UpdateTestDriver()
 {
 #if !UE_BUILD_SHIPPING
-	if (!IsLocallyControlled())
+	if (!IsLocallyControlled() || !IsPlayerControlled())
 	{
 		return;
 	}
@@ -761,6 +784,18 @@ void ALECharacter::EnsureDefaultInput()
 		Context->MapKey(CrouchAction, EKeys::C);
 		Context->MapKey(CrouchAction, EKeys::Gamepad_FaceButton_Right);
 
+		// AI teammate orders: 1 move here, 2 hold, 3 regroup, 4 distract (d-pad on a gamepad).
+		const FKey OrderKeys[4] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four };
+		const FKey PadKeys[4] = { EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Down, EKeys::Gamepad_DPad_Right };
+		CompanionOrderActions.Reset();
+		for (int32 i = 0; i < 4; ++i)
+		{
+			UInputAction* Action = LEInput::MakeAction(this, *FString::Printf(TEXT("IA_LE_CompanionOrder%d"), i + 1), EInputActionValueType::Boolean);
+			Context->MapKey(Action, OrderKeys[i]);
+			Context->MapKey(Action, PadKeys[i]);
+			CompanionOrderActions.Add(Action);
+		}
+
 		MappingContext = Context;
 	}
 }
@@ -830,6 +865,98 @@ void ALECharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompone
 	Input->BindAction(SprintAction, ETriggerEvent::Completed, this, &ALECharacter::HandleSprintReleased);
 	Input->BindAction(CrouchAction, ETriggerEvent::Started, this, &ALECharacter::HandleCrouchPressed);
 	Input->BindAction(CrouchAction, ETriggerEvent::Completed, this, &ALECharacter::HandleCrouchReleased);
+	if (CompanionOrderActions.Num() == 4)
+	{
+		Input->BindAction(CompanionOrderActions[0], ETriggerEvent::Started, this, &ALECharacter::HandleCompanionOrder1);
+		Input->BindAction(CompanionOrderActions[1], ETriggerEvent::Started, this, &ALECharacter::HandleCompanionOrder2);
+		Input->BindAction(CompanionOrderActions[2], ETriggerEvent::Started, this, &ALECharacter::HandleCompanionOrder3);
+		Input->BindAction(CompanionOrderActions[3], ETriggerEvent::Started, this, &ALECharacter::HandleCompanionOrder4);
+	}
+}
+
+ALECharacter* ALECharacter::GetCompanion() const
+{
+	if (ALECharacter* Mine = Companion.Get())
+	{
+		return Mine;
+	}
+	// Fallback: the teammate whose leader is this pawn (replicated, so it also works on clients).
+	for (TActorIterator<ALECharacter> It(GetWorld()); It; ++It)
+	{
+		if (It->GetCompanionLeader() == this)
+		{
+			return *It;
+		}
+	}
+	return nullptr;
+}
+
+void ALECharacter::IssueCompanionOrder(int32 OrderKey)
+{
+	if (!IsLocallyControlled() || IsCompanion() || OrderKey < 1 || OrderKey > 4)
+	{
+		return;
+	}
+	// The point under the crosshair (MOVE HERE / DISTRACT): view trace up to 60 m, else 15 m ahead.
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	if (const AController* C = GetController())
+	{
+		C->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	}
+	else
+	{
+		return;
+	}
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(LECompanionAim), false, this);
+	if (ALECharacter* Mine = GetCompanion())
+	{
+		Params.AddIgnoredActor(Mine);
+	}
+	const FVector End = ViewLocation + ViewRotation.Vector() * 6000.f;
+	const FVector Target = GetWorld()->LineTraceSingleByChannel(Hit, ViewLocation, End, ECC_Visibility, Params)
+		? FVector(Hit.ImpactPoint) : ViewLocation + ViewRotation.Vector() * 1500.f;
+	UE_LOG(LogLastExitGame, Display, TEXT("[%s] %s: teammate order %d at %s"), HasAuthority() ? TEXT("Server") : TEXT("Client"), *GetName(), OrderKey, *Target.ToCompactString());
+	if (ALEPlayerController* PC = Cast<ALEPlayerController>(GetController()))
+	{
+		PC->Server_CompanionOrder(static_cast<uint8>(OrderKey), Target);
+	}
+}
+
+void ALECharacter::ApplyCompanionOrder(uint8 OrderKey, const FVector& Target)
+{
+	ALECharacter* Mine = GetCompanion();
+	ALECompanionAIController* AI = Mine ? Cast<ALECompanionAIController>(Mine->GetController()) : nullptr;
+	if (!AI || IsDowned())
+	{
+		UE_LOG(LogLastExitGame, Display, TEXT("[%s] %s: teammate order %d ignored (teammate %s, controller %s, downed %d)"), HasAuthority() ? TEXT("Server") : TEXT("Client"), *GetName(), OrderKey,
+			*GetNameSafe(Mine), Mine ? *GetNameSafe(Mine->GetController()) : TEXT("-"), IsDowned() ? 1 : 0);
+		return;
+	}
+	static const ELECompanionOrder Orders[5] = { ELECompanionOrder::Follow, ELECompanionOrder::MoveHere, ELECompanionOrder::Hold,
+		ELECompanionOrder::Regroup, ELECompanionOrder::Distract };
+	AI->GiveOrder(Orders[FMath::Clamp<int32>(OrderKey, 0, 4)], Target);
+}
+
+void ALECharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(ALECharacter, CompanionLeader, COND_InitialOnly);
+	DOREPLIFETIME(ALECharacter, CompanionOrderState);
+}
+
+void ALECharacter::PossessedBy(AController* NewController)
+{
+	Super::PossessedBy(NewController);
+	// A player gets their AI teammate when they first spawn (ALEGameMode::SpawnCompanionFor, le.Companion.Enable).
+	if (HasAuthority() && Cast<APlayerController>(NewController) && !Companion.IsValid())
+	{
+		if (ALEGameMode* GM = GetWorld()->GetAuthGameMode<ALEGameMode>())
+		{
+			GM->SpawnCompanionFor(this);
+		}
+	}
 }
 
 void ALECharacter::HandleMove(const FInputActionValue& Value)

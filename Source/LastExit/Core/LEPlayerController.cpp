@@ -5,6 +5,7 @@
 #include "Core/LEPlayerState.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
+#include "Player/LECharacter.h"
 
 ALEPlayerController::ALEPlayerController()
 {
@@ -75,4 +76,12 @@ void ALEPlayerController::Client_ReceiveTeamMessage_Implementation(const FString
 		RecentTeamMessages.RemoveAt(0);
 	}
 	OnTeamMessage.Broadcast(SenderName, Message);
+}
+
+void ALEPlayerController::Server_CompanionOrder_Implementation(uint8 OrderKey, FVector_NetQuantize Target)
+{
+	if (ALECharacter* Leader = Cast<ALECharacter>(GetPawn()))
+	{
+		Leader->ApplyCompanionOrder(OrderKey, Target);
+	}
 }

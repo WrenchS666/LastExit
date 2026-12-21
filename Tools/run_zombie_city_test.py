@@ -70,7 +70,18 @@ def director():
 
 
 def players(world):
-    return [c for c in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Character) if "LE_Character" in c.get_class().get_name()]
+    """Player pawns (AI teammates excluded)."""
+    out = []
+    for c in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.Character):
+        if "LE_Character" not in c.get_class().get_name():
+            continue
+        try:
+            if c.get_companion_leader() is not None:
+                continue
+        except Exception:
+            pass
+        out.append(c)
+    return out
 
 
 def ename(value):

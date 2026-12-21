@@ -1,6 +1,8 @@
 #include "Core/LEGameMode.h"
 
+#include "AI/LECompanionAIController.h"
 #include "AI/LEHordeDirector.h"
+#include "NavigationSystem.h"
 
 #include "Core/LEGameState.h"
 #include "Core/LEPlayerController.h"
@@ -304,4 +306,46 @@ void ALEGameMode::BroadcastTeamMessage(ALEPlayerState* Sender, const FString& Me
 			PC->Client_ReceiveTeamMessage(Sender->GetPlayerName(), Clean);
 		}
 	}
+}
+
+static TAutoConsoleVariable<int32> CVarCompanionEnable(
+	TEXT("le.Companion.Enable"), 1,
+	TEXT("1: every player gets an AI teammate when they spawn, 0: none."),
+	ECVF_Default);
+
+void ALEGameMode::SpawnCompanionFor(ALECharacter* Leader)
+{
+	if (!Leader || !bSpawnCompanions || CVarCompanionEnable.GetValueOnGameThread() == 0 || Leader->GetCompanion() || !DefaultPawnClass)
+	{
+		return;
+	}
+	UWorld* World = GetWorld();
+	// Behind and to the right of the leader, on walkable ground.
+	FVector Spot = Leader->GetActorLocation() - Leader->GetActorForwardVector() * 200.f + Leader->GetActorRightVector() * 120.f;
+	if (const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World))
+	{
+		FNavLocation Out;
+		if (Nav->ProjectPointToNavigation(Spot, Out, FVector(300.f, 300.f, 300.f)))
+		{
+			Spot = Out.Location + FVector(0.f, 0.f, Leader->GetSimpleCollisionHalfHeight());
+		}
+	}
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+	ALECharacter* Mate = World->SpawnActor<ALECharacter>(DefaultPawnClass, Spot, Leader->GetActorRotation(), Params);
+	if (!Mate)
+	{
+		return;
+	}
+	if (AController* Auto = Mate->GetController())
+	{
+		Auto->UnPossess(); // the pawn class's default AI controller, if it auto-possessed
+		Auto->Destroy();
+	}
+	Mate->SetCompanionLeader(Leader);
+	Leader->SetCompanion(Mate);
+	ALECompanionAIController* AI = World->SpawnActor<ALECompanionAIController>();
+	AI->SetLeader(Leader);
+	AI->Possess(Mate);
+	UE_LOG(LogLastExitGame, Display, TEXT("[Server] AI teammate %s spawned for %s"), *Mate->GetName(), *Leader->GetName());
 }

@@ -222,10 +222,12 @@ void ALEZombieAIController::HandlePerception(AActor* Actor, FAIStimulus Stimulus
 		SetState(ELEZombieState::Investigate);
 		Zombie->SetIdleVariant(0);
 		// Gunshots / explosions draw zombies at chase speed; footsteps and landings at a curious walk.
-		const bool bLoud = Stimulus.Tag == TEXT("Gunshot") || Stimulus.Tag == TEXT("Explosion");
+		const bool bShot = Stimulus.Tag == TEXT("Gunshot") || Stimulus.Tag == TEXT("Explosion");
+		// "Distraction" (an AI teammate banging on something): loud, but the zombies go for the spot, not the source.
+		const bool bLoud = bShot || Stimulus.Tag == TEXT("Distraction");
 		LastNoiseTag = Stimulus.Tag;
 		// A shot close by gives the shooter away: chase them directly (sight takes over once they are seen).
-		if (bLoud && FVector::Dist(Stimulus.StimulusLocation, Zombie->GetActorLocation()) < CloseShotRadius)
+		if (bShot && FVector::Dist(Stimulus.StimulusLocation, Zombie->GetActorLocation()) < CloseShotRadius)
 		{
 			StartChase(Actor, false);
 			return;

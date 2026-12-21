@@ -67,6 +67,10 @@ public:
 	/** Last few team messages for the HUD. */
 	const TArray<FString>& GetRecentTeamMessages() const { return RecentTeamMessages; }
 
+	/** AI teammate order (keys 1-4 on the owning machine) with the point the player looked at. */
+	UFUNCTION(Server, Reliable)
+	void Server_CompanionOrder(uint8 OrderKey, FVector_NetQuantize Target);
+
 protected:
 	UFUNCTION(Server, Reliable)
 	void Server_SendTeamMessage(const FString& Message);

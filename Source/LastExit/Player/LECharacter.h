@@ -97,6 +97,39 @@ public:
 	UFUNCTION(BlueprintPure, Category = "LastExit|Vitals")
 	bool IsDowned() const;
 
+	// ---------- AI teammate (ALECompanionAIController) ----------
+
+	/** This pawn is an AI teammate following Leader (replicated; null for players). */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Companion")
+	ALECharacter* GetCompanionLeader() const { return CompanionLeader; }
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Companion")
+	bool IsCompanion() const { return CompanionLeader != nullptr; }
+
+	/** Current order of this AI teammate (replicated, for the leader's HUD). */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Companion")
+	ELECompanionOrder GetCompanionOrderState() const { return static_cast<ELECompanionOrder>(CompanionOrderState); }
+
+	/** Server: called by the companion's AI controller. */
+	void SetCompanionOrderState(ELECompanionOrder Order) { CompanionOrderState = static_cast<uint8>(Order); }
+
+	/** Server: makes this pawn the AI teammate of Leader. */
+	void SetCompanionLeader(ALECharacter* Leader) { CompanionLeader = Leader; }
+
+	/** Server: this player's AI teammate. */
+	ALECharacter* GetCompanion() const;
+	void SetCompanion(ALECharacter* InCompanion) { Companion = InCompanion; }
+
+	/** Server: applies order key 1-4 (from ALEPlayerController::Server_CompanionOrder). */
+	void ApplyCompanionOrder(uint8 OrderKey, const FVector& Target);
+
+	/** Owner: issues order 1-4 to the AI teammate at the point the view looks at (keys 1-4, le.Companion.Order). */
+	void IssueCompanionOrder(int32 OrderKey);
+	void QueueCompanionOrder(int32 OrderKey) { PendingCompanionOrder = OrderKey; }
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	virtual void PossessedBy(AController* NewController) override;
+
 	/** Server: AI hearing noise at the player's location (zombies investigate it). */
 	void ReportMovementNoise(float Range, FName Tag);
 
@@ -256,6 +289,23 @@ protected:
 
 	void UpdateNoise(float DeltaSeconds);
 	float FootstepNoiseCooldown = 0.f;
+
+	UPROPERTY(Replicated)
+	TObjectPtr<ALECharacter> CompanionLeader;
+
+	UPROPERTY(Replicated)
+	uint8 CompanionOrderState = 0;
+
+	TWeakObjectPtr<ALECharacter> Companion;
+	int32 PendingCompanionOrder = 0;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UInputAction>> CompanionOrderActions;
+
+	void HandleCompanionOrder1() { IssueCompanionOrder(1); }
+	void HandleCompanionOrder2() { IssueCompanionOrder(2); }
+	void HandleCompanionOrder3() { IssueCompanionOrder(3); }
+	void HandleCompanionOrder4() { IssueCompanionOrder(4); }
 
 private:
 	void EnsureDefaultInput();

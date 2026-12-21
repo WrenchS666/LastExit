@@ -1,4 +1,5 @@
 #include "UI/LEHUD.h"
+#include "EngineUtils.h"
 
 #include "Core/LEGameState.h"
 #include "Core/LEPlayerController.h"
@@ -117,6 +118,32 @@ void ALEHUD::DrawHUD()
 				DrawText(Line, FLinearColor(0.8f, 0.9f, 1.f), 24.f, Y, Small);
 				Y += 18.f;
 			}
+		}
+	}
+
+	// ---- AI teammate ----
+	if (const ALECharacter* MyPawn = Cast<ALECharacter>(PlayerOwner->GetPawn()))
+	{
+		for (TActorIterator<ALECharacter> It(GetWorld()); It; ++It)
+		{
+			if (It->GetCompanionLeader() != MyPawn)
+			{
+				continue;
+			}
+			static const TCHAR* OrderNames[] = { TEXT("FOLLOWING"), TEXT("MOVING THERE"), TEXT("HOLDING"), TEXT("REGROUPING"), TEXT("DISTRACTING"), TEXT("COMING BACK") };
+			const int32 OrderIndex = FMath::Clamp(static_cast<int32>(It->GetCompanionOrderState()), 0, 5);
+			const float Meters = FVector::Dist(It->GetActorLocation(), MyPawn->GetActorLocation()) / 100.f;
+			const TCHAR* State = It->IsDowned() ? TEXT("DOWNED") : OrderNames[OrderIndex];
+			Y += 6.f;
+			DrawText(FString::Printf(TEXT("TEAMMATE  %s  %.0fm"), State, Meters), FLinearColor(0.6f, 1.f, 0.7f), 24.f, Y, Small);
+			Y += 18.f;
+			DrawText(TEXT("1 move here   2 hold   3 regroup   4 distract"), FLinearColor(1.f, 1.f, 1.f, 0.55f), 24.f, Y, Small);
+			Y += 18.f;
+			if (Meters > 6.f)
+			{
+				DrawWorldMarker(It->GetActorLocation() + FVector(0.f, 0.f, 110.f), FString::Printf(TEXT("v AI %.0fm"), Meters), FLinearColor(0.6f, 1.f, 0.7f));
+			}
+			break;
 		}
 	}
 
