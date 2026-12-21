@@ -765,9 +765,40 @@ void ALECharacter::EnsureDefaultInput()
 	}
 }
 
+void ALECharacter::EnableFirstPersonBody()
+{
+	// The owner sees their own body (legs, torso, arms when looking down) with the head hidden, so the view and the
+	// body are one: the camera rides on the animated head (ULEBodycamComponent::bFollowHead). Done on the owning
+	// machine only: everyone else's copy of this pawn keeps its head.
+	if (!VisibleBody || !bShowOwnBody || !IsLocallyControlled())
+	{
+		return;
+	}
+	VisibleBody->SetOwnerNoSee(false);
+	VisibleBody->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::None;
+	if (const USkeletalMesh* Asset = VisibleBody->GetSkeletalMeshAsset())
+	{
+		const FReferenceSkeleton& Ref = Asset->GetRefSkeleton();
+		for (int32 i = 0; i < Ref.GetNum(); ++i)
+		{
+			FString Name = Ref.GetBoneName(i).ToString();
+			int32 Sep;
+			if (Name.FindLastChar(TEXT(':'), Sep)) { Name = Name.Mid(Sep + 1); }
+			Name.RemoveFromStart(TEXT("mixamorig_"));
+			if (Name.Equals(TEXT("Head"), ESearchCase::IgnoreCase))
+			{
+				VisibleBody->HideBoneByName(Ref.GetBoneName(i), PBO_None);
+				break;
+			}
+		}
+	}
+	VisibleBody->MarkRenderStateDirty();
+}
+
 void ALECharacter::PawnClientRestart()
 {
 	Super::PawnClientRestart();
+	EnableFirstPersonBody();
 
 	EnsureDefaultInput();
 	if (const APlayerController* PC = Cast<APlayerController>(GetController()))

@@ -105,7 +105,8 @@ ULECharacterMovementComponent::ULECharacterMovementComponent()
 	MaxWalkSpeedCrouched = CrouchSpeedForward;
 	JumpZVelocity = 520.f;
 	AirControl = 0.35f;
-	BrakingDecelerationFalling = 1500.f;
+	// Low air braking: letting go of the stick in a jump does not stop the body in mid-air (momentum).
+	BrakingDecelerationFalling = 350.f;
 	GroundFriction = 8.f;
 	MaxStepHeight = 40.f;
 	SetWalkableFloorAngle(46.f);
@@ -148,6 +149,12 @@ float ULECharacterMovementComponent::GetMaxSpeed() const
 			const float Backward = bCrouch ? CrouchSpeedBackward : RunSpeedBackward;
 			Speed = Dot >= 0.f ? FMath::Lerp(Strafe, Forward, Dot) : FMath::Lerp(Strafe, Backward, -Dot);
 		}
+	}
+
+	if (MovementMode == MOVE_Falling && bKeepTakeoffSpeedInAir)
+	{
+		// A jump or a drop keeps the speed it started with (sprint jumps, slide jumps, running off roofs).
+		Speed = FMath::Max(Speed, FMath::Min(TakeoffSpeed, SprintSpeed * 1.3f));
 	}
 
 	if (IsSliding())
@@ -542,12 +549,23 @@ void ULECharacterMovementComponent::ClearPendingServerTraversal()
 	PendingServerTraversalTimeStamp = -1.f;
 }
 
+void ULECharacterMovementComponent::OnMovementModeChanged(EMovementMode PreviousMovementMode, uint8 PreviousCustomMode)
+{
+	Super::OnMovementModeChanged(PreviousMovementMode, PreviousCustomMode);
+	if (MovementMode == MOVE_Falling && PreviousMovementMode != MOVE_Falling)
+	{
+		// Quantised so the client's and the server's simulations agree on the air speed cap.
+		TakeoffSpeed = FMath::RoundToFloat(Velocity.Size2D() / 10.f) * 10.f;
+	}
+}
+
 void ULECharacterMovementComponent::BeginMontageTraversal(const FLETraversalData& Data, const UAnimMontage* Montage, float ExitTime, bool bEndInFalling, float ClientStartTimeStamp)
 {
 	if (!CharacterOwner || !UpdatedPrimitive)
 	{
 		return;
 	}
+	TraversalEntrySpeed = FMath::RoundToFloat(Velocity.Size2D() / 50.f) * 50.f;
 	if (IsSliding())
 	{
 		SlideCooldownRemaining = SlideCooldown;
@@ -638,7 +656,12 @@ void ULECharacterMovementComponent::EndMontageTraversal(bool bFall, bool bSettle
 		if (CharacterOwner)
 		{
 			const FVector Forward = FVector(CharacterOwner->GetActorForwardVector().X, CharacterOwner->GetActorForwardVector().Y, 0.f).GetSafeNormal();
-			Velocity = Forward * (bWasVaultFamily ? TraversalExitSpeedVault : TraversalExitSpeedClimb);
+			// Momentum: a sprint vault leaves at (nearly) sprint speed, a mantle keeps part of the run-up.
+			const float Exit = bWasVaultFamily
+				? FMath::Clamp(TraversalEntrySpeed * TraversalKeepSpeedVault, TraversalExitSpeedVault, SprintSpeed)
+				: FMath::Clamp(TraversalEntrySpeed * TraversalKeepSpeedClimb, TraversalExitSpeedClimb, RunSpeedForward);
+			Velocity = Forward * Exit;
+			TakeoffSpeed = Exit;
 		}
 	}
 }

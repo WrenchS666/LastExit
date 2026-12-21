@@ -86,10 +86,10 @@ public:
 	float SlideGravityForce = 4000.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Slide")
-	float SlideFriction = 0.8f;
+	float SlideFriction = 0.35f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Slide")
-	float SlideBrakingDeceleration = 400.f;
+	float SlideBrakingDeceleration = 250.f;
 
 	/** Seconds before another slide may start. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Slide")
@@ -98,18 +98,18 @@ public:
 	// ---------- Landing ----------
 	/** Downward speed (cm/s) above which a landing counts as hard and slows the player. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Landing")
-	float HardLandingSpeed = 900.f;
+	float HardLandingSpeed = 1200.f;
 
 	/** Movement speed multiplier during hard-landing recovery. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Landing", meta = (ClampMin = "0", ClampMax = "1"))
-	float HardLandingSpeedMultiplier = 0.35f;
+	float HardLandingSpeedMultiplier = 0.6f;
 
 	/** Recovery seconds at HardLandingSpeed; scales up with impact speed. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Landing")
-	float HardLandingRecoveryTime = 0.5f;
+	float HardLandingRecoveryTime = 0.3f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Landing")
-	float MaxHardLandingRecoveryTime = 1.5f;
+	float MaxHardLandingRecoveryTime = 0.8f;
 
 	// ---------- Events ----------
 	UPROPERTY(BlueprintAssignable, Category = "LastExit|Movement")
@@ -154,6 +154,17 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Traversal")
 	float TraversalExitSpeedClimb = 150.f;
+
+	/** Share of the speed a vault / mantle-climb is entered with that the player keeps when it ends (momentum). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Traversal")
+	float TraversalKeepSpeedVault = 0.95f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Traversal")
+	float TraversalKeepSpeedClimb = 0.6f;
+
+	/** In the air the speed cap is the horizontal speed at take-off (a sprint jump stays a sprint), at least the run. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Air")
+	bool bKeepTakeoffSpeedInAir = true;
 
 	/**
 	 * Server, during a remote client's montage traversal: the client's position is accepted (no correction) while it
@@ -266,6 +277,7 @@ private:
 	bool FindSlideSurface(FHitResult& OutHit) const;
 	void FinishTraversal();
 	bool IsInTraversalGrace(uint8 ClientMovementMode);
+	virtual void OnMovementModeChanged(EMovementMode PreviousMovementMode, uint8 PreviousCustomMode) override;
 
 	/** Input state carried in saved moves (FLAG_Custom_0). */
 	bool bWantsToSprint = false;
@@ -287,6 +299,8 @@ private:
 	float SlideCooldownRemaining = 0.f;
 	float LandingRecoveryRemaining = 0.f;
 	float LastLandingImpactSpeed = 0.f;
+	float TakeoffSpeed = 0.f;          // horizontal speed when the character left the ground (air speed cap)
+	float TraversalEntrySpeed = 0.f;   // horizontal speed when the traversal started (exit momentum)
 
 	ELETraversalType ActiveTraversalType = ELETraversalType::None;
 	uint16 TraversalRootMotionId = 0;

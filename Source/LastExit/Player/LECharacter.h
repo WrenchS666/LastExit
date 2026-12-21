@@ -107,6 +107,7 @@ public:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void PawnClientRestart() override;
+	void EnableFirstPersonBody();
 	virtual void Landed(const FHitResult& Hit) override;
 	virtual void OnJumped_Implementation() override;
 	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
@@ -194,6 +195,10 @@ protected:
 	TObjectPtr<UInputAction> CrouchAction;
 
 	// ---------- Default visuals (soft references so a missing asset never breaks loading) ----------
+	/** First person: the owner sees their own body (head hidden) instead of nothing. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Visuals")
+	bool bShowOwnBody = true;
+
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Visuals")
 	TSoftObjectPtr<USkeletalMesh> DefaultArmsMesh;
 

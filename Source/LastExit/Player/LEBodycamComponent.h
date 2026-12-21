@@ -170,6 +170,29 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Motion")
 	float SlideExtraDrop = 8.f;
 
+	/**
+	 * Head-follow: the camera is carried by the animated head all the time (stride, crouch, slide, landings,
+	 * traversal), not by a synthetic bob on the capsule, so view and body move together. The aim direction stays
+	 * the control rotation (stable). Off = the old capsule camera with synthetic bob.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body")
+	bool bFollowHead = true;
+
+	/** Eye position relative to the head bone (actor space: forward, right, up), cm. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body")
+	FVector HeadEyeOffset = FVector(9.f, 0.f, 5.f);
+
+	/** How far (cm) the followed head may move away from the capsule axis forward / sideways / backwards. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body")
+	FVector HeadFollowLimit = FVector(28.f, 14.f, 12.f);
+
+	/** Smoothing of the followed head (interp speeds): vertical keeps the stride, horizontal filters sway. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body")
+	float HeadFollowSpeedZ = 20.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body")
+	float HeadFollowSpeedXY = 9.f;
+
 	/** Sphere radius used to keep the camera out of walls when body motion pushes it forward. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body")
 	float CameraCollisionRadius = 10.f;
@@ -198,6 +221,8 @@ private:
 	TObjectPtr<USkeletalMeshComponent> Body;
 
 	FVector HeadRestMeshSpace = FVector::ZeroVector;
+	FVector FollowedEye = FVector::ZeroVector;
+	bool bHasFollowedEye = false;
 	bool bHasHeadRest = false;
 	float HeadWeight = 0.f;
 	float SlideDrop = 0.f;

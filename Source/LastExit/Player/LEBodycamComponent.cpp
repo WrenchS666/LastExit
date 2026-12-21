@@ -89,6 +89,7 @@ void ULEBodycamComponent::SetTargetEyeHeight(float NewEyeHeight, float HeightAdj
 {
 	// The capsule centre just moved by HeightAdjust; shift the current value so the view stays put, then ease.
 	CurrentEyeHeight += HeightAdjust;
+	FollowedEye.Z += HeightAdjust;
 	TargetEyeHeight = NewEyeHeight;
 }
 
@@ -175,7 +176,9 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	const bool bGrounded = Move && Move->IsMovingOnGround() && !bSliding;
 
 	// ---- Head bob (stride cycle) ----
-	const float TargetBlend = bGrounded && Speed2D > 50.f ? FMath::Clamp(Speed2D / 600.f, 0.f, 1.f) : 0.f;
+	// With head-follow the stride comes from the animation itself: no synthetic bob on top.
+	const bool bHeadFollow = bFollowHead && Body && Body->GetBoneIndex(HeadBoneName) != INDEX_NONE;
+	const float TargetBlend = !bHeadFollow && bGrounded && Speed2D > 50.f ? FMath::Clamp(Speed2D / 600.f, 0.f, 1.f) : 0.f;
 	BobBlend = FMath::FInterpTo(BobBlend, TargetBlend, DeltaTime, 8.f);
 	const float SprintAlpha = FMath::Clamp((Speed2D - 420.f) / 300.f, 0.f, 1.f);
 	const float Frequency = FMath::Lerp(BobFrequencyWalk, BobFrequencySprint, SprintAlpha);
@@ -225,10 +228,34 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	CurrentEyeHeight = FMath::FInterpTo(CurrentEyeHeight, TargetEyeHeight, DeltaTime, EyeHeightInterpSpeed);
 	SlideDrop = FMath::FInterpTo(SlideDrop, bSliding ? SlideExtraDrop : 0.f, DeltaTime, 8.f);
 
-	// ---- Body motion: during traversal the camera follows the animated head (hands-on-ledge dip, pull-up, roll) ----
-	const FVector HeadOffset = ComputeHeadOffset(*Character, DeltaTime);
-	FVector CameraLocation(CameraBaseLocation.X, CameraBaseLocation.Y, CurrentEyeHeight - SlideDrop);
-	CameraLocation += HeadOffset;
+	// ---- Body motion ----
+	FVector CameraLocation;
+	FVector HeadOffset = FVector::ZeroVector;
+	if (bHeadFollow)
+	{
+		// The eye rides on the animated head (actor space), limited around the capsule axis and lightly smoothed.
+		const FTransform ActorTransform = Character->GetActorTransform();
+		const FVector HeadActor = ActorTransform.InverseTransformPosition(Body->GetBoneLocation(HeadBoneName, EBoneSpaces::WorldSpace));
+		FVector Target = HeadActor + HeadEyeOffset;
+		Target.X = FMath::Clamp(Target.X, -HeadFollowLimit.Z, HeadFollowLimit.X);
+		Target.Y = FMath::Clamp(Target.Y, -HeadFollowLimit.Y, HeadFollowLimit.Y);
+		if (!bHasFollowedEye || DeltaTime > 0.25f)
+		{
+			FollowedEye = Target;
+			bHasFollowedEye = true;
+		}
+		FollowedEye.X = FMath::FInterpTo(FollowedEye.X, Target.X, DeltaTime, HeadFollowSpeedXY);
+		FollowedEye.Y = FMath::FInterpTo(FollowedEye.Y, Target.Y, DeltaTime, HeadFollowSpeedXY);
+		FollowedEye.Z = FMath::FInterpTo(FollowedEye.Z, Target.Z, DeltaTime, HeadFollowSpeedZ);
+		CameraLocation = FollowedEye;
+		HeadOffset = FVector(1.f); // always sweep (the head can lean into walls)
+	}
+	else
+	{
+		// Legacy capsule camera: during traversal the camera follows the animated head (hands-on-ledge dip, pull-up).
+		HeadOffset = ComputeHeadOffset(*Character, DeltaTime);
+		CameraLocation = FVector(CameraBaseLocation.X, CameraBaseLocation.Y, CurrentEyeHeight - SlideDrop) + HeadOffset;
+	}
 
 	// Keep the lens out of walls when the body pushes it forward.
 	if (HeadOffset.SizeSquared() > 1.f && GetWorld())
@@ -246,8 +273,9 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	Camera->SetRelativeLocation(CameraLocation);
 
 	const float K = MotionIntensity;
-	const FVector OffsetLocation(0.f, BobY * K, (BobZ + LandingOffset) * K);
-	const FRotator OffsetRotation((NoisePitch - JoltPitch - CurrentLean + LandingOffset * 0.25f) * K, NoiseYaw * K, (StepRoll + CurrentRoll + JoltRoll) * K);
+	const float LandingScale = bHeadFollow ? 0.35f : 1.f; // the land animation already moves the head
+	const FVector OffsetLocation(0.f, BobY * K, (BobZ + LandingOffset * LandingScale) * K);
+	const FRotator OffsetRotation((NoisePitch - JoltPitch - CurrentLean + LandingOffset * 0.25f * LandingScale) * K, NoiseYaw * K, (StepRoll + CurrentRoll + JoltRoll) * K);
 
 	Camera->ClearAdditiveOffset();
 	Camera->AddAdditiveOffset(FTransform(OffsetRotation, OffsetLocation), 0.f);
