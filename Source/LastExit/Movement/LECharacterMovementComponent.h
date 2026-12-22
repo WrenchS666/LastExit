@@ -89,7 +89,26 @@ public:
 	float SlideFriction = 0.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Slide")
-	float SlideBrakingDeceleration = 450.f;
+	float SlideBrakingDeceleration = 400.f;
+
+	/** The entry boost is fed in at this rate (cm/s2): a push, not a jump in speed. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Slide")
+	float SlideBoostAcceleration = 1500.f;
+
+	/** While the player keeps pushing forward the slide hands over to the run at this speed instead of dying out. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Slide")
+	float SlideExitSpeedMoving = 430.f;
+
+	/** How fast the slide turns towards the input (degrees/s, no speed lost). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Slide")
+	float SlideSteerRate = 60.f;
+
+	/**
+	 * Flying into an edge that is at most this far above the feet: the body is lifted onto it and keeps its speed, instead
+	 * of stopping dead on the last few centimetres of a roof.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Air")
+	float AirStepHeight = 45.f;
 
 	/**
 	 * Entry speed = current speed x SlideEntrySpeedScale + SlideEnterImpulse (capped at SlideMaxEntrySpeed). With constant
@@ -308,6 +327,12 @@ private:
 	void EnterSlide();
 	void ExitSlide();
 	void PhysSlide(float DeltaTime, int32 Iterations);
+
+	void TryAirStep(float DeltaTime);
+
+	/** Flying belongs to traversals only: a correction that arrives after one has ended must not leave the player flying. */
+	void EndStrayFlying();
+	double StrayFlyingSince = -1.0;
 	void TryEnterLadder();
 	void PhysLadder(float DeltaTime, int32 Iterations);
 	TWeakObjectPtr<class ALELadder> CurrentLadder;
@@ -334,10 +359,12 @@ private:
 	double TraversalGraceStartTime = -1.0;
 
 	float SlideCooldownRemaining = 0.f;
+	float SlideBoostRemaining = 0.f;   // part of the entry boost still to come (cm/s)
 	float LandingRecoveryRemaining = 0.f;
 	float LastLandingImpactSpeed = 0.f;
 	bool bTraversalLeap = false;       // the running traversal ends in a leap (drop behind it)
 	float CoyoteTimeRemaining = 0.f;
+	float RecentSpeed = 0.f;           // fades within a quarter of a second: the run-up survives touching the obstacle
 	float TakeoffSpeed = 0.f;          // horizontal speed when the character left the ground (air speed cap)
 	float TraversalEntrySpeed = 0.f;   // horizontal speed when the traversal started (exit momentum)
 

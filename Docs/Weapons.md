@@ -17,6 +17,14 @@ behind it (`DeadZone`, `RecentreSpeed`). The gun sits on damped springs (`Spring
 (`Recoil`: flip, kick, climb) push it. Walls push it back, then up (`BarrelClearance`); pressed against one it does not fire.
 Sprinting lowers it; fire, aim and reload bring it up and pause the sprint.
 
+**Reload:** worked in view (`ReloadOffset`, `ReloadTurn`): the old magazine drops, the left hand brings a new one up from the
+belt, pushes it home with the heel of the hand and, with an empty gun, racks the slide. 1.75 s, 2.15 s from empty. Key poses:
+`ULEPistolComponent::UpdateReload`; hand poses: `FLEGripPose::Get`, tuned in Blender from the player's eye.
+
+**Hands on the world** (`UpdateContacts`, every machine): vaults plant the left hand on the obstacle while the gun stays up;
+mantles and climbs use both hands, the gun lying on its side under the right palm, fingers hooked over the edge while hanging;
+on a ladder the gun is holstered and the hands take the rungs in turn; in a slide the free hand trails on the floor.
+
 **Body:** `FLEAnimNode_WeaponArms` puts both hands on the gun on the body everyone sees (measured from the skeleton's
 reference pose, grip data in `FLEGripPose::Pistol`). The gun hangs from the right hand.
 

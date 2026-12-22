@@ -48,7 +48,36 @@ def _finish(self):
 Runner.finish = _finish
 
 
+class GameClock(object):
+    """time.time() in slowed game time: with the world slowed down by K the simulation gets K times finer steps, so the
+    result does not depend on how busy the machine is. Runner delays and all measured durations stay in game seconds."""
+
+    def __init__(self, module, k):
+        self.module, self.k, self.t0 = module, k, module.time()
+
+    def time(self):
+        return self.t0 + (self.module.time() - self.t0) / self.k
+
+    def __getattr__(self, name):
+        return getattr(self.module, name)
+
+
+def slow_motion(k):
+    globals()["time"] = GameClock(time, k)
+    for w in worlds():
+        unreal.GameplayStatics.set_global_time_dilation(w, 1.0 / k)
+    cmd("NetEmulation.PktLag %d" % int(100 * k))
+    note("slow motion x%.0f" % k)
+
+
+def cmd_any(text):
+    unreal.SystemLibrary.execute_console_command(None, text)
+
+
 def gym_setup():
+    if not STATE.get("setup_tries"):
+        # Movement at the game's speed even when the graphics card is busy with something else. (2 = back to normal)
+        cmd_any("ShowFlag.Rendering %d" % (2 if STATE.get("render") else 0))
     ws = worlds()
     ready = len(ws) >= 2 and all(players(w) for w in ws)
     if not ready and STATE.get("setup_tries", 0) < 40:
@@ -83,6 +112,8 @@ def gym_setup():
     if d:
         d.despawn_all()
     STATE["corr0"] = corrections()
+    if STATE.get("slow"):
+        slow_motion(STATE["slow"])
 
 
 def corrections():
@@ -773,6 +804,7 @@ def flow_stage(r):
 
 
 def end_summary():
+    cmd_any("ShowFlag.Rendering 2")
     cmd("le.Zombies.Enable 1")
     cmd("le.Test.Target 0")
     note("client corrections during the test: %d" % (corrections() - STATE.get("corr0", 0)))
@@ -780,6 +812,7 @@ def end_summary():
 
 def main():
     global RUNNER
+    STATE["slow"] = globals().get("SLOW", 0)  # runpy init_globals: {"SLOW": 4.0} on a busy machine
     r = Runner()
     RUNNER = r
     r.add(0.0, begin_play)

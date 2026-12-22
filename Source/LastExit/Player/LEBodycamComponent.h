@@ -258,6 +258,10 @@ private:
 	float StandingHeadZ = 0.f;
 	bool bHasStandingHead = false;
 	double LastGroundedTime = -10.0;
+	/** Steps (stairs, kerbs, the air step) move the capsule at once; the view follows over a few frames. */
+	float StepOffset = 0.f;
+	float LastFeetZ = 0.f;
+	bool bHasLastFeet = false;
 
 	FVector ArmsBaseLocation = FVector::ZeroVector;
 	FRotator ArmsBaseRotation = FRotator::ZeroRotator;

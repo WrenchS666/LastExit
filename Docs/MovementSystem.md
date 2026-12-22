@@ -78,3 +78,14 @@ moved to `ULEVitalsComponent`.
 * GASP has only 1.0 m and 2.5 m mantle animations; heights in between are warped (as in the sample).
 * First-person arms are not animated by GASP yet (the owner sees no body).
 * Revive is not implemented (downed players stay down).
+
+## Flow details (slide, edges, corrections)
+- **Slide:** the entry boost is fed in over ~0.1 s (`SlideBoostAcceleration`); the input turns the slide without costing speed
+  (`SlideSteerRate`); while the player keeps pushing forward it hands over to the run at `SlideExitSpeedMoving`.
+- **Air step** (`AirStepHeight`, 45 cm): flying into an edge just above the feet lifts the body onto it at full speed. Part of
+  the predicted move. The automatic ledge catch leaves an edge alone when the jump clears it anyway
+  (`ULEParkourComponent::WillFlyOver`).
+- **View:** steps move the capsule at once, the camera follows over a few frames (`ULEBodycamComponent::StepOffset`).
+- **Corrections during a traversal:** replayed moves of a traversal stay a traversal, and nobody is left flying without one
+  (`EndStrayFlying`).
+- Test: `Tools/run_hands_flow_test.py` (slow motion while capturing) -> `Saved/LE_HandsFlow.txt`, `Saved/HandShots`.

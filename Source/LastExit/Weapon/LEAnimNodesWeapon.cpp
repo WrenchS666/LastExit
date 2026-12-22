@@ -107,6 +107,72 @@ const FLEGripPose& FLEGripPose::Pistol(ELEHand Hand)
 	return Hand == ELEHand::Right ? Right : Left;
 }
 
+FLEGripPose FLEGripPose::Get(ELEGrip Grip, ELEHand Hand)
+{
+	if (Grip == ELEGrip::Pistol)
+	{
+		return Pistol(Hand);
+	}
+	// Left hand, tuned in Blender from the player's eye (reload, ledges, ladder).
+	static const FLEGripPose Magazine = {
+		FVector(2.20, -2.60, -6.20), FVector(0.93, 0.12, 0.30), FVector(-0.25, 0.00, 0.97), FVector(-0.30, -0.60, -1.00),
+		{ { 62.f, 125.f, 160.f }, { 66.f, 130.f, 165.f }, { 68.f, 132.f, 168.f }, { 70.f, 134.f, 170.f } },
+		{ FVector(0.55, 0.55, 0.50), FVector(0.75, 0.55, 0.30), FVector(0.80, 0.55, 0.20) } };
+	static const FLEGripPose Push = {
+		FVector(2.60, 1.00, -10.60), FVector(0.80, 0.50, -0.05), FVector(0.45, -0.85, 0.00), FVector(-0.20, -0.80, -1.00),
+		{ { 12.f, 30.f, 42.f }, { 14.f, 34.f, 48.f }, { 16.f, 38.f, 52.f }, { 18.f, 42.f, 56.f } },
+		{ FVector(0.45, 0.80, 0.30), FVector(0.70, 0.65, 0.20), FVector(0.80, 0.55, 0.15) } };
+	static const FLEGripPose Slide = {
+		FVector(-0.20, -1.60, 5.60), FVector(0.50, 0.84, 0.10), FVector(-0.84, 0.50, 0.12), FVector(-0.40, -0.50, -1.00),
+		{ { 30.f, 88.f, 130.f }, { 32.f, 90.f, 132.f }, { 34.f, 92.f, 134.f }, { 36.f, 94.f, 136.f } },
+		{ FVector(0.30, 0.55, 0.75), FVector(0.35, 0.10, 0.93), FVector(0.30, -0.10, 0.95) } };
+	static const FLEGripPose Flat = {
+		FVector(8.50, 0.00, 2.40), FVector(0.97, 0.18, -0.06), FVector(-0.18, 0.97, 0.00), FVector(-0.35, -0.80, -0.50),
+		{ { 4.f, 12.f, 18.f }, { 3.f, 10.f, 16.f }, { 4.f, 12.f, 18.f }, { 6.f, 15.f, 22.f } },
+		{ FVector(0.45, 0.85, 0.20), FVector(0.55, 0.80, 0.12), FVector(0.60, 0.78, 0.08) } };
+	static const FLEGripPose Hang = {
+		FVector(-1.60, 0.00, 1.20), FVector(0.30, 0.05, 0.95), FVector(0.00, 1.00, 0.00), FVector(-0.50, -0.80, -0.60),
+		{ { 66.f, 84.f, 98.f }, { 66.f, 84.f, 98.f }, { 68.f, 86.f, 100.f }, { 70.f, 88.f, 102.f } },
+		{ FVector(0.55, 0.70, 0.40), FVector(0.60, 0.60, 0.50), FVector(0.60, 0.50, 0.60) } };
+	static const FLEGripPose Rung = {
+		FVector(-1.50, 0.00, 2.60), FVector(0.80, 0.00, 0.35), FVector(0.00, 1.00, 0.00), FVector(-0.50, -0.80, -0.60),
+		{ { 60.f, 130.f, 195.f }, { 60.f, 130.f, 195.f }, { 60.f, 130.f, 195.f }, { 62.f, 132.f, 197.f } },
+		{ FVector(0.50, 0.50, 0.60), FVector(0.60, 0.00, 0.80), FVector(0.40, -0.40, 0.85) } };
+	FLEGripPose Out = Grip == ELEGrip::Magazine ? Magazine : Grip == ELEGrip::Push ? Push : Grip == ELEGrip::Slide ? Slide
+		: Grip == ELEGrip::Flat ? Flat : Grip == ELEGrip::Hang ? Hang : Rung;
+	if (Hand == ELEHand::Right)
+	{
+		for (FVector* Vector : { &Out.Knuckle, &Out.Fingers, &Out.Across, &Out.Pole })
+		{
+			Vector->Y = -Vector->Y;
+		}
+	}
+	return Out;
+}
+
+FLEGripPose FLEGripPose::Lerp(const FLEGripPose& A, const FLEGripPose& B, float Alpha)
+{
+	FLEGripPose Out;
+	Out.Knuckle = FMath::Lerp(A.Knuckle, B.Knuckle, Alpha);
+	// Directions go round, not through each other.
+	const FQuat Turn = FQuat::Slerp(FRotationMatrix::MakeFromXY(A.Fingers, A.Across).ToQuat(), FRotationMatrix::MakeFromXY(B.Fingers, B.Across).ToQuat(), Alpha);
+	Out.Fingers = Turn.GetAxisX();
+	Out.Across = Turn.GetAxisY();
+	Out.Pole = FMath::Lerp(A.Pole, B.Pole, Alpha);
+	for (int32 f = 0; f < 4; ++f)
+	{
+		for (int32 j = 0; j < 3; ++j)
+		{
+			Out.Curl[f][j] = FMath::Lerp(A.Curl[f][j], B.Curl[f][j], Alpha);
+		}
+	}
+	for (int32 j = 0; j < 3; ++j)
+	{
+		Out.Thumb[j] = FMath::Lerp(A.Thumb[j], B.Thumb[j], Alpha);
+	}
+	return Out;
+}
+
 FQuat FLEGripPose::FrameRotation(ELEHand Hand) const
 {
 	return MakeHandFrame(Fingers, Across, Hand);
@@ -220,13 +286,12 @@ void FLEAnimNode_WeaponArms::CacheBones_AnyThread(const FAnimationCacheBonesCont
 	Spine[1] = Find(TEXT("Spine2"), TEXT("Neck"));
 }
 
-void FLEAnimNode_WeaponArms::SolveArm(FCompactPose& P, const FArm& Arm, ELEHand Hand, const FTransform& Weapon, float ArmWeight, float FingerWeight) const
+void FLEAnimNode_WeaponArms::SolveArm(FCompactPose& P, const FArm& Arm, ELEHand Hand, const FLEGripPose& Grip, const FTransform& Weapon, float ArmWeight, float FingerWeight) const
 {
 	if (!Arm.bValid || (ArmWeight <= 0.001f && FingerWeight <= 0.001f))
 	{
 		return;
 	}
-	const FLEGripPose& Grip = FLEGripPose::Pistol(Hand);
 	const FCompactPoseBoneIndex Chain[4] = { Arm.Shoulder.Index, Arm.Upper.Index, Arm.Fore.Index, Arm.Hand.Index };
 
 	if (ArmWeight > 0.001f)
@@ -341,6 +406,6 @@ void FLEAnimNode_WeaponArms::Evaluate_AnyThread(FPoseContext& Output)
 			}
 		}
 	}
-	SolveArm(P, Arms[0], ELEHand::Right, Pose.Weapon, Pose.RightArm, Pose.RightFingers);
-	SolveArm(P, Arms[1], ELEHand::Left, Pose.LeftWeapon, Pose.LeftArm, Pose.LeftFingers);
+	SolveArm(P, Arms[0], ELEHand::Right, Pose.RightGrip, Pose.Weapon, Pose.RightArm, Pose.RightFingers);
+	SolveArm(P, Arms[1], ELEHand::Left, Pose.LeftGrip, Pose.LeftWeapon, Pose.LeftArm, Pose.LeftFingers);
 }

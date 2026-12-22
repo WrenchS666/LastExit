@@ -41,6 +41,20 @@ struct FLEWeaponSpring
 	void Step(float Dt, float Stiffness, float Damping);
 };
 
+/** A hand on the world: a ledge, a rung, the floor. */
+struct FLEHandContact
+{
+	FTransform Surface = FTransform::Identity; // X into the obstacle, Z up, origin at the edge
+	ELEGrip Grip = ELEGrip::Flat;
+	float Hang = 0.f;     // flat on top -> hooked from below
+	float Weight = 0.f;
+	bool bWanted = false; // set anew every frame
+	// Ladder: the hand travels from one rung to the next.
+	int32 Rung = INDEX_NONE;
+	FVector From = FVector::ZeroVector;
+	float Travel = 1.f;
+};
+
 /**
  * Pistol of a player, in the manner of bodycam shooters:
  *  - Free aim: the weapon points where the control rotation points; the camera trails behind it (dead zone), so the gun
@@ -88,7 +102,11 @@ public:
 	float FireInterval = 0.13f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Role")
-	float ReloadTime = 1.9f;
+	float ReloadTime = 1.75f;
+
+	/** Same with an empty gun: the slide is racked by hand after the new magazine. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Role")
+	float EmptyReloadTime = 2.15f;
 
 	// ---------- Handling ----------
 	/** Weapon origin (web of the hand) relative to the eye: forward, right, up (cm). */
@@ -98,6 +116,13 @@ public:
 	/** Same when aiming: the sights (4.7 cm above the origin) on the line of sight. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Handling")
 	FVector AimOffset = FVector(31.f, 0.f, -4.75f);
+
+	/** Where the gun is worked on during a reload: in view, the magazine well turned to the left hand. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Handling")
+	FVector ReloadOffset = FVector(25.f, 5.f, -5.f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Handling")
+	FRotator ReloadTurn = FRotator(24.f, 10.f, 44.f);
 
 	/** How far (degrees, yaw / pitch) the gun may lead the camera before the view is dragged along. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Handling")
@@ -166,6 +191,7 @@ protected:
 	UFUNCTION() void OnRep_ReloadSerial();
 
 	UPROPERTY(ReplicatedUsing = OnRep_ReloadSerial) uint8 ReloadSerial = 0;
+	UPROPERTY(Replicated) bool bReloadEmpty = false;
 	UPROPERTY(Replicated) bool bDrawn = true;
 	UPROPERTY(Replicated) bool bAiming = false;
 
@@ -177,7 +203,9 @@ private:
 	void TryFire();
 	FLEPistolShot TraceShot(const FVector& Muzzle, const FVector& Direction) const;
 	void PlayShot(const FLEPistolShot& Shot, bool bOwner);
-	void StartReload();
+	void StartReload(bool bFromEmpty);
+	float GetReloadTime() const { return bReloadFromEmpty ? EmptyReloadTime : ReloadTime; }
+	void UpdateContacts(float Dt);
 	void UpdateReload(float Dt);
 	void UpdateFreeAim(float Dt);
 	void UpdateHandling(float Dt);
@@ -252,10 +280,21 @@ private:
 	bool bSlideLocked = false;
 	float TriggerPull = 0.f;
 	float FlashTime = 1.f;
-	float MagazineOut = 0.f;  // cm out of the well along its axis
+	bool bMagazineInHand = false;
+	float RackAlpha = 0.f;    // the gun comes down and level for racking the slide
 	bool bMagazineVisible = true;
 	FTransform LeftHandFrame = FTransform::Identity; // left-hand working frame relative to the weapon
-	float LeftOnGun = 1.f;
+	ELEGrip LeftGripFrom = ELEGrip::Pistol;
+	ELEGrip LeftGripTo = ELEGrip::Pistol;
+	float LeftGripAlpha = 0.f;
+
+	// ---------- Hands on the world ----------
+	FLEHandContact Contacts[2]; // right, left
+	FVector LedgePoint[2];
+	bool bLedgePoint[2] = { false, false };
+	int32 LedgeSerial = -1;
+	float VaultCarry = 0.f;     // the gun is held up and close while the left hand is on the obstacle
+	FName ArmBones[2][3];       // upper arm, forearm, hand
 };
 
 /** Puff of dust (or a dark mist on bodies) that grows and fades; billboard, removed after its life. */

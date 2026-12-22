@@ -49,6 +49,7 @@ def inspect_assets():
 
 
 def add_cameras():
+    STATE["render"] = True  # frames are wanted (gym_setup switches rendering off otherwise)
     """Two scene captures in the editor world; PIE duplicates them into both worlds. The level is not saved."""
     sub = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
     world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()

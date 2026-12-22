@@ -311,6 +311,26 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 		CameraLocation = FVector(CameraBaseLocation.X, CameraBaseLocation.Y, CurrentEyeHeight - SlideDrop) + HeadOffset;
 	}
 
+	// Steps: hold the view where it was and let it catch up.
+	{
+		const float FeetZ = static_cast<float>(Character->GetActorLocation().Z) - Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		const bool bOnFeet = Move && Move->IsMovingOnGround();
+		const bool bStepping = LEMove && !LEMove->IsTraversing() && (bOnFeet || Move->IsFalling());
+		if (bHasLastFeet && bStepping)
+		{
+			const float Moved = FeetZ - LastFeetZ - (bOnFeet ? 0.f : static_cast<float>(Velocity.Z) * DeltaTime);
+			const float Smooth = bOnFeet ? Speed2D * DeltaTime * 0.7f + 400.f * DeltaTime + 2.f : 10.f;
+			if (FMath::Abs(Moved) > Smooth && FMath::Abs(Moved) < 60.f && (bOnFeet || Moved > 0.f))
+			{
+				StepOffset = FMath::Clamp(StepOffset - Moved, -50.f, 50.f);
+			}
+		}
+		LastFeetZ = FeetZ;
+		bHasLastFeet = true;
+		StepOffset = FMath::FInterpTo(StepOffset, 0.f, DeltaTime, 13.f);
+		CameraLocation.Z += StepOffset;
+	}
+
 	// Keep the lens out of walls when the body pushes it forward.
 	if (HeadOffset.SizeSquared() > 1.f && GetWorld())
 	{

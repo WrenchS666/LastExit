@@ -23,6 +23,18 @@ struct FLEHandRig
 	static FLEHandRig Measure(const FReferenceSkeleton& Ref, ELEHand Hand);
 };
 
+/** Hand poses of the visible body. The left-hand ones are mirrored for the right hand, except the pistol grip. */
+enum class ELEGrip : uint8
+{
+	Pistol,   // weapon space
+	Magazine, // around the lower half of a magazine (weapon space, magazine seated)
+	Push,     // heel of the hand under the seated magazine
+	Slide,    // over the rear of the slide
+	Flat,     // palm on a surface: X into it, Z up, origin at the edge
+	Hang,     // fingers hooked over an edge from below
+	Rung      // around a bar
+};
+
 /** Grip of one hand in weapon space (X muzzle, Y right, Z up, cm). */
 struct FLEGripPose
 {
@@ -34,6 +46,8 @@ struct FLEGripPose
 	FVector Thumb[3];      // thumb segment directions: along the fingers, towards the index finger, out of the palm
 
 	static const FLEGripPose& Pistol(ELEHand Hand);
+	static FLEGripPose Get(ELEGrip Grip, ELEHand Hand);
+	static FLEGripPose Lerp(const FLEGripPose& A, const FLEGripPose& B, float Alpha);
 	/** Rotation of the hand frame in weapon space. */
 	FQuat FrameRotation(ELEHand Hand) const;
 	/** Hand bone in weapon space. */
@@ -43,9 +57,12 @@ struct FLEGripPose
 /** What the weapon component asks of the body this frame (component space of the visible body). */
 struct FLEWeaponBodyPose
 {
-	/** The weapon the right hand should hold. */
+	/** What each hand does in its frame below. */
+	FLEGripPose RightGrip = FLEGripPose::Pistol(ELEHand::Right);
+	FLEGripPose LeftGrip = FLEGripPose::Pistol(ELEHand::Left);
+	/** The weapon the right hand should hold (or the surface it leans on). */
 	FTransform Weapon = FTransform::Identity;
-	/** The weapon-space frame the left hand works in (the weapon, or a magazine on its way during a reload). */
+	/** The frame the left hand works in (the weapon, a magazine on its way, a ledge, a rung, the floor). */
 	FTransform LeftWeapon = FTransform::Identity;
 	float RightArm = 0.f;   // 0 = the animation's arm, 1 = on target
 	float LeftArm = 0.f;
@@ -99,5 +116,5 @@ private:
 	FArm Arms[2];
 	FBone Spine[2];
 
-	void SolveArm(FCompactPose& P, const FArm& Arm, ELEHand Hand, const FTransform& Weapon, float ArmWeight, float FingerWeight) const;
+	void SolveArm(FCompactPose& P, const FArm& Arm, ELEHand Hand, const FLEGripPose& Grip, const FTransform& Weapon, float ArmWeight, float FingerWeight) const;
 };

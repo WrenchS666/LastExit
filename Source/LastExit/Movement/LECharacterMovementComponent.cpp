@@ -29,22 +29,26 @@ public:
 
 	uint8 bSavedWantsToSprint : 1;
 	uint8 bSavedWantsToSlide : 1;
+	uint8 bSavedTraversing : 1;
 
 	// Timers and the air speed cap as they were when the move started: a replay after a correction must see the same
 	// values, or it simulates something else than the first time (and the next correction follows).
 	float SavedSlideCooldown = 0.f;
+	float SavedSlideBoost = 0.f;
 	float SavedLandingRecovery = 0.f;
 	float SavedCoyoteTime = 0.f;
 	float SavedTakeoffSpeed = 0.f;
+	float SavedRecentSpeed = 0.f;
 
-	FLESavedMove() : bSavedWantsToSprint(0), bSavedWantsToSlide(0) {}
+	FLESavedMove() : bSavedWantsToSprint(0), bSavedWantsToSlide(0), bSavedTraversing(0) {}
 
 	virtual void Clear() override
 	{
 		Super::Clear();
 		bSavedWantsToSprint = 0;
 		bSavedWantsToSlide = 0;
-		SavedSlideCooldown = SavedLandingRecovery = SavedCoyoteTime = SavedTakeoffSpeed = 0.f;
+		bSavedTraversing = 0;
+		SavedSlideBoost = SavedSlideCooldown = SavedLandingRecovery = SavedCoyoteTime = SavedTakeoffSpeed = SavedRecentSpeed = 0.f;
 	}
 
 	virtual uint8 GetCompressedFlags() const override
@@ -78,10 +82,13 @@ public:
 		{
 			bSavedWantsToSprint = Move->bWantsToSprint;
 			bSavedWantsToSlide = Move->bWantsToSlide;
+			bSavedTraversing = Move->bMontageTraversal;
 			SavedSlideCooldown = Move->SlideCooldownRemaining;
+			SavedSlideBoost = Move->SlideBoostRemaining;
 			SavedLandingRecovery = Move->LandingRecoveryRemaining;
 			SavedCoyoteTime = Move->CoyoteTimeRemaining;
 			SavedTakeoffSpeed = Move->TakeoffSpeed;
+			SavedRecentSpeed = Move->RecentSpeed;
 		}
 	}
 
@@ -91,9 +98,11 @@ public:
 		// The combined move is simulated again from the old move's start.
 		const FLESavedMove* Old = static_cast<const FLESavedMove*>(OldMove);
 		SavedSlideCooldown = Old->SavedSlideCooldown;
+		SavedSlideBoost = Old->SavedSlideBoost;
 		SavedLandingRecovery = Old->SavedLandingRecovery;
 		SavedCoyoteTime = Old->SavedCoyoteTime;
 		SavedTakeoffSpeed = Old->SavedTakeoffSpeed;
+		SavedRecentSpeed = Old->SavedRecentSpeed;
 		RestoreTimers(InCharacter);
 	}
 
@@ -102,9 +111,11 @@ public:
 		if (ULECharacterMovementComponent* Move = C ? Cast<ULECharacterMovementComponent>(C->GetCharacterMovement()) : nullptr)
 		{
 			Move->SlideCooldownRemaining = SavedSlideCooldown;
+			Move->SlideBoostRemaining = SavedSlideBoost;
 			Move->LandingRecoveryRemaining = SavedLandingRecovery;
 			Move->CoyoteTimeRemaining = SavedCoyoteTime;
 			Move->TakeoffSpeed = SavedTakeoffSpeed;
+			Move->RecentSpeed = SavedRecentSpeed;
 		}
 	}
 
@@ -115,6 +126,12 @@ public:
 		{
 			Move->bWantsToSprint = bSavedWantsToSprint;
 			Move->bWantsToSlide = bSavedWantsToSlide;
+			// A correction for a move from just before the traversal puts the client back into falling / walking: the moves of
+			// the traversal are replayed as what they were (otherwise the client reports "not flying" and the server ends it).
+			if (bSavedTraversing && Move->bMontageTraversal && Move->MovementMode != MOVE_Flying)
+			{
+				Move->SetMovementMode(MOVE_Flying);
+			}
 		}
 		RestoreTimers(C);
 	}
@@ -194,6 +211,12 @@ float ULECharacterMovementComponent::GetMaxSpeed() const
 	{
 		// A jump or a drop keeps the speed it started with (sprint jumps, slide jumps, running off roofs).
 		Speed = FMath::Max(Speed, FMath::Min(TakeoffSpeed, SprintSpeed * 1.3f));
+	}
+
+	if (MovementMode == MOVE_Walking && IsCrouching() && SlideCooldownRemaining > SlideCooldown - 0.2f)
+	{
+		// Getting up out of a slide: the crouch speed must not brake the body for the moment that takes.
+		Speed = FMath::Max(Speed, RunSpeedForward);
 	}
 
 	if (IsSliding())
@@ -334,6 +357,14 @@ void ULECharacterMovementComponent::PhysLadder(float DeltaTime, int32 Iterations
 	const FVector Loc = UpdatedComponent->GetComponentLocation();
 	const FVector Local = Ladder->GetActorTransform().InverseTransformPosition(Loc);
 	const float FeetLocalZ = Local.Z - HalfHeight;
+	if (FMath::Abs(Local.X) > 150.0 || FMath::Abs(Local.Y) > 150.0)
+	{
+		// Moved away from it by something else (teleport, respawn).
+		CurrentLadder = nullptr;
+		SetMovementMode(MOVE_Falling);
+		StartNewPhysics(DeltaTime, Iterations);
+		return;
+	}
 
 	// Top: step over onto the surface behind the ladder.
 	if (Climb > 0.f && FeetLocalZ >= Ladder->Height - 35.f)
@@ -419,6 +450,81 @@ void ULECharacterMovementComponent::UpdateCharacterStateBeforeMovement(float Del
 		EnterSlide();
 	}
 	TryEnterLadder();
+	TryAirStep(DeltaSeconds);
+	EndStrayFlying();
+}
+
+void ULECharacterMovementComponent::EndStrayFlying()
+{
+	if (!CharacterOwner || CharacterOwner->bClientUpdating || !GetWorld())
+	{
+		return;
+	}
+	if (bMontageTraversal && MovementMode != MOVE_Flying && CharacterOwner->GetLocalRole() == ROLE_AutonomousProxy)
+	{
+		SetMovementMode(MOVE_Flying); // corrected out of the running traversal: go on with it
+	}
+	if (MovementMode != MOVE_Flying || IsTraversing() || bCheatFlying)
+	{
+		StrayFlyingSince = -1.0;
+		return;
+	}
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (StrayFlyingSince < 0.0)
+	{
+		StrayFlyingSince = Now;
+	}
+	else if (Now - StrayFlyingSince > 0.15)
+	{
+		StrayFlyingSince = -1.0;
+		UE_LOG(LogLastExitGame, Log, TEXT("[%s] %s: flying without a traversal, falling"), CharacterOwner->HasAuthority() ? TEXT("Server") : TEXT("Client"), *GetNameSafe(CharacterOwner));
+		SetMovementMode(MOVE_Falling);
+	}
+}
+
+void ULECharacterMovementComponent::TryAirStep(float DeltaTime)
+{
+	// Part of the simulated move (client prediction, server and replays do the same).
+	const float Speed = static_cast<float>(Velocity.Size2D());
+	if (MovementMode != MOVE_Falling || AirStepHeight <= 0.f || !CharacterOwner || !UpdatedComponent || IsTraversing() || Speed < 250.f || Velocity.Z > 350.0)
+	{
+		return;
+	}
+	const UCapsuleComponent* Capsule = CharacterOwner->GetCapsuleComponent();
+	const float Radius = Capsule->GetScaledCapsuleRadius(), HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+	const FVector Location = UpdatedComponent->GetComponentLocation();
+	const FVector Direction = Velocity.GetSafeNormal2D();
+	const ECollisionChannel Channel = UpdatedComponent->GetCollisionObjectType();
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(LEAirStep), false, CharacterOwner);
+	FHitResult Wall;
+	if (!GetWorld()->SweepSingleByChannel(Wall, Location, Location + Direction * (Speed * DeltaTime + 5.f), FQuat::Identity, Channel, FCollisionShape::MakeCapsule(Radius, HalfHeight), Params)
+		|| Wall.bStartPenetrating || FVector::DotProduct(-Wall.ImpactNormal.GetSafeNormal2D(), Direction) < 0.35 || Cast<APawn>(Wall.GetActor()))
+	{
+		return;
+	}
+	const float Feet = static_cast<float>(Location.Z) - HalfHeight;
+	const FVector Over = FVector(Wall.ImpactPoint) + Direction * 8.0;
+	FHitResult Top;
+	if (!GetWorld()->LineTraceSingleByChannel(Top, FVector(Over.X, Over.Y, Feet + AirStepHeight + 4.f), FVector(Over.X, Over.Y, Feet - 1.f), Channel, Params)
+		|| Top.bStartPenetrating || Top.ImpactNormal.Z < GetWalkableFloorZ())
+	{
+		return;
+	}
+	const FVector Up(0.0, 0.0, Top.ImpactPoint.Z - Feet + 2.5);
+	const FCollisionShape Body = FCollisionShape::MakeCapsule(Radius * 0.98f, HalfHeight);
+	if (GetWorld()->OverlapBlockingTestByChannel(Location + Up, FQuat::Identity, Channel, Body, Params)
+		|| GetWorld()->OverlapBlockingTestByChannel(Location + Up + Direction * (Radius * 0.8f), FQuat::Identity, Channel, Body, Params))
+	{
+		return;
+	}
+	FHitResult Unused;
+	SafeMoveUpdatedComponent(Up, UpdatedComponent->GetComponentQuat(), true, Unused);
+	Velocity.Z = FMath::Max(Velocity.Z, 0.0);
+	bJustTeleported = true;
+	if (CVarNetDebug.GetValueOnGameThread() > 0 && !CharacterOwner->bClientUpdating)
+	{
+		UE_LOG(LogLastExitGame, Display, TEXT("[%s] %s air step: %.0f cm onto %s at %.0f cm/s"), CharacterOwner->HasAuthority() ? TEXT("Server") : TEXT("Client"), *GetNameSafe(CharacterOwner), Up.Z, *GetNameSafe(Top.GetActor()), Speed);
+	}
 }
 
 bool ULECharacterMovementComponent::CanStartSlide(float SpeedTolerance) const
@@ -434,6 +540,9 @@ void ULECharacterMovementComponent::OnMovementUpdated(float DeltaSeconds, const 
 	SlideCooldownRemaining = FMath::Max(0.f, SlideCooldownRemaining - DeltaSeconds);
 	LandingRecoveryRemaining = FMath::Max(0.f, LandingRecoveryRemaining - DeltaSeconds);
 	CoyoteTimeRemaining = FMath::Max(0.f, CoyoteTimeRemaining - DeltaSeconds);
+	// Only while the player keeps pushing on; braking on purpose forgets it at once.
+	const float SpeedNow = static_cast<float>(Velocity.Size2D());
+	RecentSpeed = Acceleration.IsNearlyZero() || IsTraversing() ? SpeedNow : FMath::Max(SpeedNow, RecentSpeed - 1600.f * DeltaSeconds);
 
 	if (IsTraversing() && !bMontageTraversal && !GetRootMotionSourceByID(TraversalRootMotionId).IsValid())
 	{
@@ -510,7 +619,8 @@ void ULECharacterMovementComponent::EnterSlide()
 	bWantsToCrouch = true;
 	// Faster in, longer slide: the entry speed scales with the speed the slide starts from.
 	const float EntrySpeed = FMath::Min(SlideMaxEntrySpeed, Velocity.Size2D() * SlideEntrySpeedScale + SlideEnterImpulse);
-	Velocity = Velocity.GetSafeNormal2D() * EntrySpeed + FVector(0.f, 0.f, Velocity.Z);
+	// The boost comes in over the first moments (PhysSlide), so neither the view nor the body jerks.
+	SlideBoostRemaining = FMath::Max(0.f, EntrySpeed - static_cast<float>(Velocity.Size2D()));
 	SetMovementMode(MOVE_Custom, static_cast<uint8>(ELECustomMovementMode::Slide));
 	if (CharacterOwner && !CharacterOwner->bClientUpdating)
 	{
@@ -572,7 +682,9 @@ void ULECharacterMovementComponent::PhysSlide(float DeltaTime, int32 Iterations)
 	const bool bHasSurface = FindSlideSurface(SurfaceHit);
 	// Simulated proxies do not receive the slide input; they keep the replicated slide mode until it changes.
 	const bool bSimulatedProxy = CharacterOwner && CharacterOwner->GetLocalRole() == ROLE_SimulatedProxy;
-	if ((!bWantsToSlide && !bSimulatedProxy) || !bHasSurface || Velocity.SizeSquared2D() < FMath::Square(SlideExitSpeed))
+	const bool bPushingOn = !bSimulatedProxy && FVector::DotProduct(Acceleration.GetSafeNormal2D(), Velocity.GetSafeNormal2D()) > 0.5;
+	const float ExitSpeed = bPushingOn ? FMath::Max(SlideExitSpeed, SlideExitSpeedMoving) : SlideExitSpeed;
+	if ((!bWantsToSlide && !bSimulatedProxy) || !bHasSurface || Velocity.SizeSquared2D() < FMath::Square(ExitSpeed))
 	{
 		if (CVarNetDebug.GetValueOnGameThread() > 0 && CharacterOwner && !CharacterOwner->bClientUpdating)
 		{
@@ -592,16 +704,21 @@ void ULECharacterMovementComponent::PhysSlide(float DeltaTime, int32 Iterations)
 	const FVector SlopeGravity = FVector::VectorPlaneProject(FVector::DownVector * SlideGravityForce, SurfaceHit.ImpactNormal);
 	Velocity += SlopeGravity * DeltaTime;
 
-	// Only allow light steering left/right while sliding.
-	const FVector Right = UpdatedComponent->GetRightVector();
-	if (FMath::Abs(FVector::DotProduct(Acceleration.GetSafeNormal(), Right)) > 0.5f)
+	if (SlideBoostRemaining > 0.f)
 	{
-		Acceleration = Acceleration.ProjectOnTo(Right);
+		const float Boost = FMath::Min(SlideBoostRemaining, SlideBoostAcceleration * DeltaTime);
+		SlideBoostRemaining -= Boost;
+		Velocity += Velocity.GetSafeNormal2D() * Boost;
 	}
-	else
+
+	// Steering turns the slide towards the input; it neither speeds it up nor brakes it.
+	const FVector Along = Velocity.GetSafeNormal2D();
+	const float Side = static_cast<float>(FVector::DotProduct(Acceleration.GetSafeNormal2D(), FVector::CrossProduct(FVector::UpVector, Along)));
+	if (FMath::Abs(Side) > 0.08f)
 	{
-		Acceleration = FVector::ZeroVector;
+		Velocity = Velocity.RotateAngleAxis(Side * SlideSteerRate * DeltaTime, FVector::UpVector);
 	}
+	Acceleration = FVector::ZeroVector;
 
 	if (!HasAnimRootMotion() && !CurrentRootMotion.HasOverrideVelocity())
 	{
@@ -761,7 +878,7 @@ void ULECharacterMovementComponent::BeginMontageTraversal(const FLETraversalData
 		return;
 	}
 	// In the air the body may already have touched the wall (speed gone): the speed it flew with counts.
-	const float EntrySpeed = MovementMode == MOVE_Falling ? FMath::Max<float>(Velocity.Size2D(), TakeoffSpeed * 0.9f) : Velocity.Size2D();
+	const float EntrySpeed = MovementMode == MOVE_Falling ? FMath::Max<float>(Velocity.Size2D(), TakeoffSpeed * 0.9f) : FMath::Max<float>(Velocity.Size2D(), RecentSpeed);
 	TraversalEntrySpeed = FMath::RoundToFloat(EntrySpeed / 50.f) * 50.f;
 	bTraversalLeap = Data.bDropBehind && Data.IsVaultFamily() && TraversalEntrySpeed >= TraversalLeapMinSpeed;
 	if (IsSliding())

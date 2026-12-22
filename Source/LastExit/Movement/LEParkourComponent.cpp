@@ -839,8 +839,51 @@ void ULEParkourComponent::OnSafetyTimeout()
 	EndTraversal(true);
 }
 
+bool ULEParkourComponent::GetActiveLedge(FVector& OutLocation, FVector& OutNormal, ELETraversalType& OutType, int32& OutSerial) const
+{
+	const UAnimInstance* Anim = GetAnimInstance();
+	const bool bProxy = OwnerCharacter && OwnerCharacter->GetLocalRole() == ROLE_SimulatedProxy;
+	if (!Anim || !HandLedgeMontage || !(bTraversalActive || bProxy) || !Anim->Montage_IsActive(HandLedgeMontage))
+	{
+		return false;
+	}
+	OutLocation = HandLedge;
+	OutNormal = HandLedgeNormal;
+	OutType = HandLedgeType;
+	OutSerial = HandLedgeSerial;
+	return true;
+}
+
+bool ULEParkourComponent::WillFlyOver(const FLETraversalData& Data) const
+{
+	const float Speed = static_cast<float>(Movement->Velocity.Size2D());
+	if (Speed < 300.f)
+	{
+		return false;
+	}
+	const UCapsuleComponent* Capsule = OwnerCharacter->GetCapsuleComponent();
+	const FVector Location = OwnerCharacter->GetActorLocation();
+	const float Radius = Capsule->GetScaledCapsuleRadius(), HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+	const float Time = FMath::Max(0.f, static_cast<float>(FVector::Dist2D(Location, Data.FrontLedgeLocation)) - Radius) / Speed;
+	const float Feet = static_cast<float>(Location.Z) - HalfHeight + static_cast<float>(Movement->Velocity.Z) * Time + 0.5f * Movement->GetGravityZ() * Time * Time;
+	const float Top = static_cast<float>(Data.FrontLedgeLocation.Z);
+	if (Feet < Top - Movement->AirStepHeight * 0.45f) // well within the air step
+	{
+		return false;
+	}
+	// Room for the whole body above the edge (a window's lintel would stop it).
+	const FVector Into = -FVector(Data.FrontLedgeNormal.X, Data.FrontLedgeNormal.Y, 0.0).GetSafeNormal();
+	const FVector Above(Data.FrontLedgeLocation.X + Into.X * 15.0, Data.FrontLedgeLocation.Y + Into.Y * 15.0, FMath::Max(Feet, Top + 3.f) + HalfHeight);
+	return IsCapsuleFree(Above, Radius * 0.95f, HalfHeight);
+}
+
 void ULEParkourComponent::NotifyTraversalStarted(const FLETraversalData& Data, UAnimMontage* Montage, float StartTime)
 {
+	HandLedge = Data.FrontLedgeLocation;
+	HandLedgeNormal = Data.FrontLedgeNormal;
+	HandLedgeType = Data.Type;
+	HandLedgeMontage = Montage;
+	++HandLedgeSerial;
 	if (GetOwner()->HasAuthority())
 	{
 		LastTraversal.Type = Data.Type;
@@ -869,6 +912,11 @@ void ULEParkourComponent::OnRep_LastTraversal()
 		Data.BackLedgeLocation = LastTraversal.BackLedgeLocation;
 		Data.BackFloorLocation = LastTraversal.BackFloorLocation;
 		ApplyWarpTargets(LastTraversal.Montage, Data);
+		HandLedge = Data.FrontLedgeLocation;
+		HandLedgeNormal = Data.FrontLedgeNormal;
+		HandLedgeType = Data.Type;
+		HandLedgeMontage = LastTraversal.Montage;
+		++HandLedgeSerial;
 		if (UAnimInstance* Anim = GetAnimInstance())
 		{
 			Anim->Montage_Play(LastTraversal.Montage, GetTraversalPlayRate(LastTraversal.Type), EMontagePlayReturnType::MontageLength, LastTraversal.StartTime, true);
@@ -881,14 +929,14 @@ void ULEParkourComponent::OnRep_LastTraversal()
 // Requests and networking
 // ------------------------------------------------------------------------------------------------
 
-bool ULEParkourComponent::TryTraversal()
+bool ULEParkourComponent::TryTraversal(bool bAutomatic)
 {
 	if (!OwnerCharacter || !OwnerCharacter->IsLocallyControlled() || bTraversalActive || IsOwnerDowned())
 	{
 		return false;
 	}
 	const FLETraversalData Data = ScanForTraversal();
-	if (!Data.IsValid())
+	if (!Data.IsValid() || (bAutomatic && Movement->IsFalling() && WillFlyOver(Data)))
 	{
 		return false;
 	}

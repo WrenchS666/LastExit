@@ -1210,7 +1210,7 @@ void ALECharacter::UpdateAirLedgeCatch()
 		return;
 	}
 	LastAirCatchScanTime = Now;
-	Parkour->TryTraversal();
+	Parkour->TryTraversal(true);
 }
 
 void ALECharacter::HandleJumpPressed()

@@ -177,7 +177,7 @@ public:
 
 	/** In the air, a ledge can be caught up to this far above the feet (arms' reach). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
-	float AirReachHeight = 210.f;
+	float AirReachHeight = 225.f;
 
 	/** Narrowest Climbable ledge (window sill, AC unit) that can be stood on. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
@@ -273,9 +273,15 @@ public:
 	/** Scan with extra reach (server validation). */
 	FLETraversalData ScanForTraversalWithReach(float ExtraReach) const;
 
-	/** Owning client (jump input, sprinting into an obstacle): scan, choose, predict and send. True if one started. */
+	/**
+	 * Owning client (jump input, sprinting into an obstacle): scan, choose, predict and send. True if one started.
+	 * bAutomatic (ledge catch in the air): leaves a ledge alone that the jump clears by itself.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "LastExit|Parkour")
-	bool TryTraversal();
+	bool TryTraversal(bool bAutomatic = false);
+
+	/** The ledge of the running traversal, on every machine (hands go onto it). Serial changes with every traversal. */
+	bool GetActiveLedge(FVector& OutLocation, FVector& OutNormal, ELETraversalType& OutType, int32& OutSerial) const;
 
 	/** Evaluates the GASP traversal chooser for a scan. False when the table has no animation for it. */
 	bool ChooseTraversalMontage(const FLETraversalData& Data, FLETraversalChoice& OutChoice) const;
@@ -338,6 +344,16 @@ private:
 	UFUNCTION()
 	void OnMovementTraversalFinished();
 	void OnSafetyTimeout();
+
+	/** True when the flight as it is goes over the obstacle (or onto it with the small air step). */
+	bool WillFlyOver(const FLETraversalData& Data) const;
+
+	FVector HandLedge = FVector::ZeroVector;
+	FVector HandLedgeNormal = FVector::ZeroVector;
+	ELETraversalType HandLedgeType = ELETraversalType::None;
+	int32 HandLedgeSerial = 0;
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimMontage> HandLedgeMontage;
 
 	float LastAutoScanTime = -1.f;
 	/** Unbroken glass near the last scan: ignored by its traces and clearance checks. */
