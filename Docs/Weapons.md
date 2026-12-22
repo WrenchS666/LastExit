@@ -12,6 +12,14 @@ No health damage. Players have 2 s of protection after getting up (`KnockdownPro
 | R / RB | reload (15 rounds, spare magazines are unlimited for now) |
 | H / Y | put away / draw |
 
+**One hand, two hands:** the pistol is carried in the right hand (`HipOffset`, `HipTurn`), the left arm follows the walk.
+Aiming and reloading bring the left hand onto the gun (`GetSupportAlpha`): less sway and recoil (x0.72 against x1.25).
+While vaulting and climbing the gun hand moves with the body.
+
+**Light:** clamped under the barrel (`SM_Pistol_Light`, `Tools/blender/build_pistol_light.py`, `Tools/import_pistol_light.py`).
+F toggles it. The beam goes where the barrel points; with the gun low it stays roughly ahead. With the gun holstered or on a ladder
+it shines from the chest (`ULEFlashlightComponent`).
+
 **Handling (bodycam style):** no crosshair, the shot goes where the barrel points. The gun follows the mouse, the camera trails
 behind it (`DeadZone`, `RecentreSpeed`). The gun sits on damped springs (`Spring`): turning, steps, landing and recoil
 (`Recoil`: flip, kick, climb) push it. Walls push it back, then up (`BarrelClearance`); pressed against one it does not fire.
@@ -21,9 +29,9 @@ Sprinting lowers it; fire, aim and reload bring it up and pause the sprint.
 belt, pushes it home with the heel of the hand and, with an empty gun, racks the slide. 1.75 s, 2.15 s from empty. Key poses:
 `ULEPistolComponent::UpdateReload`; hand poses: `FLEGripPose::Get`, tuned in Blender from the player's eye.
 
-**Hands on the world** (`UpdateContacts`, every machine): vaults plant the left hand on the obstacle while the gun stays up;
+**Hands on the world** (`UpdateContacts`, every machine): vaults plant the left hand on the obstacle, the gun hand swings along;
 mantles and climbs use both hands, the gun lying on its side under the right palm, fingers hooked over the edge while hanging;
-on a ladder the gun is holstered and the hands take the rungs in turn; in a slide the free hand trails on the floor.
+on a ladder the gun is holstered, hands and feet take the rungs in turn (rails above the last rung), the body is held upright (`SolveClimb`); in a slide the free hand trails on the floor.
 
 **Body:** `FLEAnimNode_WeaponArms` puts both hands on the gun on the body everyone sees (measured from the skeleton's
 reference pose, grip data in `FLEGripPose::Pistol`). The gun hangs from the right hand.

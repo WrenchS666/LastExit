@@ -9,6 +9,7 @@
 #include "AnimNodes/AnimNode_LayeredBoneBlend.h"
 #include "AnimNodes/AnimNode_TwoWayBlend.h"
 #include "AI/LEAnimNode_HitFlinch.h"
+#include "AI/LEAnimNode_ZombieLife.h"
 #include "LEZombieAnimInstance.generated.h"
 
 class UAnimSequenceBase;
@@ -16,18 +17,21 @@ class UAnimSequenceBase;
 /**
  * Graph (no Anim Blueprint; montage slots need Anim Blueprint subsystems a native graph does not have):
  *
- *   Flinch( Lean( Action( Upper( Locomotion, UpperClip ), OneShot ) ) )
+ *   Life( Flinch( Lean( Action( Upper( Locomotion, UpperClip ), OneShot ) ) ) )
  *
  *   Locomotion = Blend( IdleOrTurn, Gait )
  *     IdleOrTurn = Blend( Idle, Turn )              turn-in-place clip / shuffle when the zombie rotates standing still
- *     Gait       = Blend( Blend( Walk, Jog ), Run ) three gaits weighted by the real ground speed, each played at the
- *                                                   rate that matches its authored speed (no sliding, no 2x walk)
+ *     Gait       = Blend( Blend( Walk, Jog ), Run ) three gaits weighted by the real ground speed, all driven by
+ *                                                   one stride clock: the same foot is in front in every clip, so
+ *                                                   blending them never tangles the legs, and one stride covers the
+ *                                                   ground the blended clips cover (no sliding)
  *   Upper     = layered blend from the spine up: a hit clip on a moving zombie plays on the upper body while the
  *               legs keep walking / running
  *   Action    = full-body one-shots (attack wind-up / strike / recovery, standing hit clips, scream, knockdown fall +
  *               get-up chain, death) with blend in / out
  *   Lean      = procedural lean into turns and accelerations
  *   Flinch    = procedural directional flinch on every hit (secondary detail on top of the clips)
+ *   Life      = this zombie's own posture, twitches, looking and reaching at its prey; fades between unrelated poses
  */
 struct FLEZombieAnimInstanceProxy : public FAnimInstanceProxy
 {
@@ -36,7 +40,7 @@ struct FLEZombieAnimInstanceProxy : public FAnimInstanceProxy
 
 	virtual void Initialize(UAnimInstance* InAnimInstance) override;
 	virtual void PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds) override;
-	virtual FAnimNode_Base* GetCustomRootNode() override { return &Flinch; }
+	virtual FAnimNode_Base* GetCustomRootNode() override { return &Life; }
 	virtual void GetCustomNodes(TArray<FAnimNode_Base*>& OutNodes) override;
 
 	FAnimNode_SequencePlayer_Standalone Idle;
@@ -53,7 +57,8 @@ struct FLEZombieAnimInstanceProxy : public FAnimInstanceProxy
 	FAnimNode_LayeredBoneBlend UpperLayer; // base = locomotion, layer 0 = UpperClip from the spine up
 	FAnimNode_TwoWayBlend ActionBlend;    // A = UpperLayer, B = OneShot
 	FLEAnimNode_HitFlinch Lean;           // Source = ActionBlend
-	FLEAnimNode_HitFlinch Flinch;         // Source = Lean (root)
+	FLEAnimNode_HitFlinch Flinch;         // Source = Lean
+	FLEAnimNode_ZombieLife Life;          // Source = Flinch (root)
 	uint32 PlayedOneShotSerial = 0;
 	uint32 PlayedUpperSerial = 0;
 	bool bPhaseApplied = false;
@@ -82,6 +87,15 @@ public:
 	/** Per-zombie variety (from the replicated variant seed): playback rate scale and idle start phase. */
 	float RateScale = 1.f;
 	float PhaseOffset = 0.f;
+
+	/** Posture and habits of this zombie, the same on every machine (seeded stream). */
+	void SetPersonality(FRandomStream& Rng, float InHuntSpeed);
+
+	/** Freezes the pose on screen and fades it into whatever plays next. */
+	void FadeFromCurrentPose(float Time) { PoseBlendTime = Time; ++PoseBlendSerial; }
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie") float GetLookAlpha() const { return LookAlpha; }
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie") float GetReachAlpha() const { return ReachAlpha; }
 
 	/** Starts the procedural flinch. TravelDirection: world direction the hit travelled (from the shooter). */
 	void TriggerFlinch(const FVector& TravelDirection, bool bHead, bool bHeavy);
@@ -154,6 +168,18 @@ public:
 	float FlinchHeadBias = 0.f;
 	FVector LeanAxis = FVector::RightVector;
 	float LeanAngle = 0.f;
+	double StrideClock = 0.0; // strides since it began to move
+	FLEGaitClip WalkGait, JogGait, RunGait;
+	uint32 PoseBlendSerial = 0;
+	float PoseBlendTime = 0.25f;
+	float LifeWeight = 1.f;
+	float Hunch = 0.f, Slant = 0.f;
+	FVector HeadTurn = FVector::ZeroVector;
+	FVector LookPoint = FVector::ZeroVector;  // component space
+	FVector ReachPoint = FVector::ZeroVector;
+	float LookAlpha = 0.f;
+	float ReachAlpha = 0.f;
+	float ReachArms[2] = { 1.f, 1.f };
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimSequenceBase> OneShotSequence;
@@ -173,6 +199,15 @@ protected:
 	virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override { return new FLEZombieAnimInstanceProxy(this); }
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
+
+	void UpdateLife(float Dt);
+
+	float HuntSpeed = 120.f;      // faster than its stroll: it is after somebody
+	float BaseHunch = 0.f, BaseSlant = 0.f, Limp = 0.f, TwitchEvery = 5.f;
+	FVector BaseHead = FVector::ZeroVector;
+	FVector Twitch = FVector::ZeroVector, TwitchAim = FVector::ZeroVector;
+	float TwitchTimer = 3.f, TwitchHold = 0.f, LifeTime = 0.f, SearchTimer = 0.f;
+	TWeakObjectPtr<const AActor> Prey;
 
 	float OneShotElapsed = 0.f;
 	float OneShotLength = 0.f;

@@ -29,6 +29,7 @@
 #include "Movement/LEParkourComponent.h"
 #include "Player/LEBodycamComponent.h"
 #include "Player/LEVitalsComponent.h"
+#include "Player/LEFlashlightComponent.h"
 #include "Weapon/LEPistolComponent.h"
 #include "Perception/AISense_Hearing.h"
 #include "Perception/AISense_Sight.h"
@@ -305,6 +306,7 @@ ALECharacter::ALECharacter(const FObjectInitializer& ObjectInitializer)
 	Parkour = CreateDefaultSubobject<ULEParkourComponent>(TEXT("Parkour"));
 	Vitals = CreateDefaultSubobject<ULEVitalsComponent>(TEXT("Vitals"));
 	Pistol = CreateDefaultSubobject<ULEPistolComponent>(TEXT("Pistol"));
+	Flashlight = CreateDefaultSubobject<ULEFlashlightComponent>(TEXT("Flashlight"));
 
 	// Players are the only sight targets of the zombies (DefaultEngine.ini turns off automatic registration of every
 	// pawn, so zombies do not run sight queries against each other).
@@ -755,6 +757,11 @@ void ALECharacter::DebugPressInput(FName Action, float HoldTime)
 		HandleHolster();
 		return;
 	}
+	else if (Action == TEXT("Flashlight"))
+	{
+		HandleFlashlight();
+		return;
+	}
 	else
 	{
 		UE_LOG(LogLastExitGame, Warning, TEXT("le.Test.Press: unknown action %s (Jump, Sprint, Crouch)."), *Action.ToString());
@@ -830,6 +837,7 @@ void ALECharacter::EnsureDefaultInput()
 	if (!FireAction)   { FireAction = LEInput::MakeAction(this, TEXT("IA_LE_Fire"), EInputActionValueType::Boolean); }
 	if (!AimAction)    { AimAction = LEInput::MakeAction(this, TEXT("IA_LE_Aim"), EInputActionValueType::Boolean); }
 	if (!ReloadAction) { ReloadAction = LEInput::MakeAction(this, TEXT("IA_LE_Reload"), EInputActionValueType::Boolean); }
+	if (!FlashlightAction) { FlashlightAction = LEInput::MakeAction(this, TEXT("IA_LE_Flashlight"), EInputActionValueType::Boolean); }
 	if (!HolsterAction) { HolsterAction = LEInput::MakeAction(this, TEXT("IA_LE_Holster"), EInputActionValueType::Boolean); }
 
 	if (!MappingContext)
@@ -875,6 +883,8 @@ void ALECharacter::EnsureDefaultInput()
 		Context->MapKey(AimAction, EKeys::Gamepad_LeftTrigger);
 		Context->MapKey(ReloadAction, EKeys::R);
 		Context->MapKey(ReloadAction, EKeys::Gamepad_RightShoulder);
+		Context->MapKey(FlashlightAction, EKeys::F);
+		Context->MapKey(FlashlightAction, EKeys::Gamepad_RightThumbstick);
 		Context->MapKey(HolsterAction, EKeys::H);
 		Context->MapKey(HolsterAction, EKeys::Gamepad_FaceButton_Top);
 
@@ -991,6 +1001,7 @@ void ALECharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompone
 	Input->BindAction(AimAction, ETriggerEvent::Started, this, &ALECharacter::HandleAimPressed);
 	Input->BindAction(AimAction, ETriggerEvent::Completed, this, &ALECharacter::HandleAimReleased);
 	Input->BindAction(ReloadAction, ETriggerEvent::Started, this, &ALECharacter::HandleReload);
+	Input->BindAction(FlashlightAction, ETriggerEvent::Started, this, &ALECharacter::HandleFlashlight);
 	Input->BindAction(HolsterAction, ETriggerEvent::Started, this, &ALECharacter::HandleHolster);
 	if (InteractAction)
 	{
@@ -1478,6 +1489,14 @@ void ALECharacter::HandleReload()
 	if (Pistol)
 	{
 		Pistol->PressReload();
+	}
+}
+
+void ALECharacter::HandleFlashlight()
+{
+	if (Flashlight)
+	{
+		Flashlight->Toggle();
 	}
 }
 

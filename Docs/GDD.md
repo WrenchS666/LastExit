@@ -56,20 +56,15 @@ The first squad on board wins. **Movement and route choice matter more than kill
 ## 6. Zombies **[Planned — Phase 5]** — see `AI_Design.md`.
 ## 7. AI companion **[Planned — Phase 3/4]** — see `AI_Design.md`.
 
-## 8. Map — `L_City_Graybox` **[Implemented as graybox]**
-5 × 5 city blocks (52 m pitch, 14 m streets) ≈ 300 m across:
-* **Centre plaza**: helipad + extraction zone, ring of barricades, burnt bus, overwatch platform.
-* **Shop row** around the plaza: two-storey shops with broken low-sill shop fronts (vault in/out).
-* **Apartments**: 3–4 storeys, enterable, window openings on every floor (vault-through), stair ramps per floor,
-  roof hatches, exterior fire escapes (200 cm mantle chain), alley plank bridges between roofs.
-* **Industrial (NE)**: warehouse with loading doors, mezzanine, crate stack through a skylight to the roof;
-  container yard with crate steps and climbable stacked containers; climbable loading dock.
-* **Outskirts (corners)**: low buildings, tall fences (`NoParkour`) — team spawns are on the outer ring roads.
-* **Risky shortcuts**: narrow beams across streets between 4-storey roofs.
-* Streets: abandoned cars (mantle), barricades (vault), dumpsters (mantle).
-
-Routes: **ground** (streets, exposed), **indoor** (apartments/shops, slower, safer), **rooftop** (fastest, needs
-parkour), **shortcuts** (beams, window drops — fast but punishing).
+## 8. Map — `L_OldQuarter` **[Implemented]** — details in `OldQuarter.md`
+An old harbour quarter at night in a storm, 310 × 310 m. Four equal quarters turn around a walled hospital in the centre.
+* **Teams**: four, one per corner; every team has the same streets, distances and choices.
+* **Streets**: 4–6 m wide, 3–4 storeys high, cobbles, courtyards, vaulted passages, scaffolds and plank bridges to the roofs.
+* **Objective**: start 3 of the 4 generators (clock tower, factory, hamam, bazaar). Cranking takes 12 s and is heard 60 m away.
+* **Then** the two steel gates of the hospital open. No stair goes all the way up: stairs, scaffold ladders, lift shaft, beams
+  over a collapsed floor, crates through a ceiling, outside ladder, roof.
+* **Extraction**: helipad on the roof (30 m up), 45 s hold, all living teammates.
+* **Dark**: torch on F; everybody sees it.
 
 ## 9. Environment art plan **[Planned]**
 The graybox uses Epic's LevelPrototyping materials. Final art will use real asset packs (see

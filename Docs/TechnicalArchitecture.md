@@ -23,7 +23,8 @@ Source/LastExit/
 Source/LastExitEditor/  LEGraphTools (implement a Blueprint interface with variables, compile, PIE settings)
   Match/     LEExtractionZone
   UI/        LEHUD (canvas, asset-free)
-Tools/build_graybox.py        editor-Python city level + lens material generator
+Tools/oldquarter/             main map: textures, Blender kit, city plan, Unreal builder
+Tools/build_graybox.py        retired graybox city; still makes the lens material
 Tools/build_movement_gym.py   editor-Python movement test map
 Tools/setup_parkour_animation.py  editor-Python: compatible skeletons, root-motion settings, AM_LE_* montages, report
 Tools/build_postapo_city.py   editor-Python: L_City_PostApo, triplanar materials, pack collision fixes (Environment.md)
@@ -74,7 +75,7 @@ WASD move · Mouse look · Space jump / vault / mantle · Left Shift sprint · L
 Epic template content copied from the engine's template resources (licensed for use in Unreal Engine projects):
 `/Game/Characters/Mannequins` (body mesh, `ABP_Unarmed`, locomotion anims) and `/Game/LevelPrototyping`
 (grid materials). Traversal, slide and landing animations: 42 assets migrated from Epic's Game Animation Sample
-(see ThirdPartyAssets.md); project montages in `/Game/LastExit/Animation/Montages`. Generated: `/Game/LastExit/Maps/L_City_Graybox`, `/Game/LastExit/Maps/L_MovementGym`,
+(see ThirdPartyAssets.md); project montages in `/Game/LastExit/Animation/Montages`. Generated: `/Game/LastExit/Maps/L_OldQuarter`, `/Game/LastExit/Maps/L_MovementGym`,
 `/Game/LastExit/PostProcess/M_BodycamLens`.
 
 ## Build notes

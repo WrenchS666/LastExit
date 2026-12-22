@@ -341,7 +341,11 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 		const FVector Desired = ActorTransform.TransformPosition(CameraLocation);
 		FHitResult Hit;
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(LEBodycamClip), false, Character);
-		if (GetWorld()->SweepSingleByChannel(Hit, SafeOrigin, Desired, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(CameraCollisionRadius), Params))
+		// Walls only: a zombie at arm's length must not push the lens back into the player's own chest.
+		FCollisionResponseParams WallsOnly(ECR_Block);
+		WallsOnly.CollisionResponse.SetResponse(ECC_Pawn, ECR_Ignore);
+		if (GetWorld()->SweepSingleByChannel(Hit, SafeOrigin, Desired, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(CameraCollisionRadius), Params, WallsOnly)
+			&& !Hit.bStartPenetrating) // the body is crossing an edge: no free point to pull the lens back to
 		{
 			CameraLocation = ActorTransform.InverseTransformPosition(Hit.Location);
 		}

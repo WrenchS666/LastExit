@@ -14,6 +14,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/PackageName.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/LECharacter.h"
 #include "Movement/LECharacterMovementComponent.h"
@@ -41,7 +42,9 @@ namespace
 	T* LoadOptional(const TSoftObjectPtr<T>& Ref)
 	{
 		static TSet<FSoftObjectPath> Missing;
-		if (Ref.IsNull() || Missing.Contains(Ref.ToSoftObjectPath()))
+		if (Ref.IsNull() || (Missing.Contains(Ref.ToSoftObjectPath())
+			// In the editor it may have been imported since (a play session before the import must not hide it until a restart).
+			&& !(GIsEditor && FPackageName::DoesPackageExist(Ref.ToSoftObjectPath().GetLongPackageName()))))
 		{
 			return nullptr;
 		}
@@ -162,6 +165,10 @@ ALEZombieCharacter::ALEZombieCharacter(const FObjectInitializer& ObjectInitializ
 
 	const FString Root(ZombieRoot);
 	ZombieMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(Root + TEXT("/SK_Warzombie.SK_Warzombie")));
+	for (const TCHAR* Name : { TEXT("SK_Z_Civil"), TEXT("SK_Z_Bare"), TEXT("SK_Z_Patient"), TEXT("SK_Z_Worker") })
+	{
+		ZombieMeshes.Add(TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(FString::Printf(TEXT("/Game/LastExit/Characters/Zombies/Own/%s.%s"), Name, Name))));
+	}
 	IdleAnim = ZombieAnim(TEXT("A_Zombie_Idle"));
 	for (const TCHAR* Name : { TEXT("A_Zombie_Idle"), TEXT("A_ZP_Idle_A"), TEXT("A_ZP_Idle_B"), TEXT("A_ZP_Idle_C"), TEXT("A_ZP_Idle_D"), TEXT("A_ZP_Scratch_Idle") })
 	{
@@ -288,7 +295,17 @@ float ALEZombieCharacter::GetPlayLength(const TSoftObjectPtr<UAnimSequenceBase>&
 void ALEZombieCharacter::SetupVisuals()
 {
 	USkeletalMeshComponent* Body = GetMesh();
-	if (USkeletalMesh* ZombieAsset = ZombieMesh.LoadSynchronous())
+	USkeletalMesh* ZombieAsset = nullptr;
+	for (const TSoftObjectPtr<USkeletalMesh>& Own : ZombieMeshes)
+	{
+		USkeletalMesh* Loaded = LoadOptional(Own); // all of them now: no hitch when the first of each kind appears
+		ZombieAsset = ZombieAsset ? ZombieAsset : Loaded;
+	}
+	if (!ZombieAsset)
+	{
+		ZombieAsset = ZombieMesh.LoadSynchronous();
+	}
+	if (ZombieAsset)
 	{
 		Body->SetSkeletalMeshAsset(ZombieAsset);
 	}
@@ -319,6 +336,26 @@ void ALEZombieCharacter::ApplyVariant()
 	FRandomStream Rng(VariantSeed * 7919 + 13);
 	const float Scale = Rng.FRandRange(0.84f, 0.97f);
 	GetMesh()->SetRelativeScale3D(FVector(Scale));
+	// Which body, and how dirty and faded it is.
+	FRandomStream Look(VariantSeed * 104729 + 7);
+	TArray<USkeletalMesh*> Bodies;
+	for (const TSoftObjectPtr<USkeletalMesh>& Own : ZombieMeshes)
+	{
+		if (USkeletalMesh* Loaded = LoadOptional(Own)) { Bodies.Add(Loaded); }
+	}
+	if (Bodies.Num() > 0)
+	{
+		USkeletalMesh* Picked = Bodies[Look.RandRange(0, Bodies.Num() - 1)];
+		if (GetMesh()->GetSkeletalMeshAsset() != Picked)
+		{
+			GetMesh()->SetSkeletalMeshAsset(Picked);
+		}
+	}
+	const float Fade = Look.FRandRange(0.36f, 0.66f);
+	GetMesh()->SetCustomPrimitiveDataFloat(0, Look.FRandRange(0.5f, 0.8f)); // skin
+	GetMesh()->SetCustomPrimitiveDataFloat(1, Fade * Look.FRandRange(0.88f, 1.08f)); // cloth, red green blue
+	GetMesh()->SetCustomPrimitiveDataFloat(2, Fade * Look.FRandRange(0.9f, 1.05f));
+	GetMesh()->SetCustomPrimitiveDataFloat(3, Fade * Look.FRandRange(0.85f, 1.1f));
 	const float SpeedPick = Rng.FRand();
 	const bool bRunner = ZombieType == ELEZombieType::Runner;
 	const FVector2D Wander = bRunner ? RunnerWanderSpeed : WalkerWanderSpeed;
@@ -356,7 +393,14 @@ void ALEZombieCharacter::ApplyVariant()
 	Anim->RunAnimSpeed = RunAnimSpeed;
 	Anim->TurnSequence = LoadOptional(TurnAnim);
 	Anim->TurnAnimYawRate = TurnAnimYawRate;
+	Anim->SetPersonality(Look, FMath::Max(WanderSpeed * 1.35f, 60.f));
 	ApplyIdleVariant();
+	if (GetNetMode() != NM_DedicatedServer && GetMesh()->GetSkeletalMeshAsset())
+	{
+		// The first picture shows it standing, not the reference pose with its arms spread.
+		GetMesh()->TickAnimation(0.f, false);
+		GetMesh()->RefreshBoneTransforms();
+	}
 }
 
 void ALEZombieCharacter::OnRep_VariantSeed()
@@ -402,6 +446,10 @@ void ALEZombieCharacter::ApplyIdleVariant()
 			if (UAnimSequenceBase* Seq = LoadOptional(Idle)) { Idles.Add(Seq); }
 		}
 		Sequence = Idles.Num() > 0 ? Idles[(VariantSeed * 31 + 7) % Idles.Num()] : LoadOptional(IdleAnim);
+	}
+	if (Anim->IdleSequence && Anim->IdleSequence != Sequence)
+	{
+		Anim->FadeFromCurrentPose(0.45f);
 	}
 	Anim->IdleSequence = Sequence;
 }

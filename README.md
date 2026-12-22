@@ -19,7 +19,7 @@ Movement beats firepower.
 | Zombie hit reactions: procedural directional flinch + Mixamo directional / heavy clips, stagger, replicated state | implemented, tested on a 2-player listen server |
 | Teams (4 × 3, configurable), team spawns, teammate HUD, team messages | implemented |
 | Match phases + helicopter extraction + victory | implemented (graybox helicopter) |
-| Graybox city + movement gym generators | implemented (`Tools/build_graybox.py`, `Tools/build_movement_gym.py`) |
+| Main map `L_OldQuarter` (4 teams, night storm) + movement gym generators | implemented (`Tools/oldquarter/`, `Tools/build_movement_gym.py`) |
 | Post-apocalyptic parkour city `L_City_PostApo` (400 m, World Partition, Nanite, furnished interiors) | implemented (`Tools/build_postapo_city.py`); scripted 2-player interior test (`Tools/run_interior_net_test.py`); standalone ≈150 fps at 720p (`Tools/run_perf_test.py`) |
 | Pistol, revive, AI companion | not started — see `Docs/DevelopmentRoadmap.md` |
 
@@ -30,12 +30,12 @@ Movement beats firepower.
 ## Open and run
 1. Right-click `LastExit.uproject` → **Generate Visual Studio project files** (optional, for coding).
 2. Double-click `LastExit.uproject`. When asked to rebuild the missing `LastExit` module, click **Yes**.
-3. First time only — build the map: **Window ▸ Output Log**, switch the input box from *Cmd* to *Python* (or keep *Cmd*)
+3. Only to regenerate the map (it is in the repository): **Window ▸ Output Log**, switch the input box from *Cmd* to *Python* (or keep *Cmd*)
    and run:
-   `py "<path-to-project>/Tools/build_graybox.py"`
-   This creates `/Game/LastExit/Maps/L_City_Graybox` and the bodycam lens material (both are already in the
+   `py "<path-to-project>/Tools/oldquarter/build_map.py"`
+   This rebuilds `/Game/LastExit/Maps/L_OldQuarter` from `SourceArt/Generated/OldQuarter` (see `Docs/OldQuarter.md`; all already in the
    repository; re-run only to regenerate). `Tools/build_movement_gym.py` builds the `L_MovementGym` test map.
-4. Open `L_City_Graybox`, then **Play**. For multiplayer: Play ▸ *Number of Players* = 2, *Net Mode* = *Play As Listen Server*.
+4. Open `L_OldQuarter`, then **Play**. For multiplayer: Play ▸ *Number of Players* = 2, *Net Mode* = *Play As Listen Server*.
 5. Parkour test map: `L_MovementGym` (one lane per team: barricade, car, block, climbable wall, window, blocked wall).
 6. Post-apocalyptic city: `L_City_PostApo` (400 × 400 m, World Partition, needs the JustBStudios pack in
    `Content/JustBStudios`). Rebuild with `py "<path-to-project>/Tools/build_postapo_city.py"`; see Docs/Environment.md.

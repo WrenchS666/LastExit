@@ -89,3 +89,9 @@ moved to `ULEVitalsComponent`.
 - **Corrections during a traversal:** replayed moves of a traversal stay a traversal, and nobody is left flying without one
   (`EndStrayFlying`).
 - Test: `Tools/run_hands_flow_test.py` (slow motion while capturing) -> `Saved/LE_HandsFlow.txt`, `Saved/HandShots`.
+
+## Traversal start and ladders (22 Dec 2026)
+
+* The sample's clips begin with a run-up. `TryTraversal` starts them where the way left in the clip equals the way left to the ledge
+  (`LETraversalWarping::ComputeStartTime`). Started from the first frame, the body ran on through the wall and was pulled back.
+* Ladder top: `PhysLadder` moves up over the edge and forward (`LadderTopSpeed`), no teleport.

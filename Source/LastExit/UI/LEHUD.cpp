@@ -8,6 +8,7 @@
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
 #include "Match/LEExtractionZone.h"
+#include "World/LEPowerStation.h"
 #include "Movement/LECharacterMovementComponent.h"
 #include "Player/LECharacter.h"
 #include "Player/LEVitalsComponent.h"
@@ -81,7 +82,13 @@ void ALEHUD::DrawHUD()
 	if (GS)
 	{
 		FString Banner = PhaseToText(GS->GetMatchPhase());
-		const float Remaining = GS->GetPhaseTimeRemaining();
+		const bool bNeedsPower = GS->GetMatchPhase() == ELEMatchPhase::InProgress && !GS->HasPower();
+		if (GS->GetMatchPhase() == ELEMatchPhase::InProgress && GS->GetPowerRequired() > 0)
+		{
+			Banner = bNeedsPower ? FString::Printf(TEXT("START THE GENERATORS  %d / %d"), GS->GetPowerRunning(), GS->GetPowerRequired())
+				: TEXT("THE HOSPITAL GATES ARE OPEN - CLIMB TO THE ROOF");
+		}
+		const float Remaining = bNeedsPower ? -1.f : GS->GetPhaseTimeRemaining();
 		if (Remaining >= 0.f && GS->GetMatchPhase() != ELEMatchPhase::Completed)
 		{
 			Banner += FString::Printf(TEXT("  %d:%02d"), FMath::FloorToInt(Remaining / 60.f), FMath::FloorToInt(Remaining) % 60);
@@ -149,6 +156,22 @@ void ALEHUD::DrawHUD()
 				DrawWorldMarker(It->GetActorLocation() + FVector(0.f, 0.f, 110.f), FString::Printf(TEXT("v AI %.0fm"), Meters), FLinearColor(0.6f, 1.f, 0.7f));
 			}
 			break;
+		}
+	}
+
+	// ---- Generators ----
+	if (GS && !GS->HasPower())
+	{
+		for (TActorIterator<ALEPowerStation> It(GetWorld()); It; ++It)
+		{
+			if (It->GetPowerState() == ELEPowerState::On || !PlayerOwner->GetPawn())
+			{
+				continue;
+			}
+			const bool bStarting = It->GetPowerState() == ELEPowerState::Starting;
+			const float Meters = FVector::Dist(PlayerOwner->GetPawn()->GetActorLocation(), It->GetActorLocation()) / 100.f;
+			DrawWorldMarker(It->GetActorLocation() + FVector(0.f, 0.f, 150.f), Meters < 4.f && !bStarting ? FString(TEXT("[ E  START ]"))
+				: FString::Printf(TEXT("[ GENERATOR %.0fm%s ]"), Meters, bStarting ? TEXT(" - STARTING") : TEXT("")), FLinearColor(1.f, 0.75f, 0.25f));
 		}
 	}
 

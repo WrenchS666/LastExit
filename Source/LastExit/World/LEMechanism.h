@@ -130,7 +130,7 @@ public:
 
 	/** Server: presses the button. */
 	UFUNCTION(BlueprintCallable, Category = "LastExit|Button")
-	bool Press(AActor* PressedBy);
+	virtual bool Press(AActor* PressedBy);
 
 	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;

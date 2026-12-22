@@ -946,6 +946,15 @@ bool ULEParkourComponent::TryTraversal(bool bAutomatic)
 		return false;
 	}
 
+	// The clips begin with a run-up. Start where the way left in the clip is the way left to the obstacle: from its first
+	// frame the body would run on through the wall and be pulled back onto the ledge by the warp.
+	if (const FLEWarpWindow* Window = LETraversalWarping::FindWindow(Choice.Montage, FrontLedgeName))
+	{
+		const FVector Into = -FVector(Data.FrontLedgeNormal.X, Data.FrontLedgeNormal.Y, 0.f).GetSafeNormal();
+		const float Fits = LETraversalWarping::ComputeStartTime(*OwnerCharacter, Choice.Montage, *Window, FTransform(Into.ToOrientationQuat(), Data.FrontLedgeLocation));
+		Choice.StartTime = FMath::Clamp(FMath::Max(Choice.StartTime, Fits), 0.f, Choice.Montage->GetPlayLength() * 0.6f);
+	}
+
 	float ClientStamp = -1.f;
 	if (!OwnerCharacter->HasAuthority() && Movement)
 	{

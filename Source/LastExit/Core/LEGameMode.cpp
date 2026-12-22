@@ -230,7 +230,8 @@ void ALEGameMode::UpdateMatch()
 		break;
 
 	case ELEMatchPhase::InProgress:
-		if (bTimeUp || ExtractionUnlockDelay <= 0.f)
+		// Levels with generators also need the power back.
+		if ((bTimeUp || ExtractionUnlockDelay <= 0.f) && GetLEGameState() && GetLEGameState()->HasPower())
 		{
 			SetPhase(ELEMatchPhase::ExtractionAvailable, 0.f);
 		}

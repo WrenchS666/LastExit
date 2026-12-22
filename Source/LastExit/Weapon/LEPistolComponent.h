@@ -52,6 +52,7 @@ struct FLEHandContact
 	// Ladder: the hand travels from one rung to the next.
 	int32 Rung = INDEX_NONE;
 	FVector From = FVector::ZeroVector;
+	FQuat FromTurn = FQuat::Identity;
 	float Travel = 1.f;
 };
 
@@ -109,9 +110,13 @@ public:
 	float EmptyReloadTime = 2.15f;
 
 	// ---------- Handling ----------
-	/** Weapon origin (web of the hand) relative to the eye: forward, right, up (cm). */
+	/** Weapon origin (web of the hand) relative to the eye: forward, right, up (cm). Held in the right hand alone. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Handling")
-	FVector HipOffset = FVector(28.f, 2.f, -10.5f);
+	FVector HipOffset = FVector(34.f, 12.f, -14.5f);
+
+	/** How the gun lies in one hand: a little on its side, the barrel towards the middle of the view. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Handling")
+	FRotator HipTurn = FRotator(0.8f, -1.2f, -7.f);
 
 	/** Same when aiming: the sights (4.7 cm above the origin) on the line of sight. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Handling")
@@ -166,6 +171,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "LastExit|Pistol") float GetWallBlock() const { return WallTilt; }
 	UFUNCTION(BlueprintPure, Category = "LastExit|Pistol") FVector GetMuzzleLocation() const;
 	UFUNCTION(BlueprintPure, Category = "LastExit|Pistol") FVector GetBarrelDirection() const;
+	/** 0 in one hand, 1 in both (aiming, reloading). */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Pistol") float GetSupportAlpha() const { return Support; }
+	/** Lens of the light under the barrel (X = beam); false while the gun is put away. */
+	bool GetLamp(FTransform& Out) const;
+	void SetLampGlow(float Glow);
 	UFUNCTION(BlueprintPure, Category = "LastExit|Pistol") int32 GetShotsAccepted() const { return ShotsAccepted; }
 	UFUNCTION(BlueprintPure, Category = "LastExit|Pistol") int32 GetShotsRejected() const { return ShotsRejected; }
 	/** Text for tests: where the gun, the camera and the hands are. */
@@ -222,6 +232,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UStaticMesh> TriggerMesh;
 	UPROPERTY(Transient) TObjectPtr<UStaticMesh> MagazineMesh;
 	UPROPERTY(Transient) TObjectPtr<UStaticMesh> CasingMesh;
+	UPROPERTY(Transient) TObjectPtr<UStaticMesh> LampMesh;
 	UPROPERTY(Transient) TObjectPtr<UStaticMesh> PlaneMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> FlashMaterial;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> HoleMaterial;
@@ -241,6 +252,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Slide;
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Trigger;
 	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Magazine;
+	UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Lamp;
+	UPROPERTY(Transient) TObjectPtr<class UMaterialInstanceDynamic> LensMID;
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> FlashPlanes;
 	UPROPERTY(Transient) TObjectPtr<UPointLightComponent> FlashLight;
 
@@ -265,6 +278,8 @@ private:
 	// ---------- Simulation ----------
 	float Ready = 0.f;
 	float Aim = 0.f;
+	float Support = 0.f;        // the left hand on the gun
+	float LampGlow = -1.f;
 	float WallPush = 0.f;
 	float WallTilt = 0.f;
 	FVector2D ViewLag = FVector2D::ZeroVector; // yaw, pitch of the camera relative to the aim
@@ -293,7 +308,10 @@ private:
 	FVector LedgePoint[2];
 	bool bLedgePoint[2] = { false, false };
 	int32 LedgeSerial = -1;
-	float VaultCarry = 0.f;     // the gun is held up and close while the left hand is on the obstacle
+	FLEHandContact FootContacts[2];
+	float ClimbWeight = 0.f;    // body upright on a ladder, feet on its rungs
+	FVector ClimbInward = FVector::ForwardVector;
+	TWeakObjectPtr<class ALELadder> ClimbedLadder;
 	FName ArmBones[2][3];       // upper arm, forearm, hand
 };
 

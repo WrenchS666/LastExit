@@ -24,7 +24,7 @@ import random
 
 import unreal
 
-MAP_PATH = "/Game/LastExit/Maps/L_City_Graybox"
+MAP_PATH = "/Game/LastExit/Maps/L_City_Graybox"  # retired: the game plays on L_OldQuarter (Tools/oldquarter); only the lens material is still used
 LENS_DIR = "/Game/LastExit/PostProcess"
 LENS_NAME = "M_BodycamLens"
 GEN_TAG = "LE_Generated"

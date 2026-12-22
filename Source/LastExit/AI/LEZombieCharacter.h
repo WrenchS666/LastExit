@@ -327,6 +327,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
 	TSoftObjectPtr<USkeletalMesh> ZombieMesh;
 
+	/** Our own zombies (Tools/zombie); each zombie is one of them, by its VariantSeed. ZombieMesh stands in when they are missing. */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
+	TArray<TSoftObjectPtr<USkeletalMesh>> ZombieMeshes;
+
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
 	TSoftObjectPtr<UAnimSequenceBase> IdleAnim;
 

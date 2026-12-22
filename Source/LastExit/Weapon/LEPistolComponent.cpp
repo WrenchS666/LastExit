@@ -38,6 +38,7 @@ namespace LEPistol
 	// Weapon space (cm): see Tools/blender/build_pistol.py.
 	const FVector Muzzle(16.7, 0.0, 2.55);
 	const FVector EjectionPort(7.0, 1.3, 3.4);
+	const FVector Lamp(17.0, 0.0, -2.72); // just in front of the lens (Tools/blender/build_pistol_light.py)
 	const FVector TriggerPin(5.05, 0.0, -0.02);
 	const FVector MagazineAxis(-0.2852, 0.0, -0.9585);
 	constexpr float SlideTravel = 4.2f;
@@ -115,7 +116,7 @@ void ULEPistolComponent::BeginPlay()
 void ULEPistolComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
 	for (USceneComponent* Part : { static_cast<USceneComponent*>(Magazine.Get()), static_cast<USceneComponent*>(Trigger.Get()), static_cast<USceneComponent*>(Slide.Get()),
-		static_cast<USceneComponent*>(FlashLight.Get()), static_cast<USceneComponent*>(Frame.Get()) })
+		static_cast<USceneComponent*>(FlashLight.Get()), static_cast<USceneComponent*>(Lamp.Get()), static_cast<USceneComponent*>(Frame.Get()) })
 	{
 		if (Part)
 		{
@@ -133,6 +134,7 @@ void ULEPistolComponent::LoadAssets()
 	TriggerMesh = Load<UStaticMesh>(TEXT("SM_Pistol_Trigger"));
 	MagazineMesh = Load<UStaticMesh>(TEXT("SM_Pistol_Magazine"));
 	CasingMesh = Load<UStaticMesh>(TEXT("SM_Pistol_Casing"));
+	LampMesh = Load<UStaticMesh>(TEXT("SM_Pistol_Light"));
 	PlaneMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
 	FlashMaterial = Load<UMaterialInterface>(TEXT("M_LE_MuzzleFlash"));
 	HoleMaterial = Load<UMaterialInterface>(TEXT("M_LE_BulletHole"));
@@ -199,6 +201,11 @@ void ULEPistolComponent::CreateParts()
 	Trigger = Make(TEXT("PistolTrigger"), TriggerMesh, Frame, NAME_None);
 	Trigger->SetRelativeLocation(LEPistol::TriggerPin);
 	Magazine = Make(TEXT("PistolMagazine"), MagazineMesh, Frame, NAME_None);
+	if (LampMesh)
+	{
+		Lamp = Make(TEXT("PistolLamp"), LampMesh, Frame, NAME_None);
+		LensMID = Lamp->CreateDynamicMaterialInstance(2);
+	}
 
 	// Muzzle flash: a short star of additive planes and a light.
 	if (FlashMaterial && PlaneMesh)
@@ -308,6 +315,25 @@ FVector ULEPistolComponent::GetMuzzleLocation() const
 FVector ULEPistolComponent::GetBarrelDirection() const
 {
 	return Frame ? Frame->GetForwardVector() : FVector::ForwardVector;
+}
+
+bool ULEPistolComponent::GetLamp(FTransform& Out) const
+{
+	if (!Frame || !Lamp || !Frame->IsVisible())
+	{
+		return false;
+	}
+	Out = FTransform(Frame->GetComponentQuat(), Frame->GetComponentTransform().TransformPosition(LEPistol::Lamp));
+	return true;
+}
+
+void ULEPistolComponent::SetLampGlow(float Glow)
+{
+	if (LensMID && !FMath::IsNearlyEqual(Glow, LampGlow, 0.01f))
+	{
+		LampGlow = Glow;
+		LensMID->SetScalarParameterValue(TEXT("Glow"), Glow);
+	}
 }
 
 FLEPistolShot ULEPistolComponent::TraceShot(const FVector& Muzzle, const FVector& Direction) const
@@ -519,7 +545,7 @@ void ULEPistolComponent::PlayShot(const FLEPistolShot& Shot, bool bOwner)
 	const FTransform Gun = Frame->GetComponentTransform();
 
 	// Recoil: the gun jumps on its springs; the climb stays until the player pulls it back down.
-	const float Steady = FMath::Lerp(1.f, 0.72f, Aim) * (Character->bIsCrouched ? 0.8f : 1.f);
+	const float Steady = FMath::Lerp(1.25f, 0.72f, Support) * (Character->bIsCrouched ? 0.8f : 1.f); // one hand holds it less well
 	Rotation.Velocity += FVector(FMath::FRandRange(-90.f, 90.f), Recoil.X * FMath::FRandRange(0.85f, 1.15f), FMath::FRandRange(-55.f, 55.f)) * Steady;
 	Position.Velocity += FVector(-Recoil.Y * FMath::FRandRange(0.9f, 1.1f), FMath::FRandRange(-9.f, 9.f), Recoil.Y * 0.18f) * Steady;
 	if (bOwner)
@@ -874,13 +900,13 @@ void ULEPistolComponent::UpdateContacts(float Dt)
 	ELETraversalType Type = ELETraversalType::None;
 	int32 Serial = 0;
 	const bool bGunInHand = bDrawn && bHasRig && !Character->IsCompanion();
-	bool bVault = false;
+	float WantClimb = 0.f;
 	if (Parkour && !Character->IsKnockedDown() && Parkour->GetActiveLedge(Ledge, Normal, Type, Serial))
 	{
 		const FVector Into = -FVector(Normal.X, Normal.Y, 0.0).GetSafeNormal();
 		const FVector Right = FVector::CrossProduct(Up, Into);
-		// Low and middle vaults: the left hand carries the body over, the gun stays up. Everything higher takes both.
-		bVault = Type == ELETraversalType::LowVault || Type == ELETraversalType::Vault;
+		// Low and middle vaults: the left hand carries the body over, the gun hand swings with it. Everything higher takes both.
+		const bool bVault = Type == ELETraversalType::LowVault || Type == ELETraversalType::Vault;
 		if (Serial != LedgeSerial)
 		{
 			LedgeSerial = Serial;
@@ -913,19 +939,21 @@ void ULEPistolComponent::UpdateContacts(float Dt)
 	}
 	else if (Move->IsOnLadder())
 	{
-		if (const ALELadder* Ladder = ALELadder::FindLadderAt(World, Character->GetActorLocation(), Character->GetSimpleCollisionHalfHeight()))
+		// (Near its top the ladder can no longer be grabbed, but the climber is still on it.)
+		if (ALELadder* Found = ALELadder::FindLadderAt(World, Character->GetActorLocation(), Character->GetSimpleCollisionHalfHeight()))
+		{
+			ClimbedLadder = Found;
+		}
+		if (const ALELadder* Ladder = ClimbedLadder.Get())
 		{
 			const FTransform L = Ladder->GetActorTransform();
-			for (int32 s = 0; s < 2; ++s)
+			const FVector Inward = Ladder->GetInward();
+			const FVector Side = FVector::CrossProduct(Up, Inward);
+			const double Feet = L.InverseTransformPosition(Character->GetActorLocation()).Z - Character->GetSimpleCollisionHalfHeight();
+			const int32 Last = FMath::Max(1, FMath::CeilToInt(Ladder->Height / 30.f) - 1);
+			// Hands and feet go from rung to rung, each on every second one.
+			auto Step = [&](FLEHandContact& Contact, int32 Rung, const FVector& At, const FQuat& Facing, float Time, float Lift)
 			{
-				FLEHandContact& Contact = Contacts[s];
-				// Rungs every 30 cm; the hands take turns: one has the even rungs, the other the odd ones.
-				const double Shoulder = L.InverseTransformPosition(Body->GetBoneLocation(ArmBones[s][0])).Z;
-				const int32 Last = FMath::Max(1, FMath::CeilToInt(Ladder->Height / 30.f) - 1);
-				int32 Rung = FMath::FloorToInt((Shoulder + 28.0) / 30.0);
-				Rung -= (Rung + s) & 1;
-				Rung = FMath::Clamp(Rung, 1, Last);
-				const FVector At = L.TransformPosition(FVector(-4.0, s == 0 ? 15.0 : -15.0, Rung * 30.0));
 				if (Contact.Rung == INDEX_NONE)
 				{
 					Contact.Travel = 1.f;
@@ -933,16 +961,38 @@ void ULEPistolComponent::UpdateContacts(float Dt)
 				else if (Contact.Rung != Rung)
 				{
 					Contact.From = Contact.Surface.GetLocation();
+					Contact.FromTurn = Contact.Surface.GetRotation();
 					Contact.Travel = 0.f;
 				}
 				Contact.Rung = Rung;
-				Contact.Travel = FMath::Min(1.f, Contact.Travel + Dt / 0.14f);
+				Contact.Travel = FMath::Min(1.f, Contact.Travel + Dt / Time);
 				const float A = FMath::SmoothStep(0.f, 1.f, Contact.Travel);
-				const FVector Where = Contact.Travel >= 1.f ? At : FMath::Lerp(Contact.From, At, A) - Ladder->GetInward() * (7.0 * FMath::Sin(A * UE_PI));
-				Contact.Surface = FTransform(FRotationMatrix::MakeFromXZ(Ladder->GetInward(), Up).ToQuat(), Where);
-				Contact.Grip = ELEGrip::Rung;
+				const bool bThere = Contact.Travel >= 1.f;
+				Contact.Surface = FTransform(bThere ? Facing : FQuat::Slerp(Contact.FromTurn, Facing, A),
+					bThere ? At : FMath::Lerp(Contact.From, At, A) - Inward * (Lift * FMath::Sin(A * UE_PI)));
 				Contact.bWanted = true;
+			};
+			for (int32 s = 0; s < 2; ++s)
+			{
+				const double Shoulder = L.InverseTransformPosition(Body->GetBoneLocation(ArmBones[s][0])).Z;
+				int32 Rung = FMath::FloorToInt((Shoulder + 28.0) / 30.0);
+				Rung -= (Rung + s) & 1;
+				Rung = FMath::Clamp(Rung, 1, FMath::FloorToInt((Ladder->Height + 80.f) / 30.f));
+				// Above the last rung: round the rails, which stand 1 m above the roof.
+				const bool bRail = Rung > Last;
+				const double Out = s == 0 ? 1.0 : -1.0;
+				const FVector At = L.TransformPosition(FVector(-4.0, Out * (bRail ? Ladder->Width * 0.5 : 15.0), Rung * 30.0));
+				const FQuat Facing = bRail ? FRotationMatrix::MakeFromXZ(Inward, Side * Out).ToQuat() : FRotationMatrix::MakeFromXZ(Inward, Up).ToQuat();
+				Step(Contacts[s], Rung, At, Facing, 0.14f, 7.f);
+				Contacts[s].Grip = ELEGrip::Rung;
+
+				int32 Foot = FMath::FloorToInt((Feet + 42.0) / 30.0);
+				Foot -= (Foot + s + 1) & 1;
+				Foot = FMath::Clamp(Foot, 0, Last);
+				Step(FootContacts[s], Foot, L.TransformPosition(FVector(-17.0, Out * 11.0, Foot * 30.0 + 11.0)), FQuat::Identity, 0.16f, 9.f);
 			}
+			ClimbInward = Inward;
+			WantClimb = Feet < Ladder->Height - 6.f ? 1.f : 0.f;
 		}
 	}
 	else if (Move->IsSliding() && !IsReloading() && !(Character->IsLocallyControlled() ? WantsGunUp() : bAiming))
@@ -967,6 +1017,7 @@ void ULEPistolComponent::UpdateContacts(float Dt)
 		if (!Move->IsOnLadder())
 		{
 			Contact.Rung = INDEX_NONE;
+			FootContacts[s].Rung = INDEX_NONE;
 		}
 		float Want = 0.f;
 		if (Contact.bWanted)
@@ -977,9 +1028,13 @@ void ULEPistolComponent::UpdateContacts(float Dt)
 			const float Arm = static_cast<float>(FVector::Dist(Shoulder, Elbow) + FVector::Dist(Elbow, Body->GetBoneLocation(ArmBones[s][2]))) + 12.f;
 			const FVector To = Contact.Surface.GetLocation() - Shoulder;
 			Want = 1.f - FMath::SmoothStep(0.98f * Arm, 1.25f * Arm, static_cast<float>(To.Size()));
+			const float Ahead = static_cast<float>(FVector::DotProduct(To, Contact.Surface.GetUnitAxis(EAxis::X)));
+			if (Contact.Grip == ELEGrip::Rung)
+			{
+				Want *= FMath::SmoothStep(-16.f, 4.f, Ahead);
+			}
 			if (Contact.Grip == ELEGrip::Flat && !Move->IsSliding())
 			{
-				const float Ahead = static_cast<float>(FVector::DotProduct(To, Contact.Surface.GetUnitAxis(EAxis::X)));
 				Want *= FMath::SmoothStep(-34.f, -14.f, Ahead);
 				Contact.Hang = FMath::FInterpTo(Contact.Hang, FMath::Clamp((static_cast<float>(To.Z) + 12.f) / 34.f, 0.f, 1.f), Dt, 14.f);
 			}
@@ -990,7 +1045,7 @@ void ULEPistolComponent::UpdateContacts(float Dt)
 		}
 		Contact.Weight = LEPistol::Approach(Contact.Weight, Want, Want > Contact.Weight ? 9.f : 6.5f, Dt);
 	}
-	VaultCarry = LEPistol::Approach(VaultCarry, bVault && bGunInHand ? 1.f : 0.f, 7.f, Dt);
+	ClimbWeight = LEPistol::Approach(ClimbWeight, WantClimb, WantClimb > ClimbWeight ? 6.f : 5.f, Dt);
 }
 
 // ------------------------------------------------------------------------------------------------ handling
@@ -1049,11 +1104,10 @@ void ULEPistolComponent::UpdateHandling(float Dt)
 	const FVector Velocity = Character->GetVelocity();
 	const float Speed = static_cast<float>(Velocity.Size2D());
 
-	// Up in both hands, or carried by the running / climbing / falling body.
+	// Up in front, or carried by the running / climbing body.
 	const bool bRunning = bOwner ? Move->IsSprinting() : Speed > 600.f;
 	UpdateContacts(Dt);
-	const bool bCarried = VaultCarry > 0.f && Move->IsTraversing() && bDrawn && FrameMesh && !Character->IsIncapacitated();
-	const bool bUp = bCarried || (CanUseGun() && !(bRunning && !WantsGunUp() && !IsReloading()));
+	const bool bUp = CanUseGun() && !(bRunning && !WantsGunUp() && !IsReloading());
 	Ready = LEPistol::Approach(Ready, bUp ? 1.f : 0.f, bUp ? 6.5f : 5.f, Dt);
 	const bool bAimNow = bUp && !IsReloading() && (bOwner ? bAimHeld : bAiming);
 	Aim = LEPistol::Approach(Aim, bAimNow ? 1.f : 0.f, 6.5f, Dt);
@@ -1086,7 +1140,7 @@ void ULEPistolComponent::UpdateHandling(float Dt)
 	Rotation.Value = FVector(FMath::Clamp(Rotation.Value.X, -14.0, 14.0), FMath::Clamp(Rotation.Value.Y, -12.0, 18.0), FMath::Clamp(Rotation.Value.Z, -12.0, 12.0));
 
 	// Steps and breathing.
-	const float Steady = FMath::Lerp(1.f, 0.4f, Aim) * (Character->bIsCrouched ? 0.65f : 1.f);
+	const float Steady = FMath::Lerp(1.3f, 0.4f, Aim) * (Character->bIsCrouched ? 0.65f : 1.f);
 	const float Walk = Move->IsMovingOnGround() && !Move->IsSliding() ? FMath::Clamp(Speed / 550.f, 0.f, 1.3f) : 0.f;
 	StepPhase = FMath::Fmod(StepPhase + Dt * FMath::Lerp(1.5f, 2.5f, FMath::Min(1.f, Speed / 550.f)) * UE_TWO_PI * (Walk > 0.05f ? 1.f : 0.f), UE_TWO_PI * 100.f);
 	SwayTime += Dt;
@@ -1117,10 +1171,12 @@ void ULEPistolComponent::UpdateHandling(float Dt)
 	const float Rack = FMath::SmoothStep(0.f, 1.f, RackAlpha);
 	const FVector WorkPlace = FMath::Lerp(ReloadOffset, FVector(31.0, 2.5, -14.0), Rack);
 	const FVector WorkTurn = FMath::Lerp(FVector(ReloadTurn.Roll, ReloadTurn.Pitch, ReloadTurn.Yaw), FVector(12.0, 10.0, 6.0), Rack);
-	const float Carry = FMath::SmoothStep(0.f, 1.f, VaultCarry);
+	// In the right hand alone until it is aimed or worked on.
+	Support = FMath::Max(FMath::SmoothStep(0.f, 1.f, Aim), Busy);
+	const FVector OneHand = FVector(HipTurn.Roll, HipTurn.Pitch, HipTurn.Yaw) * (1.f - Support);
 
-	const FVector Place = FMath::Lerp(Offset, WorkPlace, Busy) + Position.Value + StepOffset + FVector(-WallPush, 0.0, 0.0) + FVector(-5.0, 3.0, 1.5) * Carry + FVector(-3.0, 0.0, -2.0) * WallTilt;
-	const FVector Turn = Rotation.Value + StepTurn + Breath + WorkTurn * Busy + FVector(14.0, 20.0, -8.0) * Carry + FVector(-10.0, 62.0, 0.0) * WallTilt;
+	const FVector Place = FMath::Lerp(Offset, WorkPlace, Busy) + Position.Value + StepOffset + FVector(-WallPush, 0.0, 0.0) + FVector(-3.0, 0.0, -2.0) * WallTilt;
+	const FVector Turn = Rotation.Value + StepTurn + Breath + OneHand + WorkTurn * Busy + FVector(-10.0, 62.0, 0.0) * WallTilt;
 	const FQuat Offsets = FRotator(Turn.Y, Turn.Z, Turn.X).Quaternion();
 	const FTransform Gun(AimQuat * Offsets, Eye + AimQuat.RotateVector(Place));
 
@@ -1159,22 +1215,32 @@ void ULEPistolComponent::UpdateHandling(float Dt)
 		Pose.RightArm = FMath::Lerp(Smooth, 1.f, OnRight);
 		Pose.RightFingers = bHolding ? 1.f : OnRight; // still holding it while running
 
-		// Left hand: on the gun, busy with the magazine, or on the world.
+		// Left hand: loose at the side, on the gun, busy with the magazine, or on the world.
+		const float LeftOnGun = Smooth * Support;
 		FTransform LeftTarget = LeftHandFrame * Gun;
 		FLEGripPose LeftGrip = FLEGripPose::Lerp(FLEGripPose::Get(LeftGripFrom, ELEHand::Left), FLEGripPose::Get(LeftGripTo, ELEHand::Left), LeftGripAlpha);
 		if (OnLeft > 0.f)
 		{
 			const FLEGripPose Surface = SurfaceGrip(Contacts[1], ELEHand::Left);
-			const FTransform From = Smooth > 0.01f ? LeftTarget : Contacts[1].Surface;
+			const FTransform From = LeftOnGun > 0.01f ? LeftTarget : Contacts[1].Surface;
 			LeftTarget.Blend(From, Contacts[1].Surface, OnLeft);
-			LeftGrip = Smooth > 0.01f ? FLEGripPose::Lerp(LeftGrip, Surface, OnLeft) : Surface;
+			LeftGrip = LeftOnGun > 0.01f ? FLEGripPose::Lerp(LeftGrip, Surface, OnLeft) : Surface;
 		}
 		Pose.LeftGrip = LeftGrip;
 		Pose.LeftWeapon = LeftTarget.GetRelativeTransform(ToBody);
-		Pose.LeftArm = FMath::Lerp(Smooth, 1.f, OnLeft);
+		Pose.LeftArm = FMath::Lerp(LeftOnGun, 1.f, OnLeft);
 		Pose.LeftFingers = Pose.LeftArm;
 		Pose.Trigger = FMath::Clamp(TriggerPull, 0.f, 1.f);
 		Pose.SpineAim = bOwner ? 0.f : 0.45f * Smooth * (1.f - OnRight);
+		Pose.Climb = ClimbWeight;
+		if (ClimbWeight > 0.f)
+		{
+			Pose.FootForward = ToBody.InverseTransformVectorNoScale(ClimbInward);
+			for (int32 i = 0; i < 2; ++i)
+			{
+				Pose.Foot[i] = ToBody.InverseTransformPosition(FootContacts[i].Surface.GetLocation());
+			}
+		}
 		Anim->WeaponPose = Pose;
 	}
 }
@@ -1193,6 +1259,10 @@ void ULEPistolComponent::UpdateParts(float Dt)
 		Frame->SetVisibility(bShow, false);
 		Slide->SetVisibility(bShow, false);
 		Trigger->SetVisibility(bShow, false);
+		if (Lamp)
+		{
+			Lamp->SetVisibility(bShow, false);
+		}
 	}
 	Magazine->SetVisibility(bShow && bMagazineVisible, false);
 
@@ -1285,8 +1355,8 @@ FString ULEPistolComponent::Describe() const
 	const FRotator Off = (Gun - View).GetNormalized();
 	const FVector Eye = Character->GetCamera()->GetComponentLocation();
 	const FVector InView = View.UnrotateVector(Frame->GetComponentLocation() - Eye);
-	return FString::Printf(TEXT("hands %.2f/%.2f hang %.2f ammo %d ready %.2f aim %.2f wall %.2f push %.1f gun-aim yaw %.1f pitch %.1f camera-aim yaw %.1f pitch %.1f gun in view (%.1f %.1f %.1f) reload %.2f slide %s"),
-		Contacts[0].Weight, Contacts[1].Weight, Contacts[1].Hang, Ammo, Ready, Aim, WallTilt, WallPush, Off.Yaw, Off.Pitch, ViewLag.X, ViewLag.Y, InView.X, InView.Y, InView.Z, ReloadTimeline, bSlideLocked ? TEXT("locked") : TEXT("closed"));
+	return FString::Printf(TEXT("hands %.2f/%.2f hang %.2f ammo %d ready %.2f aim %.2f support %.2f climb %.2f wall %.2f push %.1f gun-aim yaw %.1f pitch %.1f camera-aim yaw %.1f pitch %.1f gun in view (%.1f %.1f %.1f) reload %.2f slide %s"),
+		Contacts[0].Weight, Contacts[1].Weight, Contacts[1].Hang, Ammo, Ready, Aim, Support, ClimbWeight, WallTilt, WallPush, Off.Yaw, Off.Pitch, ViewLag.X, ViewLag.Y, InView.X, InView.Y, InView.Z, ReloadTimeline, bSlideLocked ? TEXT("locked") : TEXT("closed"));
 }
 
 // ------------------------------------------------------------------------------------------------ impact puff

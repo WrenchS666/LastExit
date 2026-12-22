@@ -42,7 +42,13 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "LastExit|Match")
 	FLEOnMatchPhaseChanged OnMatchPhaseChanged;
 
+	/** Running generators and how many the exit needs (0: this level has none). */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Power") int32 GetPowerRunning() const { return PowerRunning; }
+	UFUNCTION(BlueprintPure, Category = "LastExit|Power") int32 GetPowerRequired() const { return PowerRequired; }
+	UFUNCTION(BlueprintPure, Category = "LastExit|Power") bool HasPower() const { return PowerRunning >= PowerRequired; }
+
 	// ---- Server only ----
+	void SetPower(int32 Running, int32 Required) { PowerRunning = Running; PowerRequired = Required; ForceNetUpdate(); }
 	void SetMatchPhase(ELEMatchPhase NewPhase, float Duration);
 	void SetWinningTeam(uint8 TeamId) { WinningTeam = TeamId; }
 	void SetNumTeams(int32 InNumTeams) { NumTeams = InNumTeams; }
@@ -66,6 +72,12 @@ protected:
 
 	UPROPERTY(Replicated)
 	int32 NumTeams = 4;
+
+	UPROPERTY(Replicated)
+	int32 PowerRunning = 0;
+
+	UPROPERTY(Replicated)
+	int32 PowerRequired = 0;
 
 	UPROPERTY(Replicated)
 	TObjectPtr<ALEExtractionZone> ExtractionZone;

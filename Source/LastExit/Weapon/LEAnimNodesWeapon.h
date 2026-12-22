@@ -70,6 +70,11 @@ struct FLEWeaponBodyPose
 	float LeftFingers = 0.f;
 	float Trigger = 0.f;    // index finger: 0 along the frame, 1 on the trigger
 	float SpineAim = 0.f;   // share of the aim pitch the torso takes
+
+	/** On a ladder: 1 = upright against it with the feet on the rungs (right, left ankle), facing FootForward. */
+	float Climb = 0.f;
+	FVector Foot[2] = { FVector::ZeroVector, FVector::ZeroVector };
+	FVector FootForward = FVector::RightVector;
 };
 
 /** Blends a full-body clip (knock-down, get-up) over the retargeted pose. The clip's proportions are not copied. */
@@ -113,8 +118,19 @@ private:
 		FLEHandRig Rig;
 		bool bValid = false;
 	};
+	struct FLeg
+	{
+		FBone Upper, Lower, Foot;
+		FQuat FootRest = FQuat::Identity; // reference rotation, component space
+	};
 	FArm Arms[2];
 	FBone Spine[2];
+	FLeg Legs[2];
+	FBone Hips;
+	FQuat HipsRest = FQuat::Identity;
+	TArray<FCompactPoseBoneIndex> Torso; // spine, neck and head
+
+	void SolveClimb(FCompactPose& P) const;
 
 	void SolveArm(FCompactPose& P, const FArm& Arm, ELEHand Hand, const FLEGripPose& Grip, const FTransform& Weapon, float ArmWeight, float FingerWeight) const;
 };

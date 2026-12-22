@@ -366,25 +366,38 @@ void ULECharacterMovementComponent::PhysLadder(float DeltaTime, int32 Iterations
 		return;
 	}
 
-	// Top: step over onto the surface behind the ladder.
-	if (Climb > 0.f && FeetLocalZ >= Ladder->Height - 35.f)
+	// Top: up over the edge, then forward onto the surface behind the ladder. Where the body is says which part comes next,
+	// so a replayed or corrected move continues it. Once the feet are nearly up it finishes by itself.
+	if (Climb >= 0.f && FeetLocalZ >= Ladder->Height - (Climb > 0.f ? 35.f : 22.f))
 	{
 		const FVector TopBase = Ladder->GetActorTransform().TransformPosition(FVector(0.f, 0.f, Ladder->Height));
 		for (const float Ahead : { Radius + 30.f, Radius + 70.f })
 		{
 			const FVector Target = TopBase + Inward * Ahead + FVector(0.f, 0.f, HalfHeight + 3.f);
 			FCollisionQueryParams Params(SCENE_QUERY_STAT(LELadderTop), false, CharacterOwner);
-			if (!GetWorld()->OverlapBlockingTestByChannel(Target, FQuat::Identity, UpdatedComponent->GetCollisionObjectType(),
+			if (GetWorld()->OverlapBlockingTestByChannel(Target, FQuat::Identity, UpdatedComponent->GetCollisionObjectType(),
 				FCollisionShape::MakeCapsule(Radius * 0.95f, HalfHeight), Params))
 			{
-				FHitResult Hit;
-				SafeMoveUpdatedComponent(Target - Loc, UpdatedComponent->GetComponentQuat(), false, Hit, ETeleportType::TeleportPhysics);
+				continue;
+			}
+			const float Rise = Ladder->Height + 3.f - FeetLocalZ;
+			const float Way = Ahead - static_cast<float>(Local.X);
+			if (Way <= 2.f)
+			{
 				CurrentLadder = nullptr;
-				Velocity = Inward * 150.f;
+				Velocity = Inward * LadderTopSpeed;
 				SetMovementMode(MOVE_Walking);
-				StartNewPhysics(FMath::Max(0.f, DeltaTime - MIN_TICK_TIME), Iterations);
+				StartNewPhysics(DeltaTime, Iterations);
 				return;
 			}
+			// A rounded corner: the way forward opens while the last of the rise is made.
+			const float Up = FMath::Clamp(Rise / DeltaTime, 0.f, Ladder->ClimbSpeed);
+			const float Forward = LadderTopSpeed * FMath::Clamp(1.f - Rise / 14.f, 0.f, 1.f);
+			Velocity = FVector::UpVector * Up + Inward * FMath::Min(Forward, Way / DeltaTime);
+			FHitResult Hit;
+			// The target is free and the edge itself is in the way: no sweep.
+			SafeMoveUpdatedComponent(Velocity * DeltaTime, UpdatedComponent->GetComponentQuat(), false, Hit);
+			return;
 		}
 		// Blocked at the top: hold on.
 	}
@@ -542,7 +555,7 @@ void ULECharacterMovementComponent::OnMovementUpdated(float DeltaSeconds, const 
 	CoyoteTimeRemaining = FMath::Max(0.f, CoyoteTimeRemaining - DeltaSeconds);
 	// Only while the player keeps pushing on; braking on purpose forgets it at once.
 	const float SpeedNow = static_cast<float>(Velocity.Size2D());
-	RecentSpeed = Acceleration.IsNearlyZero() || IsTraversing() ? SpeedNow : FMath::Max(SpeedNow, RecentSpeed - 1600.f * DeltaSeconds);
+	RecentSpeed = Acceleration.IsNearlyZero() || IsTraversing() ? SpeedNow : FMath::Max(SpeedNow, RecentSpeed - 900.f * DeltaSeconds);
 
 	if (IsTraversing() && !bMontageTraversal && !GetRootMotionSourceByID(TraversalRootMotionId).IsValid())
 	{

@@ -284,6 +284,26 @@ void FLEAnimNode_WeaponArms::CacheBones_AnyThread(const FAnimationCacheBonesCont
 	}
 	Spine[0] = Find(TEXT("Spine1"), TEXT("Spine2"));
 	Spine[1] = Find(TEXT("Spine2"), TEXT("Neck"));
+	for (int32 s = 0; s < 2; ++s)
+	{
+		const FString Side = SideName(s == 0 ? ELEHand::Right : ELEHand::Left);
+		Legs[s].Upper = Find(Side + TEXT("UpLeg"), Side + TEXT("Leg"));
+		Legs[s].Lower = Find(Side + TEXT("Leg"), Side + TEXT("Foot"));
+		Legs[s].Foot = Find(Side + TEXT("Foot"), Side + TEXT("ToeBase"));
+		const int32 Foot = FindShort(Ref, Side + TEXT("Foot"));
+		Legs[s].FootRest = Foot != INDEX_NONE ? RefComponentSpace(Ref, Foot).GetRotation() : FQuat::Identity;
+	}
+	Hips = Find(TEXT("Hips"), TEXT("Spine"));
+	const int32 HipsMesh = FindShort(Ref, TEXT("Hips"));
+	HipsRest = HipsMesh != INDEX_NONE ? RefComponentSpace(Ref, HipsMesh).GetRotation() : FQuat::Identity;
+	Torso.Reset();
+	for (const TCHAR* Name : { TEXT("Spine"), TEXT("Spine1"), TEXT("Spine2"), TEXT("Neck"), TEXT("Head") })
+	{
+		if (const FBone Bone = Find(Name, FString()); Bone.IsValid())
+		{
+			Torso.Add(Bone.Index);
+		}
+	}
 }
 
 void FLEAnimNode_WeaponArms::SolveArm(FCompactPose& P, const FArm& Arm, ELEHand Hand, const FLEGripPose& Grip, const FTransform& Weapon, float ArmWeight, float FingerWeight) const
@@ -384,9 +404,64 @@ void FLEAnimNode_WeaponArms::SolveArm(FCompactPose& P, const FArm& Arm, ELEHand 
 	}
 }
 
+void FLEAnimNode_WeaponArms::SolveClimb(FCompactPose& P) const
+{
+	const float W = FMath::SmoothStep(0.f, 1.f, Pose.Climb);
+	if (W <= 0.001f || !Hips.IsValid())
+	{
+		return;
+	}
+	const FVector Forward = FVector(Pose.FootForward.X, Pose.FootForward.Y, 0.0).GetSafeNormal();
+	if (Forward.IsNearlyZero())
+	{
+		return;
+	}
+	// The body underneath plays a fall: hold it upright, square to the ladder, leaning in a little. (Mixamo bodies face +Y.)
+	const FQuat Turn = FRotationMatrix::MakeFromYZ(Forward, FVector::UpVector).ToQuat();
+	const FVector Side = Turn.GetAxisX();
+	const FTransform HipsBefore = P[Hips.Index];
+	SetComponentRotation(P, Hips.Index, FQuat(Side, FMath::DegreesToRadians(-7.f)) * Turn * HipsRest);
+	P[Hips.Index].SetRotation(FQuat::Slerp(HipsBefore.GetRotation(), P[Hips.Index].GetRotation(), W));
+	P[Hips.Index].SetTranslation(FMath::Lerp(HipsBefore.GetTranslation(), P.GetRefPose(Hips.Index).GetTranslation(), W));
+	for (const FCompactPoseBoneIndex Bone : Torso)
+	{
+		P[Bone].SetRotation(FQuat::Slerp(P[Bone].GetRotation(), P.GetRefPose(Bone).GetRotation(), W));
+	}
+	for (int32 s = 0; s < 2; ++s)
+	{
+		const FLeg& Leg = Legs[s];
+		if (!Leg.Upper.IsValid() || !Leg.Lower.IsValid() || !Leg.Foot.IsValid())
+		{
+			continue;
+		}
+		const FQuat Before[3] = { P[Leg.Upper.Index].GetRotation(), P[Leg.Lower.Index].GetRotation(), P[Leg.Foot.Index].GetRotation() };
+		const FVector A = ComponentSpace(P, Leg.Upper.Index).GetLocation();
+		const FVector K = ComponentSpace(P, Leg.Lower.Index).GetLocation();
+		const FVector F = ComponentSpace(P, Leg.Foot.Index).GetLocation();
+		const float L1 = static_cast<float>(FVector::Dist(A, K)), L2 = static_cast<float>(FVector::Dist(K, F));
+		const FVector To = Pose.Foot[s] - A;
+		const float L = FMath::Clamp(static_cast<float>(To.Size()), FMath::Abs(L1 - L2) + 1.f, (L1 + L2) * 0.995f);
+		const FVector Dir = To.GetSafeNormal();
+		// Knees forward and a little apart. (Seen from above, +X of the turned body is its left.)
+		const FVector Pole = Forward + Side * (s == 0 ? -0.45 : 0.45);
+		const FVector Out = (Pole - Dir * FVector::DotProduct(Pole, Dir)).GetSafeNormal();
+		const float Cos = FMath::Clamp((L1 * L1 + L * L - L2 * L2) / (2.f * L1 * L), -1.f, 1.f);
+		const FVector Knee = A + Dir * (L1 * Cos) + Out * (L1 * FMath::Sqrt(FMath::Max(0.f, 1.f - Cos * Cos)));
+		PointBone(P, Leg.Upper.Index, Leg.Upper.ChildOffset, Knee - A);
+		PointBone(P, Leg.Lower.Index, Leg.Lower.ChildOffset, A + Dir * L - ComponentSpace(P, Leg.Lower.Index).GetLocation());
+		SetComponentRotation(P, Leg.Foot.Index, Turn * Leg.FootRest);
+		const FCompactPoseBoneIndex Chain[3] = { Leg.Upper.Index, Leg.Lower.Index, Leg.Foot.Index };
+		for (int32 i = 0; i < 3; ++i)
+		{
+			P[Chain[i]].SetRotation(FQuat::Slerp(Before[i], P[Chain[i]].GetRotation(), W));
+		}
+	}
+}
+
 void FLEAnimNode_WeaponArms::Evaluate_AnyThread(FPoseContext& Output)
 {
 	Source.Evaluate(Output);
+	SolveClimb(Output.Pose);
 	if (FMath::Max(FMath::Max(Pose.RightArm, Pose.LeftArm), FMath::Max(Pose.RightFingers, Pose.LeftFingers)) <= 0.001f)
 	{
 		return;

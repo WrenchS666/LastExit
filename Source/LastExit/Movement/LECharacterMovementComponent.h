@@ -252,6 +252,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Movement|Ladder")
 	float LadderJumpOffSpeed = 300.f;
 
+	/** Speed (cm/s) of the step from the top of a ladder onto the roof. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Movement|Ladder")
+	float LadderTopSpeed = 260.f;
+
 	UFUNCTION(BlueprintPure, Category = "LastExit|Movement")
 	bool IsTraversing() const { return ActiveTraversalType != ELETraversalType::None; }
 	bool IsMontageTraversing() const { return bMontageTraversal; }

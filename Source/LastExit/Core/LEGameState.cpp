@@ -15,6 +15,8 @@ void ALEGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME(ALEGameState, PhaseEndServerTime);
 	DOREPLIFETIME(ALEGameState, WinningTeam);
 	DOREPLIFETIME(ALEGameState, NumTeams);
+	DOREPLIFETIME(ALEGameState, PowerRunning);
+	DOREPLIFETIME(ALEGameState, PowerRequired);
 	DOREPLIFETIME(ALEGameState, ExtractionZone);
 }
 

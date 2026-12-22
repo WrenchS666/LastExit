@@ -3,7 +3,10 @@
 #include "Animation/AnimSequenceBase.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
+#include "Player/LECharacter.h"
 
 namespace
 {
@@ -49,6 +52,9 @@ void ULEZombieAnimInstance::PlayOneShot(UAnimSequenceBase* Sequence, bool bHoldL
 	{
 		return;
 	}
+	// From one full-body clip straight into another (attack after attack, a hit during a scream): fade from the pose on
+	// screen; going through the locomotion for a frame would pop.
+	const bool bOverlap = IsPlayingOneShot() && ActionAlpha > 0.3f;
 	OneShotSequence = Sequence;
 	OneShotRate = FMath::Max(PlayRate, 0.1f);
 	OneShotStart = FMath::Clamp(StartTime, 0.f, Sequence->GetPlayLength());
@@ -59,6 +65,12 @@ void ULEZombieAnimInstance::PlayOneShot(UAnimSequenceBase* Sequence, bool bHoldL
 		OneShotLength += FMath::Max(0.f, NextDelay); // lies in the last pose until the next clip starts
 	}
 	OneShotElapsed = 0.f;
+	if (bOverlap)
+	{
+		FadeFromCurrentPose(0.22f);
+		OneShotElapsed = OneShotBlendIn;
+		ActionAlpha = 1.f;
+	}
 	bOneShotHold = bHoldLastFrame && !Next;
 	bOneShotStopping = false;
 	QueuedSequence = Next;
@@ -156,22 +168,37 @@ void ULEZombieAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	WalkJogAlpha = Approach(WalkJogAlpha, TargetWalkJog, 4.f, Dt);
 	GaitAlpha = Approach(GaitAlpha, TargetGait, 4.f, Dt);
 	LocoAlpha = Approach(LocoAlpha, FMath::GetMappedRangeValueClamped(FVector2f(5.f, 45.f), FVector2f(0.f, 1.f), Speed), 6.f, Dt);
-	// Play rates follow the real speed (stride-matched; no per-zombie scale here or the feet would slide). Below 55 %
-	// of the authored walk speed the walk stops slowing down (a creep) and the locomotion blend fades towards idle.
-	WalkRate = FMath::Clamp(Speed / W, 0.55f, 1.5f);
-	JogRate = FMath::Clamp(Speed / J, 0.7f, 1.4f);
-	RunRate = FMath::Clamp(Speed / R, 0.7f, 1.35f);
 	GaitWeights = FVector((1.f - WalkJogAlpha) * (1.f - GaitAlpha), WalkJogAlpha * (1.f - GaitAlpha), GaitAlpha);
-	AnimatedGroundSpeed = (GaitWeights.X * WalkRate * W + GaitWeights.Y * JogRate * J + GaitWeights.Z * RunRate * R) * LocoAlpha;
+	// One stride clock for all three clips. A stride covers the blended clips' ground, so the feet stay where they are put;
+	// below 55 % of the blend's own pace the steps stop slowing down (a creep) and the blend fades towards idle.
+	auto StrideLength = [](const UAnimSequenceBase* Clip, const FLEGaitClip& Gait, float ClipSpeed)
+	{
+		return Clip ? ClipSpeed * Clip->GetPlayLength() / FMath::Max(Gait.Strides, 1.f) : ClipSpeed;
+	};
+	const float LW = StrideLength(WalkSequence, WalkGait, W), LJ = JogSequence ? StrideLength(JogSequence, JogGait, J) : LW, LR = StrideLength(RunSequence, RunGait, R);
+	const float Stride = FMath::Max(20.f, static_cast<float>(GaitWeights.X) * LW + static_cast<float>(GaitWeights.Y) * LJ + static_cast<float>(GaitWeights.Z) * LR);
+	const float Own = static_cast<float>(GaitWeights.X) * W / LW + static_cast<float>(GaitWeights.Y) * J / LJ + static_cast<float>(GaitWeights.Z) * R / LR;
+	const float Pace = FMath::Clamp(Speed / Stride, 0.55f * Own, 1.5f * Own);
+	// A bad leg: one step quicker than the other.
+	const float Uneven = 1.f + Limp * static_cast<float>(GaitWeights.X) * FMath::Sin(static_cast<float>(FMath::Frac(StrideClock)) * UE_TWO_PI);
+	StrideClock += Pace * Uneven * DeltaSeconds;
+	WalkRate = Pace * LW / W;
+	JogRate = Pace * LJ / J;
+	RunRate = Pace * LR / R;
+	AnimatedGroundSpeed = Pace * Stride * LocoAlpha;
 	DominantRate = GaitWeights.Z >= GaitWeights.X && GaitWeights.Z >= GaitWeights.Y ? RunRate : (GaitWeights.Y > GaitWeights.X ? JogRate : WalkRate);
 
 	// ---- Turn in place: standing still and rotating -> turn clip (right) / shuffle (left) at the turn speed ----
 	const float AbsYaw = FMath::Abs(YawRate);
 	const float TargetTurn = Speed < 40.f ? FMath::Clamp((AbsYaw - 25.f) / 50.f, 0.f, 1.f) : 0.f;
 	TurnAlpha = Approach(TurnAlpha, TargetTurn, 5.f, Dt);
-	if (AbsYaw > 30.f)
+	if (AbsYaw > 30.f && bTurnLeft != (YawRate < 0.f))
 	{
 		bTurnLeft = YawRate < 0.f;
+		if (TurnAlpha > 0.2f)
+		{
+			FadeFromCurrentPose(0.25f);
+		}
 	}
 	TurnRate = FMath::Clamp(AbsYaw / FMath::Max(TurnAnimYawRate, 10.f), 0.6f, 1.8f);
 
@@ -179,7 +206,8 @@ void ULEZombieAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	const FVector MeshForward(0.f, 1.f, 0.f), MeshRight(1.f, 0.f, 0.f);
 	const float Roll = FMath::Clamp(FMath::DegreesToRadians(YawRate) * Speed / 600.f * 9.f, -10.f, 10.f);
 	const float Pitch = FMath::Clamp(SmoothedAccel / 1500.f * 6.f, -5.f, 7.f);
-	const FVector LeanVec = MeshForward * Roll + MeshRight * Pitch;
+	// (+X is the body's left: turning about -Y tips it to the right, about -X forward.)
+	const FVector LeanVec = MeshForward * -Roll + MeshRight * -Pitch;
 	LeanAngle = FMath::DegreesToRadians(static_cast<float>(LeanVec.Size()));
 	LeanAxis = LeanVec.IsNearlyZero() ? MeshRight : LeanVec.GetSafeNormal();
 
@@ -215,12 +243,12 @@ void ULEZombieAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		}
 		else if (QueuedSequence && OneShotElapsed >= OneShotLength)
 		{
-			// Chain (fall -> get up): the next clip starts at full weight, the proxy cross-fades the two players' pose
-			// through the restart blend-in below.
+			// Chain (fall -> get up): the next clip starts at full weight, the lying pose fades into its first one.
 			UAnimSequenceBase* Next = QueuedSequence;
 			QueuedSequence = nullptr;
 			PlayOneShot(Next, false, QueuedRate);
 			OneShotElapsed = OneShotBlendIn; // already fully blended in
+			FadeFromCurrentPose(0.4f);
 			Target = 1.f;
 		}
 		else if (bOneShotHold || QueuedSequence)
@@ -245,10 +273,103 @@ void ULEZombieAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		}
 	}
 	UpperAlpha = FMath::Clamp(UpperTarget, 0.f, 1.f);
+
+	UpdateLife(Dt);
+}
+
+void ULEZombieAnimInstance::SetPersonality(FRandomStream& Rng, float InHuntSpeed)
+{
+	HuntSpeed = InHuntSpeed;
+	BaseHunch = FMath::DegreesToRadians(Rng.FRandRange(-3.f, 17.f));
+	BaseSlant = FMath::DegreesToRadians(Rng.FRandRange(-7.f, 7.f));
+	BaseHead = FVector(FMath::DegreesToRadians(Rng.FRandRange(-17.f, 17.f)), FMath::DegreesToRadians(Rng.FRandRange(-4.f, 10.f)), FMath::DegreesToRadians(Rng.FRandRange(-9.f, 9.f)));
+	Limp = Rng.FRand() < 0.6f ? Rng.FRandRange(0.12f, 0.32f) : 0.f;
+	TwitchEvery = Rng.FRandRange(2.2f, 9.f);
+	TwitchTimer = Rng.FRandRange(0.5f, TwitchEvery);
+	LifeTime = Rng.FRandRange(0.f, 100.f);
+	// Most go for the throat with both arms, some with one that still works.
+	const float Arms = Rng.FRand();
+	ReachArms[0] = Arms < 0.2f ? 0.25f : Rng.FRandRange(0.75f, 1.f);
+	ReachArms[1] = Arms > 0.8f ? 0.25f : Rng.FRandRange(0.75f, 1.f);
+	WalkGait = FLEGaitClip::Measure(WalkSequence);
+	JogGait = FLEGaitClip::Measure(JogSequence);
+	RunGait = FLEGaitClip::Measure(RunSequence);
+	StrideClock = PhaseOffset;
+}
+
+void ULEZombieAnimInstance::UpdateLife(float Dt)
+{
+	LifeTime += Dt;
+	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
+	// Lying, falling, getting up: the clips alone. (Those are the long one-shots; attacks and screams keep the posture.)
+	const bool bDown = IsPlayingOneShot() && (bOneShotHold || QueuedSequence || OneShotSequence->GetName().Contains(TEXT("StandUp")));
+	LifeWeight = Approach(LifeWeight, bDown ? 0.f : 1.f, bDown ? 7.f : 2.5f, Dt);
+
+	// Breath, the sway of the limp, and the posture itself.
+	const float Step = static_cast<float>(FMath::Frac(StrideClock)) * UE_TWO_PI;
+	const float Walking = LocoAlpha * static_cast<float>(GaitWeights.X);
+	Hunch = BaseHunch * (1.f - 0.5f * static_cast<float>(GaitWeights.Z)) + 0.02f * FMath::Sin(LifeTime * 1.7f) * (1.f - LocoAlpha);
+	Slant = BaseSlant + Limp * 0.32f * FMath::Sin(Step + 0.6f) * Walking;
+
+	// Twitches: the head jerks somewhere, stays a moment, comes back.
+	TwitchTimer -= Dt;
+	TwitchHold -= Dt;
+	if (TwitchTimer <= 0.f)
+	{
+		TwitchTimer = TwitchEvery * FMath::FRandRange(0.5f, 1.6f);
+		TwitchHold = FMath::FRandRange(0.06f, 0.35f);
+		TwitchAim = FVector(FMath::FRandRange(-0.38f, 0.38f), FMath::FRandRange(-0.16f, 0.12f), FMath::FRandRange(-0.42f, 0.42f)) * (1.f - 0.6f * LookAlpha);
+	}
+	Twitch = FMath::VInterpTo(Twitch, TwitchHold > 0.f ? TwitchAim : FVector::ZeroVector, Dt, TwitchHold > 0.f ? 26.f : 7.f);
+	HeadTurn = BaseHead * (1.f - 0.6f * LookAlpha) + Twitch;
+
+	// Eyes and hands on whoever it is after. Local and cosmetic: the nearest player ahead of a zombie that hunts.
+	SearchTimer -= Dt;
+	const bool bHunting = Speed > HuntSpeed || (IsPlayingOneShot() && !bDown);
+	if (SearchTimer <= 0.f && Mesh)
+	{
+		SearchTimer = 0.2f;
+		Prey.Reset();
+		if (bHunting || LookAlpha > 0.05f)
+		{
+			double Best = FMath::Square(1400.0);
+			const FVector From = Mesh->GetComponentLocation();
+			for (TActorIterator<ALECharacter> It(GetWorld()); It; ++It)
+			{
+				const FVector Way = It->GetActorLocation() - From;
+				const double D = Way.SizeSquared2D();
+				if (D < Best && FMath::Abs(Way.Z) < 400.0 && FVector::DotProduct(Way.GetSafeNormal2D(), Mesh->GetRightVector()) > 0.1) // component +Y = ahead
+				{
+					Best = D;
+					Prey = *It;
+				}
+			}
+		}
+	}
+	const AActor* Target = Prey.Get();
+	const bool bLook = Target && !bDown && bHunting;
+	float WantReach = 0.f;
+	if (Target && Mesh)
+	{
+		const ALECharacter* Player = Cast<ALECharacter>(Target);
+		const FVector Eyes = Target->GetActorLocation() + FVector(0.0, 0.0, Player && Player->IsDowned() ? -30.0 : 62.0);
+		const FTransform& ToWorld = Mesh->GetComponentTransform();
+		const FVector Look = ToWorld.InverseTransformPosition(Eyes);
+		const FVector Chest = ToWorld.InverseTransformPosition(Eyes - FVector(0.0, 0.0, 22.0));
+		LookPoint = LookAlpha < 0.02f ? Look : FMath::VInterpTo(LookPoint, Look, Dt, 10.f);
+		ReachPoint = ReachAlpha < 0.02f ? Chest : FMath::VInterpTo(ReachPoint, Chest, Dt, 8.f);
+		const float Distance = static_cast<float>(FVector::Dist2D(Target->GetActorLocation(), Mesh->GetComponentLocation()));
+		// The attack clips swing the arms themselves.
+		WantReach = bLook ? (1.f - FMath::SmoothStep(170.f, 430.f, Distance)) * (1.f - ActionAlpha) : 0.f;
+	}
+	LookAlpha = Approach(LookAlpha, bLook ? 0.85f : 0.f, bLook ? 3.f : 1.8f, Dt);
+	const float Grope = 0.82f + 0.18f * FMath::PerlinNoise1D(LifeTime * 1.9f);
+	ReachAlpha = Approach(ReachAlpha, WantReach * Grope * 0.85f, 2.6f, Dt);
 }
 
 void FLEZombieAnimInstanceProxy::GetCustomNodes(TArray<FAnimNode_Base*>& OutNodes)
 {
+	OutNodes.Add(&Life);
 	OutNodes.Add(&Flinch);
 	OutNodes.Add(&Lean);
 	OutNodes.Add(&ActionBlend);
@@ -268,6 +389,7 @@ void FLEZombieAnimInstanceProxy::GetCustomNodes(TArray<FAnimNode_Base*>& OutNode
 
 void FLEZombieAnimInstanceProxy::Initialize(UAnimInstance* InAnimInstance)
 {
+	Life.Source.SetLinkNode(&Flinch);
 	Flinch.Source.SetLinkNode(&Lean);
 	Lean.Source.SetLinkNode(&ActionBlend);
 	ActionBlend.A.SetLinkNode(&UpperLayer);
@@ -342,9 +464,6 @@ void FLEZombieAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float 
 	{
 		// Zombies spawned together must not breathe / sway / step in sync.
 		Idle.SetAccumulatedTime(Instance->PhaseOffset * Instance->IdleSequence->GetPlayLength());
-		if (Instance->WalkSequence) { Walk.SetAccumulatedTime(Instance->PhaseOffset * Instance->WalkSequence->GetPlayLength()); }
-		if (Instance->JogSequence) { Jog.SetAccumulatedTime(Instance->PhaseOffset * Instance->JogSequence->GetPlayLength()); }
-		if (Instance->RunSequence) { Run.SetAccumulatedTime(Instance->PhaseOffset * Instance->RunSequence->GetPlayLength()); }
 		Idle.SetPlayRate(Instance->RateScale);
 		bPhaseApplied = true;
 	}
@@ -376,9 +495,30 @@ void FLEZombieAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float 
 	GaitBlend.Alpha = Instance->GaitAlpha;
 	UpperLayer.BlendWeights[0] = bUpperLayerReady ? Instance->UpperAlpha : 0.f;
 	ActionBlend.Alpha = Instance->ActionAlpha;
-	Walk.SetPlayRate(Instance->WalkRate);
-	Jog.SetPlayRate(Instance->JogSequence ? Instance->JogRate : Instance->WalkRate);
-	Run.SetPlayRate(Instance->RunRate);
+	// The gaits do not run on their own: the stride clock says where each one is.
+	auto Place = [Instance](FAnimNode_SequencePlayer_Standalone& Player, const FLEGaitClip& Gait)
+	{
+		if (const UAnimSequenceBase* Clip = Player.GetSequence())
+		{
+			const double Strides = FMath::Max(1.0, static_cast<double>(Gait.Strides));
+			Player.SetPlayRate(0.f);
+			Player.SetAccumulatedTime(static_cast<float>(FMath::Frac((Instance->StrideClock + Gait.Offset) / Strides)) * Clip->GetPlayLength());
+		}
+	};
+	Place(Walk, Instance->WalkGait);
+	Place(Jog, Instance->JogSequence ? Instance->JogGait : Instance->WalkGait);
+	Place(Run, Instance->RunGait);
+	Life.BlendSerial = Instance->PoseBlendSerial;
+	Life.BlendTime = Instance->PoseBlendTime;
+	Life.Weight = Instance->LifeWeight;
+	Life.Hunch = Instance->Hunch;
+	Life.Slant = Instance->Slant;
+	Life.Head = Instance->HeadTurn;
+	Life.LookAt = Instance->LookPoint;
+	Life.LookWeight = Instance->LookAlpha;
+	Life.ReachAt = Instance->ReachPoint;
+	Life.Reach[0] = Instance->ReachAlpha * Instance->ReachArms[0];
+	Life.Reach[1] = Instance->ReachAlpha * Instance->ReachArms[1];
 	Turn.SetPlayRate(TurnSeq == Instance->TurnSequence.Get() && TurnSeq ? Instance->TurnRate : 0.7f * Instance->TurnRate);
 	Lean.Axis = Instance->LeanAxis;
 	Lean.Angle = Instance->LeanAngle;

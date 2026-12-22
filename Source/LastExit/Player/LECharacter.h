@@ -22,6 +22,7 @@ class ALEPlayerState;
 class UMotionWarpingComponent;
 class ULEVitalsComponent;
 class ULEPistolComponent;
+class ULEFlashlightComponent;
 class UAnimMontage;
 class UAnimSequenceBase;
 struct FInputActionValue;
@@ -85,6 +86,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "LastExit|Character")
 	ULEPistolComponent* GetPistol() const { return Pistol; }
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Character")
+	ULEFlashlightComponent* GetFlashlight() const { return Flashlight; }
 
 	/** The visible player model (retargeted from the GASP driver mesh). */
 	UFUNCTION(BlueprintPure, Category = "LastExit|Character")
@@ -217,6 +221,9 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<ULEPistolComponent> Pistol;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+	TObjectPtr<ULEFlashlightComponent> Flashlight;
+
 	/** Registers the player as a sight stimulus for zombie perception. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<class UAIPerceptionStimuliSourceComponent> PerceptionSource;
@@ -310,6 +317,9 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "LastExit|Input")
 	TObjectPtr<UInputAction> HolsterAction;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> FlashlightAction;
+
 	// ---------- Default visuals (soft references so a missing asset never breaks loading) ----------
 	/** First person: the owner sees their own body (head hidden) instead of nothing. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Visuals")
@@ -379,6 +389,7 @@ protected:
 	void HandleAimReleased();
 	void HandleReload();
 	void HandleHolster();
+	void HandleFlashlight();
 
 	UFUNCTION()
 	void OnRep_Knockdown();
