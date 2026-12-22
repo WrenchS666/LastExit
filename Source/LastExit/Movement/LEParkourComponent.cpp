@@ -137,7 +137,9 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 	float BandTop = FeetZ + ClimbMaxHeight;
 	float SweepHalfHeight = FMath::Max(10.f, (BandTop - BandBottom) * 0.5f);
 	FVector SweepCentre(Location.X, Location.Y, (BandBottom + BandTop) * 0.5f);
-	const float Reach = ReachDistance + FMath::Max(0.f, ExtraReach);
+	const float SpeedReach = Movement->IsMovingOnGround()
+		? SprintExtraReach * FMath::Clamp((Movement->Velocity.Size2D() - 300.f) / 400.f, 0.f, 1.f) : 0.f;
+	const float Reach = ReachDistance + SpeedReach + FMath::Max(0.f, ExtraReach);
 	FHitResult WallHit;
 	bool bWall = World->SweepSingleByChannel(WallHit, SweepCentre, SweepCentre + Forward * Reach, FQuat::Identity,
 		ECC_Visibility, FCollisionShape::MakeCapsule(12.f, SweepHalfHeight), Params) && !WallHit.bStartPenetrating;

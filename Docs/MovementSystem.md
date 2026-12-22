@@ -24,7 +24,7 @@ and the input state struct. Simulated proxies get the same data from replicated 
 (`p.EnableCharacterAccelerationReplication=1`).
 
 ## Speeds (GASP CMC values; its databases are authored for them)
-Run 500 forward / 350 strafe / 300 backward, sprint 700, crouch 225 / 200 / 180, downed 70 cm/s. The direction-dependent
+Run 550 forward / 440 strafe / 380 backward, sprint 700, crouch 225 / 200 / 180, downed 70 cm/s. The direction-dependent
 speed is computed in `GetMaxSpeed` from the saved-move acceleration, so it stays deterministic for prediction.
 
 ## Traversal
@@ -46,12 +46,15 @@ speed is computed in `GetMaxSpeed` from the saved-move acceleration, so it stays
 
 ## Slide, jump, landing
 Slide stays a predicted CMC custom mode (saved-move flag); GASP shows it through the Sliding movement mode plus the
-slide montages. Jump/fall/land are GASP's jump and land databases driven by JustLanded/LandVelocity; fall damage is
+slide montages. Only parts of the slide clips are used (`SlideEnterStartTime` 0.62: the clip's run-up is skipped, the body
+is down 0.2 s after the press; loop from 1.35 s; `SlideExit*`: the get-up ends as soon as the player runs on). A landing
+slower than `RunOutLandingSpeed` with input held plays no landing clip. Jump/fall/land are GASP's jump and land databases driven by JustLanded/LandVelocity; fall damage is
 applied by the server (`ULEVitalsComponent`, which also owns health and stamina; stamina drains while sprinting).
 
 ## Testing tools (cheat console commands, PIE only)
 `le.Test.Target/AutoRun/AutoRunYaw/Press/Slide/Face/Launch/FakeTraversal/Report`, `le.ParkourDebug`, `le.GASPDebug`.
-Scripted tests: `Tools/run_gasp_net_test.py` (2 players, 120 ms lag), `Tools/run_chooser_sweep.py`.
+Scripted tests: `Tools/run_gasp_net_test.py` (2 players, 120 ms lag), `Tools/run_traversal_gym_test.py`; `Tools/capture_movement_anims.py` renders every
+move frame by frame (side view and player's eye) to `Saved/AnimShots`.
 
 ## Test results (2-player listen server in PIE, `NetEmulation.PktLag 120`, 12 Dec 2026)
 | Stage | Result |

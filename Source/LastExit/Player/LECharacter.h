@@ -203,6 +203,26 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Animation")
 	TSoftObjectPtr<UAnimMontage> SlideExitMontage;
 
+	// Parts of the slide clips that are used (seconds in the clip) and their speed. Enter: 0.6 = the body starts to drop
+	// (before that it runs), 0.95 = on the ground. Exit: 0.2 = starts to rise, about 0.8 = up.
+	UPROPERTY(EditAnywhere, Category = "LastExit|Animation|Slide")
+	float SlideEnterStartTime = 0.62f;
+
+	UPROPERTY(EditAnywhere, Category = "LastExit|Animation|Slide")
+	float SlideEnterEndTime = 1.35f;
+
+	UPROPERTY(EditAnywhere, Category = "LastExit|Animation|Slide")
+	float SlideEnterPlayRate = 1.4f;
+
+	UPROPERTY(EditAnywhere, Category = "LastExit|Animation|Slide")
+	float SlideExitStartTime = 0.22f;
+
+	UPROPERTY(EditAnywhere, Category = "LastExit|Animation|Slide")
+	float SlideExitEndTime = 0.8f;
+
+	UPROPERTY(EditAnywhere, Category = "LastExit|Animation|Slide")
+	float SlideExitPlayRate = 1.5f;
+
 	// ---------- Camera ----------
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LastExit|Camera")
 	float StandingEyeHeight = 66.f;
@@ -241,6 +261,10 @@ protected:
 	/** Landings slower than this (cm/s: stairs, kerbs, small steps) play no landing animation and no camera dip. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Movement")
 	float MinLandingReactionSpeed = 400.f;
+
+	/** Landing slower than this while running on plays no landing animation (a jump on the flat lands at about 600). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Movement")
+	float RunOutLandingSpeed = 800.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Visuals")
 	TSoftObjectPtr<USkeletalMesh> DefaultArmsMesh;

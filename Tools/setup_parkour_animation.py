@@ -3,10 +3,10 @@
 
 Idempotent. It:
   1. Marks SK_Mannequin and SK_UEFN_Mannequin as compatible skeletons, so the Game Animation Sample (GASP)
-     traversal/slide/landing animations (UEFN skeleton) play on the SKM_Manny_Simple body.
-  2. Turns root motion off (root locked) on the slide and landing sequences: the movement component moves the
+     traversal/slide animations (UEFN skeleton) play on the SKM_Manny_Simple body.
+  2. Turns root motion off (root locked) on the slide sequences: the movement component moves the
      capsule during those actions, so animation root motion would move the character twice.
-  3. Creates the slide and landing montages used by ULETraversalAnimSet (/Game/LastExit/Animation/Montages).
+  3. Creates the slide montages used by ALECharacter (/Game/LastExit/Animation/Montages).
   4. Writes a report (Saved/LE_AnimReport.txt) describing every traversal montage: length, root-motion travel,
      motion-warping windows (target, provider, bone, ignore-Z) so the C++ thresholds can be checked against the data.
 """
@@ -30,14 +30,6 @@ SLIDE = {
     "AM_LE_Slide_Enter": UEFN + "/Animations/Slide/M_Neutral_Slide_KneesOut_Into_Lfoot",
     "AM_LE_Slide_Loop": UEFN + "/Animations/Slide/M_Neutral_Slide_KneesOut_Loop",
     "AM_LE_Slide_Exit": UEFN + "/Animations/Slide/M_Neutral_Slide_KneesOut_Out_Moving_Run",
-}
-LANDING = {
-    "AM_LE_Land_Light_Moving": UEFN + "/Animations/Jump/M_Neutral_Jump_F_Land_Run_Light_Lfoot",
-    "AM_LE_Land_Light_Standing": UEFN + "/Animations/Jump/M_Neutral_Jump_F_Land_Stand_Light_Lfoot",
-    "AM_LE_Land_Heavy_Moving": UEFN + "/Animations/Jump/M_Neutral_Jump_F_Land_Run_Heavy_Lfoot",
-    "AM_LE_Land_Heavy_Standing": UEFN + "/Animations/Jump/M_Neutral_Jump_F_Land_Stand_Heavy_Lfoot",
-    "AM_LE_FallRecovery_Roll": UEFN + "/Animations/Jump/M_Neutral_Jump_F_Land_Roll_Lfoot",
-    "AM_LE_FallRecovery_Stumble": UEFN + "/Animations/Jump/M_Neutral_Jump_F_Land_Stumble_Lfoot",
 }
 TRAVERSAL_MONTAGES = [
     UEFN + "/Animations/Traversal/Hurdle/AM_M_Neutral_Traversal_Hurdle_1_0_run_F_Lfoot",
@@ -198,8 +190,6 @@ def main():
     setup_compatible_skeletons()
     for name, seq in SLIDE.items():
         create_montage(name, seq, 0.12 if name.endswith("Loop") else 0.15)
-    for name, seq in LANDING.items():
-        create_montage(name, seq, 0.12)
     report_traversal_montages()
     report_locomotion()
     out = unreal.Paths.project_saved_dir() + "LE_AnimReport.txt"

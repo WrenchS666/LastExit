@@ -162,7 +162,11 @@ def main():
     st("sprint", street, [(0.05, lambda: cmd("le.Test.AutoRun 2"))], 1.7)
     st("strafe", street, [(0.05, lambda: (cmd("le.Test.AutoRunYaw 90"), cmd("le.Test.AutoRun 1")))], 1.5, side=0.0, count=12)
     st("back", lambda: put(-400, -420, 0, 0, 0), [(0.05, lambda: (cmd("le.Test.AutoRunYaw 180"), cmd("le.Test.AutoRun 1")))], 1.5, count=12)
-    st("slide", street, [(0.0, lambda: cmd("le.Test.Slide 0 0.9 0.15"))], 3.4, step=0.12, count=26)
+    # The slide stages run the street the other way: that end is in the sun.
+    back = lambda: put(-300, -420, 0, 180, 0)
+    st("slide", back, [(0.0, lambda: cmd("le.Test.Slide 180 0.7 0.15"))], 3.2, step=0.1, count=30, side=-90.0)
+    st("sliderun", back, [(0.05, lambda: cmd("le.Test.AutoRun 2")), (0.7, lambda: cmd("le.Test.Press Crouch 0.15"))], 3.2, step=0.1, count=30, side=-90.0)
+    st("airslide", back, [(0.05, lambda: cmd("le.Test.AutoRun 2")), (0.6, lambda: cmd("le.Test.Press Jump 0.1")), (0.9, lambda: cmd("le.Test.Press Crouch 1.2"))], 3.2, step=0.1, count=30, side=-90.0)
     st("jump", street, [(0.05, lambda: cmd("le.Test.AutoRun 2")), (0.6, lambda: cmd("le.Test.Press Jump 0.1"))], 1.8, count=17)
     st("crouch", street, [(0.05, lambda: cmd("le.Test.Press Crouch 1.6")), (0.5, lambda: cmd("le.Test.AutoRun 1"))], 2.2, step=0.15, count=14)
     st("vault", lambda: put(300, -560, 0, 90, 0), [(0.05, lambda: cmd("le.Test.AutoRun 2")), (0.62, lambda: cmd("le.Test.Press Jump 0.1"))], 1.7, step=0.07, count=22)

@@ -26,12 +26,11 @@ Source/LastExitEditor/  LEGraphTools (implement a Blueprint interface with varia
 Tools/build_graybox.py        editor-Python city level + lens material generator
 Tools/build_movement_gym.py   editor-Python movement test map
 Tools/setup_parkour_animation.py  editor-Python: compatible skeletons, root-motion settings, AM_LE_* montages, report
-Tools/inspect_env_pack.py     editor-Python: read-only report of an environment pack (Saved/LE_EnvReport.txt)
 Tools/build_postapo_city.py   editor-Python: L_City_PostApo, triplanar materials, pack collision fixes (Environment.md)
 Tools/migrate_gasp.py         editor-Python (run in a GASP 5.8 project): migrates the sample's animation system
 Tools/setup_gasp_character.py editor-Python: ABP_LE_GASP (child of the GASP ABP) + BP_LE_Character interface variables
 Tools/import_mixamo.py        editor-Python: Mixamo zombie/player meshes, animations, IK rig + retargeter
-Tools/run_gasp_net_test.py, run_zombie_test.py, run_chooser_sweep.py   scripted PIE tests
+Tools/run_gasp_net_test.py, run_zombie_test.py   scripted PIE tests
 Tools/place_zombie_zones.py     editor-Python: zombie population zones from the generated city
 Tools/optimize_zombie_assets.py editor-Python: zombie mesh LODs, material / Nanite report
 Tools/run_zombie_city_test.py   scripted 2-player PIE test in L_City_PostApo (population, nav, perception, hits, load)

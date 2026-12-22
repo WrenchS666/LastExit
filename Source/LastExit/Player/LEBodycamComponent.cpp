@@ -8,6 +8,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Movement/LECharacterMovementComponent.h"
 #include "Animation/AnimInstance.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 
@@ -265,7 +266,13 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 			}
 			else if (bGroundedEye)
 			{
-				Target.Z = FMath::Clamp(Target.Z, RefZ - GroundedHeadDip, RefZ + GroundedHeadRise);
+				// Crouching: the capsule drops at once, the body takes a moment. Stay with the head until it is down, or
+				// the camera looks out of the player's own chest.
+				// (Heights are relative to the capsule centre, which moves down with the capsule.)
+				const ACharacter* Defaults = GetDefault<ACharacter>(Character->GetClass());
+				const float CapsuleDrop = Defaults->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+				const float HeadCap = FMath::Min(Target.Z, StandingHeadZ + FMath::Max(0.f, CapsuleDrop) + GroundedHeadRise);
+				Target.Z = FMath::Clamp(Target.Z, RefZ - GroundedHeadDip, FMath::Max(RefZ + GroundedHeadRise, HeadCap));
 			}
 		}
 		if (!bHasFollowedEye || DeltaTime > 0.25f)

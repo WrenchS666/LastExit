@@ -606,6 +606,7 @@ void ALECharacter::UpdateSlideAnimation()
 	{
 		return;
 	}
+	UAnimMontage* Exit = SlideExitMontage.Get();
 	if (Move->IsSliding())
 	{
 		UAnimMontage* Enter = SlideEnterMontage.Get();
@@ -615,17 +616,28 @@ void ALECharacter::UpdateSlideAnimation()
 			bSlideAnimating = true;
 			if (Enter)
 			{
-				Anim->Montage_Play(Enter, 1.f);
+				// The clip opens with a run-up; the body is already sliding, so start where it drops.
+				Anim->Montage_Play(Enter, SlideEnterPlayRate, EMontagePlayReturnType::MontageLength, SlideEnterStartTime);
 			}
 		}
-		else if (Loop && !Anim->Montage_IsPlaying(Enter) && !Anim->Montage_IsPlaying(Loop))
+		else if (Loop && !Anim->Montage_IsPlaying(Loop)
+			&& (!Enter || !Anim->Montage_IsPlaying(Enter) || Anim->Montage_GetPosition(Enter) >= SlideEnterEndTime))
 		{
 			Anim->Montage_Play(Loop, 1.f);
 		}
+		return;
 	}
-	else if (bSlideAnimating)
+	if (bSlideAnimating)
 	{
 		StopSlideAnimation(true);
+	}
+	// The get-up clip is long: hand the body back to motion matching as soon as it is up, or at once when the player
+	// moves on, jumps or falls (otherwise the feet skate through a get-up while running).
+	if (Exit && Anim->Montage_IsPlaying(Exit)
+		&& (Anim->Montage_GetPosition(Exit) >= SlideExitEndTime || !Move->IsMovingOnGround() || Move->IsTraversing()
+			|| (GetVelocity().Size2D() > 260.f && Anim->Montage_GetPosition(Exit) > SlideExitStartTime + 0.15f)))
+	{
+		Anim->Montage_Stop(0.25f, Exit);
 	}
 }
 
@@ -642,9 +654,9 @@ void ALECharacter::StopSlideAnimation(bool bPlayExit)
 	{
 		return;
 	}
-	if (bPlayExit && SlideExitMontage.Get() && Move && !Move->IsTraversing())
+	if (bPlayExit && SlideExitMontage.Get() && Move && !Move->IsTraversing() && !Move->IsFalling())
 	{
-		Anim->Montage_Play(SlideExitMontage.Get(), 1.f); // replaces enter/loop
+		Anim->Montage_Play(SlideExitMontage.Get(), SlideExitPlayRate, EMontagePlayReturnType::MontageLength, SlideExitStartTime); // replaces enter/loop
 	}
 	else
 	{
@@ -1299,10 +1311,13 @@ void ALECharacter::Landed(const FHitResult& Hit)
 	// camera dip for those, only for real drops.
 	const bool bRealLanding = Impact >= MinLandingReactionSpeed;
 	// GASP landing animation: the Anim Blueprint picks light/heavy land databases from JustLanded + LandVelocity.
-	if (bRealLanding)
+	// Running out of an ordinary jump: no landing clip either (it squats the body for half a second at full speed); motion
+	// matching goes from the fall straight into the stride. The sample's thresholds are for normal gravity.
+	const bool bRunsOut = Impact < RunOutLandingSpeed && Move->GetCurrentAcceleration().Size2D() > 1.f && GetVelocity().Size2D() > 300.f;
+	if (bRealLanding && !bRunsOut)
 	{
 		JustLandedRemaining = JustLandedTime;
-		LandVelocity = FVector(GetVelocity().X, GetVelocity().Y, -Impact);
+		LandVelocity = FVector(GetVelocity().X, GetVelocity().Y, -Impact / FMath::Sqrt(FMath::Max(1.f, Move->GravityScale)));
 	}
 
 	if (bRealLanding && IsLocallyControlled() && Bodycam)

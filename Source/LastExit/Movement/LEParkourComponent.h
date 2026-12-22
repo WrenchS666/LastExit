@@ -107,6 +107,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
 	float ReachDistance = 85.f;
 
+	/**
+	 * Extra reach on the ground at sprint speed (scales in above 300 cm/s). A sprinting player presses jump earlier; without
+	 * this the press becomes a jump into the obstacle's side.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
+	float SprintExtraReach = 75.f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
 	float MinTraversalHeight = 45.f;
 
