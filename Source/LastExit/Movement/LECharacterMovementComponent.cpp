@@ -30,6 +30,13 @@ public:
 	uint8 bSavedWantsToSprint : 1;
 	uint8 bSavedWantsToSlide : 1;
 
+	// Timers and the air speed cap as they were when the move started: a replay after a correction must see the same
+	// values, or it simulates something else than the first time (and the next correction follows).
+	float SavedSlideCooldown = 0.f;
+	float SavedLandingRecovery = 0.f;
+	float SavedCoyoteTime = 0.f;
+	float SavedTakeoffSpeed = 0.f;
+
 	FLESavedMove() : bSavedWantsToSprint(0), bSavedWantsToSlide(0) {}
 
 	virtual void Clear() override
@@ -37,6 +44,7 @@ public:
 		Super::Clear();
 		bSavedWantsToSprint = 0;
 		bSavedWantsToSlide = 0;
+		SavedSlideCooldown = SavedLandingRecovery = SavedCoyoteTime = SavedTakeoffSpeed = 0.f;
 	}
 
 	virtual uint8 GetCompressedFlags() const override
@@ -70,6 +78,33 @@ public:
 		{
 			bSavedWantsToSprint = Move->bWantsToSprint;
 			bSavedWantsToSlide = Move->bWantsToSlide;
+			SavedSlideCooldown = Move->SlideCooldownRemaining;
+			SavedLandingRecovery = Move->LandingRecoveryRemaining;
+			SavedCoyoteTime = Move->CoyoteTimeRemaining;
+			SavedTakeoffSpeed = Move->TakeoffSpeed;
+		}
+	}
+
+	virtual void CombineWith(const FSavedMove_Character* OldMove, ACharacter* InCharacter, APlayerController* PC, const FVector& OldStartLocation) override
+	{
+		Super::CombineWith(OldMove, InCharacter, PC, OldStartLocation);
+		// The combined move is simulated again from the old move's start.
+		const FLESavedMove* Old = static_cast<const FLESavedMove*>(OldMove);
+		SavedSlideCooldown = Old->SavedSlideCooldown;
+		SavedLandingRecovery = Old->SavedLandingRecovery;
+		SavedCoyoteTime = Old->SavedCoyoteTime;
+		SavedTakeoffSpeed = Old->SavedTakeoffSpeed;
+		RestoreTimers(InCharacter);
+	}
+
+	void RestoreTimers(ACharacter* C) const
+	{
+		if (ULECharacterMovementComponent* Move = C ? Cast<ULECharacterMovementComponent>(C->GetCharacterMovement()) : nullptr)
+		{
+			Move->SlideCooldownRemaining = SavedSlideCooldown;
+			Move->LandingRecoveryRemaining = SavedLandingRecovery;
+			Move->CoyoteTimeRemaining = SavedCoyoteTime;
+			Move->TakeoffSpeed = SavedTakeoffSpeed;
 		}
 	}
 
@@ -81,6 +116,7 @@ public:
 			Move->bWantsToSprint = bSavedWantsToSprint;
 			Move->bWantsToSlide = bSavedWantsToSlide;
 		}
+		RestoreTimers(C);
 	}
 };
 
@@ -104,8 +140,10 @@ ULECharacterMovementComponent::ULECharacterMovementComponent()
 {
 	MaxWalkSpeed = RunSpeedForward;
 	MaxWalkSpeedCrouched = CrouchSpeedForward;
-	JumpZVelocity = 520.f;
-	AirControl = 0.35f;
+	// Heavier than the engine default: a 1.1 m jump that is over in about 0.75 s instead of a floaty second.
+	GravityScale = 1.7f;
+	JumpZVelocity = 605.f;
+	AirControl = 0.5f;
 	// Low air braking: letting go of the stick in a jump does not stop the body in mid-air (momentum).
 	BrakingDecelerationFalling = 350.f;
 	GroundFriction = 8.f;
@@ -220,7 +258,12 @@ bool ULECharacterMovementComponent::DoJump(bool bReplayingMoves, float DeltaTime
 		SetMovementMode(MOVE_Falling);
 		return true;
 	}
-	return Super::DoJump(bReplayingMoves, DeltaTime);
+	const bool bJumped = Super::DoJump(bReplayingMoves, DeltaTime);
+	if (bJumped)
+	{
+		CoyoteTimeRemaining = 0.f; // one jump per edge
+	}
+	return bJumped;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -386,6 +429,7 @@ void ULECharacterMovementComponent::OnMovementUpdated(float DeltaSeconds, const 
 
 	SlideCooldownRemaining = FMath::Max(0.f, SlideCooldownRemaining - DeltaSeconds);
 	LandingRecoveryRemaining = FMath::Max(0.f, LandingRecoveryRemaining - DeltaSeconds);
+	CoyoteTimeRemaining = FMath::Max(0.f, CoyoteTimeRemaining - DeltaSeconds);
 
 	if (IsTraversing() && !bMontageTraversal && !GetRootMotionSourceByID(TraversalRootMotionId).IsValid())
 	{
@@ -460,7 +504,9 @@ void ULECharacterMovementComponent::EnterSlide()
 	// shrink it around its centre (which would leave it floating and lose the slide surface).
 	bCrouchMaintainsBaseLocation = true;
 	bWantsToCrouch = true;
-	Velocity += Velocity.GetSafeNormal2D() * SlideEnterImpulse;
+	// Faster in, longer slide: the entry speed scales with the speed the slide starts from.
+	const float EntrySpeed = FMath::Min(SlideMaxEntrySpeed, Velocity.Size2D() * SlideEntrySpeedScale + SlideEnterImpulse);
+	Velocity = Velocity.GetSafeNormal2D() * EntrySpeed + FVector(0.f, 0.f, Velocity.Z);
 	SetMovementMode(MOVE_Custom, static_cast<uint8>(ELECustomMovementMode::Slide));
 	if (CharacterOwner && !CharacterOwner->bClientUpdating)
 	{
@@ -699,6 +745,8 @@ void ULECharacterMovementComponent::OnMovementModeChanged(EMovementMode Previous
 	{
 		// Quantised so the client's and the server's simulations agree on the air speed cap.
 		TakeoffSpeed = FMath::RoundToFloat(Velocity.Size2D() / 10.f) * 10.f;
+		// Ran (or slid) off an edge: a late jump press still counts. DoJump clears this for real jumps.
+		CoyoteTimeRemaining = PreviousMovementMode == MOVE_Walking ? CoyoteTime : 0.f;
 	}
 }
 
@@ -708,7 +756,10 @@ void ULECharacterMovementComponent::BeginMontageTraversal(const FLETraversalData
 	{
 		return;
 	}
-	TraversalEntrySpeed = FMath::RoundToFloat(Velocity.Size2D() / 50.f) * 50.f;
+	// In the air the body may already have touched the wall (speed gone): the speed it flew with counts.
+	const float EntrySpeed = MovementMode == MOVE_Falling ? FMath::Max<float>(Velocity.Size2D(), TakeoffSpeed * 0.9f) : Velocity.Size2D();
+	TraversalEntrySpeed = FMath::RoundToFloat(EntrySpeed / 50.f) * 50.f;
+	bTraversalLeap = Data.bDropBehind && Data.IsVaultFamily() && TraversalEntrySpeed >= TraversalLeapMinSpeed;
 	if (IsSliding())
 	{
 		SlideCooldownRemaining = SlideCooldown;
@@ -768,9 +819,14 @@ void ULECharacterMovementComponent::EndMontageTraversal(bool bFall, bool bSettle
 	{
 		if (UAnimInstance* Anim = CharacterOwner->GetMesh()->GetAnimInstance())
 		{
-			if (FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(Montage))
+			// Every instance, not only the active one: a clip that is already blending out still moves the capsule at its
+			// own (slow) pace and would eat the exit speed.
+			for (FAnimMontageInstance* Instance : Anim->MontageInstances)
 			{
-				Instance->PushDisableRootMotion();
+				if (Instance && Instance->Montage == Montage)
+				{
+					Instance->PushDisableRootMotion();
+				}
 			}
 		}
 	}
@@ -802,9 +858,11 @@ void ULECharacterMovementComponent::EndMontageTraversal(bool bFall, bool bSettle
 			// Momentum: a sprint vault leaves at (nearly) sprint speed, a mantle keeps part of the run-up.
 			const float Exit = bWasVaultFamily
 				? FMath::Clamp(TraversalEntrySpeed * TraversalKeepSpeedVault, TraversalExitSpeedVault, SprintSpeed)
-				: FMath::Clamp(TraversalEntrySpeed * TraversalKeepSpeedClimb, TraversalExitSpeedClimb, RunSpeedForward);
-			Velocity = Forward * Exit;
-			TakeoffSpeed = Exit;
+				: FMath::Clamp(TraversalEntrySpeed * TraversalKeepSpeedClimb, TraversalExitSpeedClimb, SprintSpeed);
+			const bool bLeap = bTraversalLeap && bFall;
+			const float Speed = bLeap ? FMath::Min(FMath::Max(Exit, TraversalEntrySpeed) * TraversalLeapSpeedScale, SprintSpeed * TraversalLeapSpeedScale) : Exit;
+			Velocity = Forward * Speed + FVector(0.f, 0.f, bLeap ? JumpZVelocity : 0.f);
+			TakeoffSpeed = Speed;
 		}
 	}
 }

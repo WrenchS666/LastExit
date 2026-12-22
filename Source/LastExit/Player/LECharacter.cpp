@@ -387,6 +387,7 @@ void ALECharacter::Tick(float DeltaSeconds)
 		DebugPressInput(Action, PendingDebugHold);
 	}
 	UpdateAirLedgeCatch();
+	UpdateBufferedInput();
 	if (PendingCompanionOrder > 0)
 	{
 		const int32 Key = PendingCompanionOrder;
@@ -1023,6 +1024,20 @@ void ALECharacter::HandleLook(const FInputActionValue& Value)
 	AddControllerPitchInput(Axis.Y);
 }
 
+void ALECharacter::FaceRotation(FRotator NewControlRotation, float DeltaTime)
+{
+	// Turning the capsule mid-traversal would turn the montage's root motion with it (and the server's copy would turn
+	// differently): looking back during a vault sent the body sideways. Hold the heading until the traversal ends.
+	if (const ULECharacterMovementComponent* Move = GetLEMovement())
+	{
+		if (Move->IsTraversing() || Move->IsOnLadder())
+		{
+			return;
+		}
+	}
+	Super::FaceRotation(NewControlRotation, DeltaTime);
+}
+
 ALEButton* ALECharacter::FindInteractTarget() const
 {
 	const UWorld* World = GetWorld();
@@ -1099,8 +1114,13 @@ void ALECharacter::UpdateAirLedgeCatch()
 	const double Now = World->GetTimeSeconds();
 	const bool bJumpCatch = bJumpInputHeld && Now - JumpPressTime <= Parkour->AirCatchWindow;
 	const FVector Input = GetLastMovementInputVector().GetSafeNormal2D();
-	const bool bForwardCatch = Parkour->bAirMantleOnForward && FVector::DotProduct(Input, GetActorForwardVector().GetSafeNormal2D()) > 0.6f;
-	if (!(bJumpCatch || bForwardCatch) || Now - LastAirCatchScanTime < 0.06)
+	const FVector Facing = GetActorForwardVector().GetSafeNormal2D();
+	const bool bForwardCatch = Parkour->bAirMantleOnForward && FVector::DotProduct(Input, Facing) > 0.6f;
+	// Only catch ledges we are actually flying towards: jumping off a roof and turning round must not pull us back
+	// onto the edge we just left.
+	const FVector Vel2D = GetVelocity() * FVector(1.f, 1.f, 0.f);
+	const bool bMovingTowards = Vel2D.Size() < 150.f || FVector::DotProduct(Vel2D.GetSafeNormal(), Facing) > 0.3f;
+	if (!(bJumpCatch || bForwardCatch) || !bMovingTowards || Now - LastAirCatchScanTime < 0.06)
 	{
 		return;
 	}
@@ -1122,11 +1142,51 @@ void ALECharacter::HandleJumpPressed()
 		return;
 	}
 	const ULECharacterMovementComponent* Move = GetLEMovement();
-	if (Move && (Move->IsTraversing() || Move->IsRecoveringFromLanding()))
+	if (Move && (Move->IsTraversing() || Move->IsRecoveringFromLanding() || (Move->IsFalling() && !Move->HasCoyoteTime())))
 	{
+		JumpBufferTime = JumpPressTime; // too early: jump as soon as we are back on the ground (UpdateBufferedInput)
 		return;
 	}
 	Jump(); // CMC jump flag -> predicted and replayed by the server; GASP's jump databases animate it
+}
+
+void ALECharacter::UpdateBufferedInput()
+{
+	const UWorld* World = GetWorld();
+	ULECharacterMovementComponent* Move = GetLEMovement();
+	if (!World || !Move || !IsLocallyControlled() || !IsPlayerControlled())
+	{
+		return;
+	}
+	const double Now = World->GetTimeSeconds();
+	// A slide request outlives a tapped crouch key for a moment (it starts on the next move and, after a server
+	// correction, may have to start again); then it is dropped.
+	if (Move->WantsToSlide() && !Move->IsSliding() && !bCrouchInputHeld && Now - SlideRequestTime > 0.35)
+	{
+		Move->SetSlideInput(false);
+		UnCrouch();
+	}
+	if (Move->IsTraversing() || !Move->IsMovingOnGround())
+	{
+		return;
+	}
+	if (Now - JumpBufferTime <= JumpBufferWindow && !Move->IsRecoveringFromLanding())
+	{
+		JumpBufferTime = -10.0;
+		bSlideOnLanding = false;
+		const bool bHeld = bJumpInputHeld;
+		HandleJumpPressed();
+		bJumpInputHeld = bHeld;
+		return;
+	}
+	if (bSlideOnLanding)
+	{
+		bSlideOnLanding = false;
+		if (bCrouchInputHeld)
+		{
+			HandleCrouchPressed();
+		}
+	}
 }
 
 void ALECharacter::HandleJumpReleased()
@@ -1158,8 +1218,14 @@ void ALECharacter::HandleCrouchPressed()
 		return;
 	}
 	// Fast enough: slide (predicted custom movement mode); otherwise crouch.
+	if (Move->IsFalling() && GetVelocity().Size2D() >= Move->SlideEnterMinSpeed)
+	{
+		bSlideOnLanding = true; // land straight into a slide
+		return;
+	}
 	if (Move->CanStartSlide())
 	{
+		SlideRequestTime = GetWorld()->GetTimeSeconds();
 		Move->SetSlideInput(true);
 		return;
 	}
@@ -1174,14 +1240,16 @@ void ALECharacter::HandleCrouchReleased()
 	{
 		return;
 	}
-	if (Move->WantsToSlide() || Move->IsSliding())
+	if (Move->IsSliding())
 	{
-		Move->SetSlideInput(false); // the slide ends when the movement component says so (HandleSlideStateChanged)
-		if (!Move->IsSliding())
-		{
-			UnCrouch();
-		}
+		// A slide runs out on its own (speed, slope, jump): letting go of crouch does not cut it short.
+		// HandleSlideStateChanged clears the request and stands up when it ends.
 		return;
+	}
+	bSlideOnLanding = false;
+	if (Move->WantsToSlide())
+	{
+		return; // about to start: a tap is enough (UpdateBufferedInput drops the request if no slide comes of it)
 	}
 	UnCrouch();
 }
@@ -1196,6 +1264,10 @@ bool ALECharacter::CanJumpInternal_Implementation() const
 	if (Move && Move->IsSliding())
 	{
 		return JumpIsAllowedInternal(); // slide-jump: crouched capsule is allowed to jump
+	}
+	if (Move && Move->HasCoyoteTime() && !bIsCrouched)
+	{
+		return true; // just ran off an edge: the jump still counts
 	}
 	return Super::CanJumpInternal_Implementation();
 }

@@ -81,7 +81,7 @@ void ULEBodycamComponent::ApplyLensSettings()
 
 void ULEBodycamComponent::AddLandingImpact(float ImpactSpeed)
 {
-	const float Drop = LandingKick * (ImpactSpeed / 1000.f);
+	const float Drop = LandingKick * (ImpactSpeed / 1300.f); // impact speeds are ~1.3x higher since gravity scale 1.7
 	LandingVelocity -= Drop * FMath::Sqrt(LandingSpringStiffness);
 }
 

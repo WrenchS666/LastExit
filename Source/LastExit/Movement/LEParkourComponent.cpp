@@ -131,7 +131,9 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 	const bool bPreferUp = ViewPitch >= LookUpClimbPitch;
 
 	// 1) Find a facing wall within reach, in the vertical band where traversal is possible.
-	const float BandBottom = FeetZ + MinTraversalHeight;
+	// In the air an obstacle whose top is just above the feet (a window sill met in a dive) is still vaulted.
+	const float MinHeight = Movement->IsFalling() ? AirMinTraversalHeight : MinTraversalHeight;
+	const float BandBottom = FeetZ + MinHeight;
 	float BandTop = FeetZ + ClimbMaxHeight;
 	float SweepHalfHeight = FMath::Max(10.f, (BandTop - BandBottom) * 0.5f);
 	FVector SweepCentre(Location.X, Location.Y, (BandBottom + BandTop) * 0.5f);
@@ -140,7 +142,7 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 	bool bWall = World->SweepSingleByChannel(WallHit, SweepCentre, SweepCentre + Forward * Reach, FQuat::Identity,
 		ECC_Visibility, FCollisionShape::MakeCapsule(12.f, SweepHalfHeight), Params) && !WallHit.bStartPenetrating;
 	bool bFacadeClimb = false;
-	if (!bWall && bPreferUp)
+	if (!bWall && bPreferUp && bAllowFacadeClimb)
 	{
 		// Standing in a window opening (on the sill) the wall above starts inside the sweep. Sweep again from just
 		// outside the facade, behind us, so the next sill up is found on the outer face. The lintel keeps us from
@@ -202,8 +204,14 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 	const float TopZ = TopHit.ImpactPoint.Z;
 	const float Height = TopZ - FeetZ;
 	const bool bClimbable = HitActor->ActorHasTag(ClimbableTag) || (WallHit.GetComponent() && WallHit.GetComponent()->ComponentHasTag(ClimbableTag));
-	const float MaxHeight = (bFacadeClimb && bClimbable) ? FMath::Max(ClimbMaxHeight, FacadeClimbMaxHeight) : ClimbMaxHeight;
-	if (Height < MinTraversalHeight || Height > MaxHeight)
+	// Standing: only vaults and low mantles; in the air: what the arms reach. The server's validation scan (ExtraReach)
+	// allows both, since its copy may land or take off a frame apart from the client's.
+	const float GroundMax = FMath::Min(ClimbMaxHeight, GroundTraversalMaxHeight);
+	const float AirMax = FMath::Min(ClimbMaxHeight, AirReachHeight);
+	const float MaxHeight = (bFacadeClimb && bClimbable) ? FMath::Max(ClimbMaxHeight, FacadeClimbMaxHeight)
+		: ExtraReach > 0.f ? FMath::Max(GroundMax, AirMax)
+		: Movement->IsFalling() ? AirMax : GroundMax;
+	if (Height < MinHeight || Height > MaxHeight)
 	{
 		LE_PARKOUR_REJECT("obstacle height outside traversal range");
 	}
@@ -224,13 +232,23 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 
 	// 3) Vault check: does the obstacle end within VaultMaxDepth, with free ground beyond it?
 	//    Probes record the tallest point crossed so the path clears all of it.
-	if (Height <= HighVaultMaxHeight && !(bPreferUp && bClimbable))
+	// Looking up at a sill means "stand on it"; at a parapet with open sky above it still means "over it".
+	bool bStandOnSill = bPreferUp && bClimbable;
+	if (bStandOnSill)
+	{
+		FHitResult Overhead;
+		const FVector Above(TopProbe.X, TopProbe.Y, TopZ + 5.f);
+		bStandOnSill = World->LineTraceSingleByChannel(Overhead, Above, Above + FVector(0.f, 0.f, 260.f), ECC_Visibility, Params);
+	}
+	// Flying at a parapet: anything thin within arms' reach is crossed in one go, not stood on.
+	const float VaultHeightLimit = (Movement->IsFalling() || ExtraReach > 0.f) ? FMath::Max(HighVaultMaxHeight, AirReachHeight) : HighVaultMaxHeight;
+	if (Height <= VaultHeightLimit && !bStandOnSill)
 	{
 		float FarEdgeDistance = -1.f;
 		float CrossTopZ = TopZ;
 		float LastTopZ = TopZ;
 		const float MaxCrossTopZ = FeetZ + FMath::Max(VaultMaxHeight + VaultCrossExtraHeight, Height + 25.f);
-		for (float Depth = 30.f; Depth <= VaultMaxDepth + 1.f; Depth += 15.f)
+		for (float Depth = 30.f; Depth <= VaultMaxDepth + 15.f; Depth += 15.f)
 		{
 			const FVector Probe = WallPoint + Into * Depth;
 			FHitResult ProbeHit;
@@ -271,6 +289,8 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 				}
 			}
 
+			// The probes step 15 cm, so the far edge can lie past VaultMaxDepth: deeper than a vault is a mantle.
+			const bool bTooDeep = BackFaceDistance > VaultMaxDepth + 2.f;
 			const float CrossZ = CrossTopZ + RiseHalfHeight + TopClearance;
 			const FVector VaultRise(Rise.X, Rise.Y, CrossZ);
 			const FVector LandXY = WallPoint + Into * (BackFaceDistance + Radius + 25.f);
@@ -282,6 +302,7 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 			{
 				LandZ = LandHit.ImpactPoint.Z;
 			}
+			const bool bDropBehind = !bLandGround || LandZ < TopZ - 250.f;
 
 			const FVector Cross = FVector(WallPoint.X, WallPoint.Y, 0.f) + Into * (BackFaceDistance + Radius * 0.5f);
 			const FVector CrossLoc(Cross.X, Cross.Y, CrossZ);
@@ -297,7 +318,7 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 				UE_LOG(LogLastExitGame, Display, TEXT("  vault: depth %.0f crossTop %.0f land %s riseFree %d crossFree %d landFree %d"),
 					BackFaceDistance, CrossTopZ - FeetZ, bLandGround ? TEXT("ground") : TEXT("drop"), bRiseFree, bCrossFree, bLandFree);
 			}
-			if (bRiseFree && bCrossFree && bLandFree)
+			if (bRiseFree && bCrossFree && bLandFree && !bTooDeep)
 			{
 				Result.Type = Height <= LowVaultMaxHeight ? ELETraversalType::LowVault
 					: Height <= VaultMaxHeight ? ELETraversalType::Vault : ELETraversalType::HighVault;
@@ -308,7 +329,9 @@ FLETraversalData ULEParkourComponent::ScanForTraversalWithReach(float ExtraReach
 				Result.ObstacleDepth = BackFaceDistance;
 				const FVector BackLedgeXY = WallPoint + Into * BackFaceDistance;
 				Result.BackLedgeLocation = FVector(BackLedgeXY.X, BackLedgeXY.Y, LastTopZ);
-				Result.BackFloorLocation = FVector(LandXY.X, LandXY.Y, LandZ);
+				// With a drop behind there is no floor to put the feet on: stay up at the ledge (the vault ends in a leap).
+				Result.BackFloorLocation = FVector(LandXY.X, LandXY.Y, bDropBehind ? LastTopZ - 30.f : LandZ);
+				Result.bDropBehind = bDropBehind;
 			}
 		}
 	}
@@ -460,10 +483,12 @@ bool ULEParkourComponent::ChooseTraversalMontage(const FLETraversalData& Data, F
 	Query.bHasBackLedge = bVault;
 	Query.bHasBackFloor = bVault;
 	// Facade climbs (sill to sill) are taller than the tallest sample climb: pick it, motion warping lifts it.
-	Query.ObstacleHeight = FMath::Min(Data.ObstacleHeight, ClimbMaxHeight - 15.f);
-	Query.ObstacleDepth = Data.ObstacleDepth;
+	// Parapets caught in the air can be higher than the sample's vaults: same treatment.
+	Query.ObstacleHeight = FMath::Min(Data.ObstacleHeight, bVault ? 150.f : ClimbMaxHeight - 15.f);
+	// Concrete barriers are up to VaultMaxDepth deep; the sample's vault rows stop at 60 cm, so ask with at most 55.
+	Query.ObstacleDepth = bVault ? FMath::Min(Data.ObstacleDepth, 55.f) : Data.ObstacleDepth;
 	// Height of the back ledge above the floor behind it (a drop on the far side picks the GASP "vault" family).
-	Query.BackLedgeHeight = bVault ? FMath::Max(0.f, static_cast<float>(Data.BackLedgeLocation.Z - Data.BackFloorLocation.Z)) : 0.f;
+	Query.BackLedgeHeight = Data.bDropBehind ? 100.f : bVault ? FMath::Max(0.f, static_cast<float>(Data.BackLedgeLocation.Z - Data.BackFloorLocation.Z)) : 0.f;
 	Query.DistanceToLedge = FVector::Dist2D(OwnerCharacter->GetActorLocation(), Data.FrontLedgeLocation);
 	Query.Speed = OwnerCharacter->GetVelocity().Size2D();
 	Query.MovementMode = FName(Movement && Movement->IsFalling() ? TEXT("InAir") : TEXT("OnGround"));
@@ -712,7 +737,7 @@ bool ULEParkourComponent::StartTraversal(const FLETraversalData& Data, UAnimMont
 	Movement->OnTraversalFinished.AddUniqueDynamic(this, &ULEParkourComponent::OnMovementTraversalFinished);
 	Movement->BeginMontageTraversal(Data, Montage, FMath::Max(Exit, StartTime + 0.1f), bEndInFalling, ClientTimeStamp);
 
-	if (Anim->Montage_Play(Montage, 1.f, EMontagePlayReturnType::MontageLength, StartTime, true) <= 0.f)
+	if (Anim->Montage_Play(Montage, GetTraversalPlayRate(Data.Type), EMontagePlayReturnType::MontageLength, StartTime, true) <= 0.f)
 	{
 		EndTraversal(true);
 		return false;
@@ -727,6 +752,12 @@ bool ULEParkourComponent::StartTraversal(const FLETraversalData& Data, UAnimMont
 	}
 	NotifyTraversalStarted(Data, Montage, StartTime);
 	return true;
+}
+
+float ULEParkourComponent::GetTraversalPlayRate(ELETraversalType Type) const
+{
+	const bool bVault = Type == ELETraversalType::Vault || Type == ELETraversalType::LowVault || Type == ELETraversalType::HighVault;
+	return FMath::Clamp(bVault ? VaultPlayRate : MantlePlayRate, 0.5f, 3.f);
 }
 
 void ULEParkourComponent::EndTraversal(bool bCancelled)
@@ -755,8 +786,10 @@ void ULEParkourComponent::EndTraversal(bool bCancelled)
 			Movement->EndMontageTraversal(bEndInFalling);
 		}
 	}
-	if (bCancelled && CurrentMontage)
+	if (CurrentMontage)
 	{
+		// Also on a normal end: the rest of the clip (standing up, settling) would hold the body and the head camera
+		// while the player is already running again.
 		if (UAnimInstance* Anim = GetAnimInstance(); Anim && Anim->Montage_IsPlaying(CurrentMontage))
 		{
 			Anim->Montage_Stop(0.2f, CurrentMontage);
@@ -775,8 +808,19 @@ void ULEParkourComponent::OnMontageBlendingOut(UAnimMontage* Montage, bool bInte
 	// A remote client's traversal on the server ends when the client's moves leave it (movement component), not when
 	// the server's own copy of the montage blends out: that copy started later.
 	const bool bRemoteOnServer = OwnerCharacter && OwnerCharacter->HasAuthority() && !OwnerCharacter->IsLocallyControlled();
-	if (bRemoteOnServer && !bInterrupted)
+	if (bRemoteOnServer)
 	{
+		if (bInterrupted)
+		{
+			EndTraversal(false); // the clip was cut on the server's copy: keep following the client's moves to their end
+		}
+		return;
+	}
+	if (Movement && Movement->IsMontageTraversing())
+	{
+		// This runs in the pose tick, before this frame's move (GASP's blend-out notifies stop the mantle clips early):
+		// ending here would let the clip's last root motion replace the exit velocity. The movement component sees that
+		// the clip no longer plays and ends the traversal right after the move.
 		return;
 	}
 	EndTraversal(bInterrupted);
@@ -825,7 +869,7 @@ void ULEParkourComponent::OnRep_LastTraversal()
 		ApplyWarpTargets(LastTraversal.Montage, Data);
 		if (UAnimInstance* Anim = GetAnimInstance())
 		{
-			Anim->Montage_Play(LastTraversal.Montage, 1.f, EMontagePlayReturnType::MontageLength, LastTraversal.StartTime, true);
+			Anim->Montage_Play(LastTraversal.Montage, GetTraversalPlayRate(LastTraversal.Type), EMontagePlayReturnType::MontageLength, LastTraversal.StartTime, true);
 		}
 	}
 	OnParkourAction.Broadcast(LastTraversal.Type, LastTraversal.ObstacleHeight);
@@ -930,7 +974,7 @@ void ULEParkourComponent::Server_RequestTraversal_Implementation(const FLETraver
 			return;
 		}
 		// Some of the client's traversal moves were already simulated without it: skip that much of the montage.
-		const float Skip = (AlreadySimulated > 0.f && AlreadySimulated < 1.f) ? AlreadySimulated : 0.f;
+		const float Skip = (AlreadySimulated > 0.f && AlreadySimulated < 1.f) ? AlreadySimulated * GetTraversalPlayRate(Data.Type) : 0.f;
 		StartTraversal(Data, Montage, FMath::Clamp(Start + Skip, 0.f, Montage->GetPlayLength() * 0.6f), ClientTimeStamp);
 		return;
 	}

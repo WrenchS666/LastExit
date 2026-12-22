@@ -122,6 +122,10 @@ struct FLETraversalData
 	UPROPERTY(BlueprintReadOnly, Category = "Traversal")
 	float ObstacleDepth = 0.f;
 
+	/** Nothing to land on right behind the obstacle (roof parapet, upper window): a vault taken at speed leaps off it. */
+	UPROPERTY(BlueprintReadOnly, Category = "Traversal")
+	bool bDropBehind = false;
+
 	/** Actor being traversed. Local only: each machine fills it from its own scan; never sent over the network. */
 	UPROPERTY(Transient, NotReplicated)
 	TWeakObjectPtr<AActor> ObstacleActor;

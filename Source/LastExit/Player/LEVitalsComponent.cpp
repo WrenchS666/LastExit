@@ -45,7 +45,7 @@ void ULEVitalsComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 	const ACharacter* Character = Cast<ACharacter>(GetOwner());
 	const ULECharacterMovementComponent* Move = Character ? Cast<ULECharacterMovementComponent>(Character->GetCharacterMovement()) : nullptr;
 	// The server's own movement simulation decides whether this character is sprinting.
-	if (Move && Move->IsSprinting() && Character->GetVelocity().Size2D() > 50.f)
+	if (!bInfiniteStamina && Move && Move->IsSprinting() && Character->GetVelocity().Size2D() > 50.f)
 	{
 		SetStamina(Stamina - SprintStaminaPerSecond * DeltaTime);
 	}

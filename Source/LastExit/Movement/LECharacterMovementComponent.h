@@ -36,16 +36,16 @@ class LASTEXIT_API ULECharacterMovementComponent : public UCharacterMovementComp
 public:
 	ULECharacterMovementComponent();
 
-	// ---------- Speeds (the Game Animation Sample's CMC character values: its databases are authored for them) ----------
+	// ---------- Speeds (close to THE FINALS' Light build; the GASP databases, authored for 500/350/300, still cover them) ----------
 	/** Run speed moving forward (MaxWalkSpeed is set to this). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Speed", meta = (ClampMin = "0"))
-	float RunSpeedForward = 500.f;
+	float RunSpeedForward = 550.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Speed", meta = (ClampMin = "0"))
-	float RunSpeedStrafe = 350.f;
+	float RunSpeedStrafe = 440.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Speed", meta = (ClampMin = "0"))
-	float RunSpeedBackward = 300.f;
+	float RunSpeedBackward = 380.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Speed", meta = (ClampMin = "0"))
 	float CrouchSpeedForward = 225.f;
@@ -71,7 +71,7 @@ public:
 	// ---------- Slide ----------
 	/** Minimum horizontal speed needed to start a slide (crouch pressed while moving this fast). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Slide")
-	float SlideEnterMinSpeed = 550.f;
+	float SlideEnterMinSpeed = 580.f; // above the run speed: slides start from a sprint
 
 	/** The slide ends when horizontal speed drops below this. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Slide")
@@ -79,17 +79,27 @@ public:
 
 	/** Speed added in the movement direction when a slide starts. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Slide")
-	float SlideEnterImpulse = 250.f;
+	float SlideEnterImpulse = 80.f;
 
 	/** Extra gravity along slopes while sliding (accelerates downhill slides). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Slide")
 	float SlideGravityForce = 4000.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Slide")
-	float SlideFriction = 0.35f;
+	float SlideFriction = 0.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Slide")
-	float SlideBrakingDeceleration = 250.f;
+	float SlideBrakingDeceleration = 450.f;
+
+	/**
+	 * Entry speed = current speed x SlideEntrySpeedScale + SlideEnterImpulse (capped at SlideMaxEntrySpeed). With constant
+	 * braking the slide then lasts (entry - exit) / braking: about 1.5 s / 8.5 m from a sprint, 1.1 s / 5.5 m from 550.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Slide")
+	float SlideEntrySpeedScale = 1.2f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Slide")
+	float SlideMaxEntrySpeed = 1050.f;
 
 	/** Seconds before another slide may start. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Slide")
@@ -98,7 +108,7 @@ public:
 	// ---------- Landing ----------
 	/** Downward speed (cm/s) above which a landing counts as hard and slows the player. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Landing")
-	float HardLandingSpeed = 1200.f;
+	float HardLandingSpeed = 1550.f; // same drop height as 1200 under the old gravity
 
 	/** Movement speed multiplier during hard-landing recovery. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Landing", meta = (ClampMin = "0", ClampMax = "1"))
@@ -157,14 +167,30 @@ public:
 
 	/** Share of the speed a vault / mantle-climb is entered with that the player keeps when it ends (momentum). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Traversal")
-	float TraversalKeepSpeedVault = 0.95f;
+	float TraversalKeepSpeedVault = 1.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Traversal")
-	float TraversalKeepSpeedClimb = 0.6f;
+	float TraversalKeepSpeedClimb = 0.9f;
+
+	/**
+	 * A vault with a drop behind it (roof parapet) entered at least this fast ends in a leap: upward speed of a normal
+	 * jump and up to SprintSpeed x TraversalLeapSpeedScale forward. Slower than this it just steps over the edge.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Traversal")
+	float TraversalLeapMinSpeed = 300.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Traversal")
+	float TraversalLeapSpeedScale = 1.1f;
 
 	/** In the air the speed cap is the horizontal speed at take-off (a sprint jump stays a sprint), at least the run. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Air")
 	bool bKeepTakeoffSpeedInAir = true;
+
+	/** A jump is still allowed this long after running off an edge. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Air")
+	float CoyoteTime = 0.12f;
+
+	bool HasCoyoteTime() const { return MovementMode == MOVE_Falling && CoyoteTimeRemaining > 0.f; }
 
 	/**
 	 * Server, during a remote client's montage traversal: the client's position is accepted (no correction) while it
@@ -310,6 +336,8 @@ private:
 	float SlideCooldownRemaining = 0.f;
 	float LandingRecoveryRemaining = 0.f;
 	float LastLandingImpactSpeed = 0.f;
+	bool bTraversalLeap = false;       // the running traversal ends in a leap (drop behind it)
+	float CoyoteTimeRemaining = 0.f;
 	float TakeoffSpeed = 0.f;          // horizontal speed when the character left the ground (air speed cap)
 	float TraversalEntrySpeed = 0.f;   // horizontal speed when the traversal started (exit momentum)
 

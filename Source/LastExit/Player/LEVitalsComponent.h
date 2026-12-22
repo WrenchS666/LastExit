@@ -33,6 +33,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LastExit|Vitals")
 	float SprintStaminaPerSecond = 22.f;
 
+	/** Sprinting costs no stamina (stamina stays full). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Vitals")
+	bool bInfiniteStamina = true;
+
 	/** Stamina regained per second while not sprinting. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LastExit|Vitals")
 	float StaminaRegenPerSecond = 12.f;
@@ -43,14 +47,14 @@ public:
 
 	/** Landings faster than this (cm/s, vertical) hurt. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LastExit|Vitals")
-	float DangerousLandingSpeed = 1300.f;
+	float DangerousLandingSpeed = 1700.f; // same drop height as 1300 under the old gravity (impact speed x 1.3)
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LastExit|Vitals")
 	float FallDamageBase = 10.f;
 
 	/** Extra damage per cm/s above DangerousLandingSpeed. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LastExit|Vitals")
-	float FallDamagePerSpeed = 0.08f;
+	float FallDamagePerSpeed = 0.06f;
 
 	UFUNCTION(BlueprintPure, Category = "LastExit|Vitals")
 	float GetHealth() const { return Health; }

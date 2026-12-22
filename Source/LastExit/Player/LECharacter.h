@@ -240,7 +240,7 @@ protected:
 
 	/** Landings slower than this (cm/s: stairs, kerbs, small steps) play no landing animation and no camera dip. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Movement")
-	float MinLandingReactionSpeed = 300.f;
+	float MinLandingReactionSpeed = 400.f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Visuals")
 	TSoftObjectPtr<USkeletalMesh> DefaultArmsMesh;
@@ -282,6 +282,9 @@ protected:
 	void HandleMove(const FInputActionValue& Value);
 	void HandleLook(const FInputActionValue& Value);
 	void HandleJumpPressed();
+
+	/** The body keeps its heading during a vault/mantle/climb and on a ladder; the view (control rotation) stays free. */
+	virtual void FaceRotation(FRotator NewControlRotation, float DeltaTime = 0.f) override;
 	void HandleInteract();
 	class ALEButton* FindInteractTarget() const;
 	void HandleJumpReleased();
@@ -323,6 +326,16 @@ protected:
 	void UpdateAirLedgeCatch();
 	bool bJumpInputHeld = false;
 	double JumpPressTime = -10.0;
+
+	/** Jump / crouch pressed a moment too early (in the air, during a vault): carried out on landing. */
+	void UpdateBufferedInput();
+	double JumpBufferTime = -10.0;
+	double SlideRequestTime = -10.0;
+	bool bSlideOnLanding = false;
+
+	/** How early before landing a jump press still counts. */
+	UPROPERTY(EditAnywhere, Category = "LastExit|Movement")
+	float JumpBufferWindow = 0.18f;
 	double LastAirCatchScanTime = -10.0;
 
 	UPROPERTY(Transient)

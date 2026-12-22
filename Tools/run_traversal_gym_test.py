@@ -75,8 +75,13 @@ def gym_setup():
         STATE["throttle_name"] = "bThrottleCPUWhenNotForeground"
     except Exception as exc:
         note("throttle: %r" % (exc,))
-    for c in ("r.ScreenPercentage 70", "NetEmulation.PktLag 100", "le.Cheat.NoDamage 1", "le.Test.Target 2", "le.Companion.Enable 0"):
+    for c in ("r.ScreenPercentage 70", "NetEmulation.PktLag 100", "le.Cheat.NoDamage 1", "le.Test.Target 2", "le.Companion.Enable 1"):
         cmd(c)
+    # The gym has ambient zombies; one standing in a slide lane or doorway decides the result. Restored in end_summary.
+    cmd("le.Zombies.Enable 0")
+    d = director()
+    if d:
+        d.despawn_all()
     STATE["corr0"] = corrections()
 
 
@@ -148,11 +153,12 @@ def facade_stage(r):
     x, y = world_of("FacadeHouse", 200, -60)
 
     def start():
-        note("STAGE facade climb (window column A, look up 35, jump held)")
+        note("STAGE facade (window column A, look up 35, jump held): stand on the first sill, no window-to-window climb")
         put(x, y, 0, 90, 35)
     r.add(1.0, start)
     r.add(1.5, lambda: where("in front of the facade"))
-    for i, expect in enumerate([90, 430, 770, 1110, 1360]):
+    # Window-to-window climbing is off (bAllowFacadeClimb): the first sill is reached, the next ones are not.
+    for i, expect in enumerate([90, 90, 90]):
         r.add(0.2, lambda: cmd("le.Test.Face 90 35"))
         r.add(0.1, lambda: cmd("le.Test.Press Jump 0.9"))
         r.add(2.6, lambda i=i, expect=expect: STATE.setdefault("climb", []).append((expect, where("jump %d (expect feet %d)" % (i + 1, expect)))))
@@ -314,7 +320,7 @@ def stairs_stage(r):
             l = where("floor %d flight %s (expect feet %.0f)" % (f, which, expect))
             STATE.setdefault("stairs", []).append(abs(l.z - HH - expect) < 25)
         return c
-    r.add(1.0, lambda: note("STAGE stairs, FacadeHouse: every flight from the ground floor to the top floor"))
+    r.add(1.0, lambda: (note("STAGE stairs, FacadeHouse: every flight from the ground floor to the top floor"), park_mate()))
     for f in range(b["floors"] - 1):
         for which in ("A", "B"):
             r.add(0.5, flight(f, which))
@@ -356,7 +362,8 @@ def air_mantle_stage(r):
         cmd("le.Test.AutoRun 1")
     r.add(1.0, start)
     r.add(0.35, lambda: cmd("le.Test.Press Jump 0.1"))
-    r.add(2.5, lambda: cmd("le.Test.AutoRun 0"))
+    r.add(1.3, lambda: cmd("le.Test.AutoRun 0"))
+    r.add(1.5, lambda: None)  # let the mantle finish before the next teleport
 
     def check():
         l = where("after the jump")
@@ -445,7 +452,329 @@ def view_stage(r):
     r.add(1.6, lambda: (cmd("le.Test.AutoRun 0"), STATE.update(sampler=None), cam_report("dive", "window dive (sill at 90, lintel at 300)")))
 
 
+def park_mate():
+    """After the start check, remove the client's teammate: it follows into stairwells, windows and slide lanes and
+    makes the scripted runs depend on where it happens to stand."""
+    for m in unreal.GameplayStatics.get_all_actors_of_class(STATE["world"], unreal.Character):
+        try:
+            if m.get_companion_leader() == STATE["client"]:
+                ctrl = m.get_controller()
+                m.destroy_actor()
+                if ctrl:
+                    ctrl.destroy_actor()
+        except Exception:
+            pass
+
+
+def basics_stage(r):
+    def start():
+        note("STAGE basics: AI teammate at start, gravity / jump, stamina")
+        c = STATE["client"]
+        mates = []
+        for m in unreal.GameplayStatics.get_all_actors_of_class(STATE["world"], unreal.Character):
+            try:
+                if m.get_companion_leader() is not None:
+                    mates.append(m)
+            except Exception:
+                pass
+        mine = [m for m in mates if m.get_companion_leader() == c]
+        note("  teammates on the server: %d; the client's: %s" % (len(mates), ("%.1f m away" % (mine[0].get_distance_to(c) / 100.0)) if mine else "NONE"))
+        mv = STATE["client_local"].get_editor_property("character_movement")
+        note("  client movement: gravity scale %.2f, jump z %.0f" % (mv.get_editor_property("gravity_scale"), mv.get_editor_property("jump_z_velocity")))
+        put(300, -200, 0, 90, 0)
+    r.add(1.0, start)
+
+    r.add(0.5, park_mate)
+
+    def moves():
+        return [STATE["client"].get_editor_property("character_movement"), STATE["client_local"].get_editor_property("character_movement")]
+
+    def jump_with(jz):
+        def go():
+            for mv in moves():
+                mv.set_editor_property("jump_z_velocity", float(jz))
+            put(1100, -350, 0, 180, 0)  # open street: nothing to vault within reach
+        def press():
+            c = STATE["client_local"]
+            STATE["jump"] = {"base": c.get_actor_location().z, "max": c.get_actor_location().z, "t0": time.time(), "land": None, "air": False}
+            cmd("le.Test.Press Jump 0.1")
+
+            def sample():
+                j = STATE["jump"]
+                z = STATE["client_local"].get_actor_location().z
+                j["max"] = max(j["max"], z)
+                falling = "FALLING" in str(STATE["client_local"].get_editor_property("character_movement").get_editor_property("movement_mode")).upper()
+                if falling:
+                    j["air"] = True
+                elif j["air"] and j["land"] is None:
+                    j["land"] = time.time()
+            STATE["sampler"] = sample
+        def done():
+            STATE["sampler"] = None
+            j = STATE["jump"]
+            air = (j["land"] - j["t0"]) if j["land"] else -1
+            note("  jump z %d: apex %.0f cm above the start, %.2f s from the press to landing" % (jz, j["max"] - j["base"], air))
+        return go, press, done
+    for jz in (605, 660, 720):
+        go, press, done = jump_with(jz)
+        r.add(0.8, go)
+        r.add(1.0, press)
+        r.add(1.8, done)
+    r.add(0.2, lambda: ([mv.set_editor_property("jump_z_velocity", 605.0) for mv in moves()], cmd("le.Test.AutoRun 2")))
+
+    def stamina():
+        cmd("le.Test.AutoRun 0")
+        try:
+            v = STATE["client"].get_component_by_class(unreal.LEVitalsComponent)
+            note("  stamina after 6 s of sprint: %.0f / %.0f" % (v.get_stamina(), v.get_editor_property("max_stamina")))
+        except Exception as exc:
+            note("  stamina: %r" % (exc,))
+    r.add(6.0, stamina)
+
+
+def mode_of(c):
+    return str(c.get_editor_property("character_movement").get_editor_property("movement_mode")).upper()
+
+
+def parkour_feel_stage(r):
+    def no_climb():
+        note("STAGE parkour feel: no climbing a 2.6 m container from a standstill (tap jump, no forward)")
+        park_mate()
+        put(2650, -620, 0, 90, 0)
+    r.add(1.0, no_climb)
+    r.add(0.8, lambda: cmd("le.Test.Press Jump 0.1"))
+
+    def no_climb_check():
+        l = where("after tapping jump at the container")
+        note("  stayed on the ground (no climb): %s" % (l.z - HH < 50))
+    r.add(1.8, no_climb_check)
+
+    def vault_turn():
+        note("STAGE vault a barrier while turning to look back mid-vault")
+        STATE["corr_v"] = corrections()
+        put(300, -265, 0, 90, 0)  # barrier at (300, -150): 2 m wide, 60 cm deep, 72 cm high; front face at y -180
+    r.add(0.5, vault_turn)
+    r.add(0.8, lambda: cmd("le.Test.Press Jump 0.1"))
+    r.add(0.15, lambda: cmd("le.Test.Face 270 0"))  # look back while the vault runs
+
+    def vault_check():
+        l = where("after the vault (looking back)")
+        note("  over the barrier: %s (y %.0f > -100); corrections during it: %d" % (l.y > -100, l.y, corrections() - STATE["corr_v"]))
+    r.add(1.5, vault_check)
+
+    def roof_jump():
+        note("STAGE jump over the roof parapet and look back at the building mid-air (no input)")
+        STATE["corr_r"] = corrections()
+        put(300, 690, GL.building("FacadeHouse")["height"], 270, 0)  # facing the street over the front parapet
+    r.add(0.5, roof_jump)
+    r.add(0.8, lambda: cmd("le.Test.Press Jump 0.1"))
+    r.add(0.5, lambda: cmd("le.Test.Face 90 0"))
+    r.add(2.5, lambda: None)
+
+    def roof_check():
+        l = where("after the roof jump")
+        note("  not pulled back onto the roof: %s (feet %.0f); corrections: %d" % (l.z - HH < 100, l.z - HH, corrections() - STATE["corr_r"]))
+    r.add(0.5, roof_check)
+
+    def slide(tag, hold):
+        def go():
+            put(-1200, -420, 0, 0, 0)
+        def start():
+            c = STATE["client_local"]
+            STATE["slide"] = {"start": None, "end": None, "p0": None, "p1": None, "v0": 0.0}
+            cmd("le.Test.Slide 0 1.2 %.2f" % hold)
+
+            def sample():
+                sl = STATE["slide"]
+                c = STATE["client_local"]
+                custom = "CUSTOM" in mode_of(c)
+                v = c.get_velocity()
+                if custom and sl["start"] is None:
+                    sl["start"], sl["p0"], sl["v0"] = time.time(), c.get_actor_location(), math.hypot(v.x, v.y)
+                if not custom and sl["start"] is not None and sl["end"] is None:
+                    sl["end"], sl["p1"] = time.time(), c.get_actor_location()
+                sl.setdefault("log", []).append((time.time(), c.get_actor_location(), math.hypot(v.x, v.y), "slide" if custom else "-"))
+            STATE["sampler"] = sample
+        def done():
+            STATE["sampler"] = None
+            sl = STATE["slide"]
+            lg = sl.get("log", [])
+            prev = None
+            for q in lg:
+                if prev and prev[2] - q[2] > 120:
+                    near = []
+                    for o in unreal.GameplayStatics.get_all_actors_of_class(STATE["client_world"], unreal.Actor):
+                        if o == STATE["client_local"]:
+                            continue
+                        try:
+                            org, ext = o.get_actor_bounds(True)
+                        except Exception:
+                            continue
+                        dx = max(0.0, abs(org.x - q[1].x) - ext.x)
+                        dy = max(0.0, abs(org.y - q[1].y) - ext.y)
+                        if math.hypot(dx, dy) < 60 and org.z + ext.z > 20:
+                            near.append(o.get_name())
+                    note("    speed %.0f -> %.0f at (%.0f, %.0f) %s; near: %s" % (prev[2], q[2], q[1].x, q[1].y, q[3], near[:6]))
+                prev = q
+            if lg:
+                note("    from (%.0f, %.0f) to (%.0f, %.0f)" % (lg[0][1].x, lg[0][1].y, lg[-1][1].x, lg[-1][1].y))
+            if sl["start"] and sl["end"]:
+                note("  %s: entered at %.0f cm/s, slid %.2f s over %.1f m" % (tag, sl["v0"], sl["end"] - sl["start"], (sl["p1"] - sl["p0"]).length() / 100.0))
+            else:
+                note("  %s: no complete slide recorded (start %s, end %s)" % (tag, sl["start"] is not None, sl["end"] is not None))
+        return go, start, done
+    r.add(0.5, lambda: (note("STAGE slide length from a sprint"), cmd("le.NetDebug 1")))
+    for tag, hold in (("slide, crouch held", 2.5), ("slide, crouch tapped (0.15 s)", 0.15), ("slide, tapped again", 0.15), ("slide, tapped 0.05 s", 0.05)):
+        go, start, done = slide(tag, hold)
+        r.add(0.5, go)
+        r.add(0.8, start)
+        r.add(4.5, done)
+    r.add(0.1, lambda: cmd("le.NetDebug 0"))
+
+
+def parkour_comps():
+    return [STATE[k].get_component_by_class(unreal.LEParkourComponent) for k in ("client", "client_local")]
+
+
+def flow_track(trigger=None, action=None):
+    """Sampler: records the client's motion every frame; runs action once when trigger(location, falling) is true."""
+    f = STATE["flow"] = {"s": [], "fired": None, "t0": time.time()}
+
+    def sample():
+        c = STATE["client_local"]
+        l, v, m = c.get_actor_location(), c.get_velocity(), mode_of(c)
+        kind = "fly" if "FLYING" in m else "fall" if "FALLING" in m else "custom" if "CUSTOM" in m else "walk"
+        prev = f["s"][-1] if f["s"] else None
+        now = time.time()
+        # Root motion moves the capsule without a meaningful velocity: speed from the positions.
+        sp = math.hypot(l.x - prev[1].x, l.y - prev[1].y) / max(1e-3, now - prev[0]) if prev else 0.0
+        f["s"].append((now, l, v, kind, sp))
+        if f["fired"] is None and trigger and trigger(l, v, kind):
+            f["fired"] = now
+            action()
+    STATE["sampler"] = sample
+
+
+def span(kind):
+    t = [x[0] for x in STATE["flow"]["s"] if x[3] == kind]
+    return (t[-1] - t[0]) if t else 0.0
+
+
+def phases(s):
+    kinds = []
+    for x in s:
+        if not kinds or kinds[-1][0] != x[3]:
+            kinds.append([x[3], x[1], x[2]])
+    return "; ".join("%s at (%.0f, %.0f) feet %.0f v %.0f/%.0f" % (k, l.x, l.y, l.z - HH, math.hypot(v.x, v.y), v.z) for k, l, v in kinds[:9])
+
+
+def flow_stage(r):
+    def clear():
+        note("STAGE flow: speed and time through obstacles")
+        place(STATE["host"], 3600, -2000, 0, 150)
+        STATE["corr_f"] = corrections()
+    r.add(0.5, clear)
+
+    def rates(v, m):
+        for p in parkour_comps():
+            p.set_editor_property("vault_play_rate", v)
+            p.set_editor_property("mantle_play_rate", m)
+    press = lambda: cmd("le.Test.Press Jump 0.1")
+
+    for label, v, m in (("old rate 1.0", 1.0, 1.0), ("new rate", 1.9, 2.1)):
+        def barrier(v=v, m=m):
+            rates(v, m)
+            put(300, -560, 0, 90, 0)
+        r.add(1.0, barrier)
+        r.add(0.8, lambda: (flow_track(lambda l, vel, k: l.y > -285, press), cmd("le.Test.AutoRun 2")))
+
+        def barrier_done(label=label):
+            cmd("le.Test.AutoRun 0")
+            STATE["sampler"] = None
+            s = STATE["flow"]["s"]
+            fly = [x for x in s if x[3] == "fly"]
+            before = max([x[4] for x in s if not fly or x[0] < fly[0][0]] or [0])
+            after = [x for x in s if fly and x[0] > fly[-1][0]]
+            v0 = math.hypot(after[1][2].x, after[1][2].y) if len(after) > 1 else -1
+            note("  sprint over the 72 cm barrier, %s: in the vault %.2f s, speed %.0f before, %.0f right after; end y %.0f" % (label, span("fly"), before, v0, s[-1][1].y))
+        r.add(2.4, barrier_done)
+
+        def cont():
+            put(2650, -900, 0, 90, 0)
+        r.add(0.5, cont)
+        r.add(0.1, lambda: cmd("le.NetDebug 1"))
+        r.add(0.8, lambda: (flow_track(lambda l, vel, k: l.y > -720, press), cmd("le.Test.AutoRun 2")))
+
+        def cont_done(label=label):
+            cmd("le.Test.AutoRun 0")
+            STATE["sampler"] = None
+            s = STATE["flow"]["s"]
+            fly = [x for x in s if x[3] == "fly"]
+            after = [x for x in s if fly and x[0] > fly[-1][0]]
+            v0 = math.hypot(after[1][2].x, after[1][2].y) if len(after) > 1 else -1
+            note("  sprint jump onto the 2.6 m container, %s: mantle %.2f s, %.0f cm/s right after; reached the top: %s" % (
+                label, span("fly"), v0, any(abs(x[1].z - HH - 260) < 25 for x in after)))
+            note("    phases: " + phases(s))
+            i1 = next((i for i, x in enumerate(s) if fly and x[0] > fly[-1][0]), 0)
+            note("    speed after the mantle: " + " ".join("%.2fs:%.0f" % (x[0] - s[i1][0], math.hypot(x[2].x, x[2].y)) for x in s[i1:i1 + 40:4]))
+        r.add(2.8, cont_done)
+        r.add(0.0, lambda: cmd("le.NetDebug 0"))
+
+    H = GL.building("FacadeHouse")["height"]
+
+    def roof(tag, trig_x):
+        r.add(1.0, lambda: put(300, 900, H, 0, 0))
+        r.add(0.8, lambda: (flow_track(lambda l, vel, k: l.x > trig_x, press), cmd("le.Test.AutoRun 2")))
+
+        def done():
+            cmd("le.Test.AutoRun 0")
+            STATE["sampler"] = None
+            s = STATE["flow"]["s"]
+            i0 = next((i for i, x in enumerate(s) if x[0] == STATE["flow"]["fired"]), 0)
+            end = next((x for x in s[i0:] if x[1].x > 1870 and x[3] == "walk"), None)
+            low = min(x[1].z for x in s[i0:]) - HH
+            note("  roof to roof over 8 m, %s: on the other roof %s, %.2f s from the press; lowest feet %.0f (roof %.0f), in vault/mantle %.2f s, end %s" % (
+                tag, bool(end) and abs(end[1].z - HH - H) < 30, (end[0] - STATE["flow"]["fired"]) if end else -1, low, H, span("fly"), fmt(s[-1][1])))
+            kinds = []
+            for x in s[i0:]:
+                if not kinds or kinds[-1][0] != x[3]:
+                    kinds.append([x[3], x[1], x[2]])
+            note("    phases: " + "; ".join("%s at x %.0f feet %.0f v %.0f/%.0f" % (k, l.x, l.z - HH, math.hypot(v.x, v.y), v.z) for k, l, v in kinds[:9]))
+        r.add(4.0, done)
+    roof("Space at the parapet", 890)
+    roof("Space 1.5 m early", 800)
+
+    def coyote():
+        put(2350, 1200, H, 180, 0)
+    r.add(1.0, coyote)
+    r.add(0.8, lambda: (flow_track(lambda l, vel, k: k == "fall", press), cmd("le.Test.AutoRun 2")))
+
+    def coyote_done():
+        cmd("le.Test.AutoRun 0")
+        STATE["sampler"] = None
+        s = STATE["flow"]["s"]
+        note("  Space just after running off an edge: jumped %s (max up speed %.0f)" % (max(x[2].z for x in s) > 300, max(x[2].z for x in s)))
+    r.add(1.6, coyote_done)
+
+    r.add(1.5, lambda: put(1100, -350, 0, 180, 0))
+
+    def buf():
+        flow_track(lambda l, vel, k: k == "fall" and vel.z < -100 and l.z - HH < 45, press)
+        press()
+    r.add(1.0, buf)
+
+    def buf_done():
+        STATE["sampler"] = None
+        s = STATE["flow"]["s"]
+        jumps = sum(1 for a, b in zip(s, s[1:]) if a[3] == "walk" and b[3] == "fall")
+        note("  Space pressed just before landing: %d jumps from 2 presses" % jumps)
+        note("  corrections in the flow stage: %d" % (corrections() - STATE["corr_f"]))
+    r.add(2.2, buf_done)
+
+
 def end_summary():
+    cmd("le.Zombies.Enable 1")
+    cmd("le.Test.Target 0")
     note("client corrections during the test: %d" % (corrections() - STATE.get("corr0", 0)))
 
 
@@ -456,6 +785,14 @@ def main():
     r.add(0.0, begin_play)
     r.add(4.0, start_pie)
     r.add(30.0, gym_setup)
+    basics_stage(r)
+    flow_stage(r)
+    parkour_feel_stage(r)
+    if globals().get("ONLY") == "flow":
+        r.add(0.5, end_summary)
+        r.add(0.1, lambda: cmd("le.Cheat.NoDamage 0"))
+        r.handle = unreal.register_slate_post_tick_callback(r.tick)
+        return
     view_stage(r)
     stairs_stage(r)
     sprint_parapet_stage(r)

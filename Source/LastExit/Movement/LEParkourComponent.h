@@ -110,6 +110,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
 	float MinTraversalHeight = 45.f;
 
+	/** In the air (a running jump at a window), obstacles only this far above the feet are still vaulted. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
+	float AirMinTraversalHeight = 15.f;
+
 	/** Thin obstacles up to this height are hurdled (LowVault). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
 	float LowVaultMaxHeight = 95.f;
@@ -126,7 +130,7 @@ public:
 	 * it hurdles/vaults obstacles thinner than 60 cm and mantles onto anything deeper.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
-	float VaultMaxDepth = 55.f;
+	float VaultMaxDepth = 65.f;
 
 	/** How far along the top a mantle measures the obstacle's depth (the GASP chooser needs depth >= 60 for mantles). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
@@ -146,9 +150,27 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
 	float LookUpClimbPitch = 20.f;
 
+	/**
+	 * Standing in a window opening, look up + jump climbs to the next sill one floor up (FacadeClimbMaxHeight).
+	 * Off: windows are entered and stood in, but a facade is not climbed window to window.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
+	bool bAllowFacadeClimb = false;
+
 	/** Standing in a window opening, the next sill up a Climbable facade can be this high (one floor). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
 	float FacadeClimbMaxHeight = 360.f;
+
+	/**
+	 * Pressing jump while standing only vaults or mantles obstacles up to this height; anything taller is a normal jump
+	 * and is mantled in the air if the hands can reach it (THE FINALS: no climbing a wall from a standstill).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
+	float GroundTraversalMaxHeight = 160.f;
+
+	/** In the air, a ledge can be caught up to this far above the feet (arms' reach). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
+	float AirReachHeight = 210.f;
 
 	/** Narrowest Climbable ledge (window sill, AC unit) that can be stood on. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour")
@@ -214,7 +236,20 @@ public:
 
 	/** Seconds of montage played after the last warp window before normal movement resumes (vaults/hurdles). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour|Animation")
-	float PostTraversalTime = 0.2f;
+	float PostTraversalTime = 0.1f;
+
+	/**
+	 * Playback speed of the traversal animations. The sample's clips are paced for a third-person adventure (a hurdle
+	 * takes ~1.4 s); a shooter needs the body over the obstacle and running again. Fixed per type, so the owning
+	 * client, the server and the proxies all play the same rate.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour|Animation", meta = (ClampMin = "0.5", ClampMax = "3"))
+	float VaultPlayRate = 1.9f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour|Animation", meta = (ClampMin = "0.5", ClampMax = "3"))
+	float MantlePlayRate = 2.1f;
+
+	float GetTraversalPlayRate(ELETraversalType Type) const;
 
 	/** Extra seconds past the montage length before a stuck traversal is force-ended. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour|Animation")

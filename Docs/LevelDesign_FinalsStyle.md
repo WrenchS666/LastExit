@@ -59,7 +59,7 @@ mechanics. Destruction is out of scope for now, but the rules below keep the lev
 | Rooms | at most 2 per floor besides the hallway | simple interiors |
 | Roof parapet | 100 | vault/mantle onto it |
 | Facade affordances | sills, ledge band at 220, AC units, awnings, drainpipes | climbing routes |
-| Gaps between roofs | 4-6 m jumpable with sprint, 8-12 m need a bridge or zipline | |
+| Gaps between roofs | up to 8 m at equal height with a parapet leap; more needs a bridge or zipline | measured |
 
 Traversal set in this phase: window and ledge climbing (sill to sill), diving out of windows, breakable glass, ladders,
 open elevators, button bridges and barricades. Not yet: destruction, ziplines, jump pads, kick, carriables.
@@ -88,6 +88,23 @@ A 120 x 120 m block to tune the rules before the city is rebuilt with them:
 | Open elevator (button) | 17 m in 6 s, rider stays on, walks off onto the tower roof |
 | Roof bridge (button, starts raised) | lowers in 4 s on both machines, crossed 8 m to the other roof |
 | Street barricade (button) | raised in 2.5 s on both machines |
+
+Tuning (22 Dec): gravity scale 1.7 and jump 605 cm/s give a 1.1 m jump that lands in ~0.75 s (was 1.0 s, floaty); landing
+and fall-damage speeds were raised by the same factor (x1.3) so the same drop heights hurt. Stamina is unlimited
+(`ULEVitalsComponent::bInfiniteStamina`). Window-to-window facade climbing is off (`bAllowFacadeClimb`): sills can be
+stood on and windows entered, but a facade is climbed with ladders, ledges and affordances, not window by window.
+The AI teammate spawns with every player (le.Companion.Enable 1).
+
+Flow pass (22 Dec, momentum first):
+* Speeds: run 550 / strafe 440 / back 380 (was 500 / 350 / 300), sprint 700. Air control 0.5.
+* Traversal clips play faster (`VaultPlayRate` 1.9, `MantlePlayRate` 2.1): hurdle 0.9 -> 0.5 s, 2.6 m air mantle
+  1.55 -> 0.74 s. A vault leaves at full entry speed, a mantle at 90 % (it used to crawl at ~100 cm/s: GASP's notifies
+  stop the clip in the pose tick and its last root motion replaced the exit velocity).
+* Parapet leap: a vault with a drop behind it (`bDropBehind`) entered at 300+ cm/s ends in a jump (605 up, up to 770
+  forward). Parapets up to 210 above the feet are crossed in one go in the air. An 8 m roof gap is clearable at a sprint.
+* Input forgiveness: `CoyoteTime` 0.12 s after an edge, `JumpBufferWindow` 0.18 s before landing, crouch held in the
+  air slides on landing, a tapped crouch is enough for a full slide.
+* Predicted timers (slide cooldown, landing recovery, coyote time, take-off speed) are stored in the saved moves.
 
 Parkour rules (THE FINALS): sprint only runs; jump vaults/mantles; in the air, pushing forward (or holding jump) catches
 any ledge in reach; looking up climbs onto sills instead of diving through windows. Stairs are slab steps (2.9 m+ head
