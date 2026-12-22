@@ -11,6 +11,8 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
+#include "Player/LECharacter.h"
+#include "Weapon/LEPistolComponent.h"
 
 ULEBodycamComponent::ULEBodycamComponent()
 {
@@ -97,6 +99,12 @@ void ULEBodycamComponent::SetTargetEyeHeight(float NewEyeHeight, float HeightAdj
 void ULEBodycamComponent::AddTraversalJolt(float Strength)
 {
 	JoltPitch += Strength;
+}
+
+void ULEBodycamComponent::AddWeaponJolt(float Strength)
+{
+	ShotPitch += 0.55f * Strength;
+	ShotRoll += FMath::FRandRange(-0.7f, 0.7f) * Strength;
 }
 
 void ULEBodycamComponent::OnTraversalStarted(ELETraversalType Type, float ObstacleHeight)
@@ -212,6 +220,8 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 
 	JoltPitch = FMath::FInterpTo(JoltPitch, 0.f, DeltaTime, 6.f);
 	JoltRoll = FMath::FInterpTo(JoltRoll, 0.f, DeltaTime, 5.f);
+	ShotPitch = FMath::FInterpTo(ShotPitch, 0.f, DeltaTime, 16.f);
+	ShotRoll = FMath::FInterpTo(ShotRoll, 0.f, DeltaTime, 13.f);
 
 	// ---- Sprint: lean into the run and widen the view a little ----
 	const bool bSprinting = LEMove && LEMove->IsSprinting() && bGrounded;
@@ -238,6 +248,11 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 		const FTransform ActorTransform = Character->GetActorTransform();
 		const FVector HeadActor = ActorTransform.InverseTransformPosition(Body->GetBoneLocation(HeadBoneName, EBoneSpaces::WorldSpace));
 		FVector Target = HeadActor + HeadEyeOffset;
+		// Knocked down: the camera goes to the ground with the head, no limits.
+		const ALECharacter* LECharacter = Cast<ALECharacter>(Character);
+		const bool bKnocked = LECharacter && LECharacter->IsKnockedDown();
+		KnockdownBlend = FMath::FInterpTo(KnockdownBlend, bKnocked ? 1.f : 0.f, DeltaTime, bKnocked ? 9.f : 4.f);
+		const FVector Unlimited = HeadActor + FVector(0.0, 0.0, 9.0);
 		Target.X = FMath::Clamp(Target.X, -HeadFollowLimit.Z, HeadFollowLimit.X);
 		Target.Y = FMath::Clamp(Target.Y, -HeadFollowLimit.Y, HeadFollowLimit.Y);
 
@@ -252,9 +267,11 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 		}
 		const bool bGroundedEye = bGrounded || (Now - LastGroundedTime < 0.25 && Velocity.Z > -350.f);
 		const bool bStandingTall = FMath::IsNearlyEqual(TargetEyeHeight, DefaultEyeHeight, 1.f) && FMath::IsNearlyEqual(CurrentEyeHeight, DefaultEyeHeight, 2.f);
-		if (bGrounded && !bTraversing && bStandingTall && Speed2D < 60.f)
+		if (bGrounded && !bTraversing && bStandingTall && Speed2D < 60.f && KnockdownBlend < 0.02f)
 		{
 			StandingHeadZ = bHasStandingHead ? FMath::FInterpTo(StandingHeadZ, Target.Z, DeltaTime, 1.5f) : Target.Z;
+			const FQuat HeadNow = Body->GetComponentQuat().Inverse() * Body->GetBoneQuaternion(HeadBoneName);
+			StandingHeadRotation = bHasStandingHead ? FQuat::Slerp(StandingHeadRotation, HeadNow, FMath::Min(1.f, DeltaTime * 2.f)) : HeadNow;
 			bHasStandingHead = true;
 		}
 		if (bHasStandingHead)
@@ -275,6 +292,7 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 				Target.Z = FMath::Clamp(Target.Z, RefZ - GroundedHeadDip, FMath::Max(RefZ + GroundedHeadRise, HeadCap));
 			}
 		}
+		Target = FMath::Lerp(Target, Unlimited, KnockdownBlend);
 		if (!bHasFollowedEye || DeltaTime > 0.25f)
 		{
 			FollowedEye = Target;
@@ -315,8 +333,26 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	const FVector OffsetLocation(0.f, BobY * K, (BobZ + LandingOffset * LandingScale) * K);
 	const FRotator OffsetRotation((NoisePitch - JoltPitch - CurrentLean + LandingOffset * 0.25f * LandingScale) * K, NoiseYaw * K, (StepRoll + CurrentRoll + JoltRoll) * K);
 
+	// Free aim: the view trails behind the gun (ULEPistolComponent), a shot shakes it.
+	FRotator ViewOffset = FRotator::ZeroRotator;
+	if (const ALECharacter* LECharacter = Cast<ALECharacter>(Character); LECharacter && LECharacter->GetPistol())
+	{
+		ViewOffset = LECharacter->GetPistol()->GetViewOffset();
+	}
+	FQuat Extra = OffsetRotation.Quaternion() * FRotator(ViewOffset.Pitch + ShotPitch * K, ViewOffset.Yaw, ShotRoll * K).Quaternion();
+	if (KnockdownBlend > 0.01f && bHeadFollow && bHasStandingHead && Character->GetController())
+	{
+		// How the head has turned against standing upright, applied to the view.
+		const FQuat BodyQuat = Body->GetComponentQuat();
+		const FQuat HeadNow = BodyQuat.Inverse() * Body->GetBoneQuaternion(HeadBoneName);
+		const FQuat Tumble = BodyQuat * (HeadNow * StandingHeadRotation.Inverse()) * BodyQuat.Inverse();
+		const FQuat View = Character->GetController()->GetControlRotation().Quaternion();
+		const FQuat Local = View.Inverse() * Tumble * View;
+		Extra = FQuat::Slerp(FQuat::Identity, Local, KnockdownBlend * KnockdownViewWeight) * Extra;
+	}
+
 	Camera->ClearAdditiveOffset();
-	Camera->AddAdditiveOffset(FTransform(OffsetRotation, OffsetLocation), 0.f);
+	Camera->AddAdditiveOffset(FTransform(Extra, OffsetLocation), 0.f);
 
 	// ---- Arms / weapon sway (lags behind look input) ----
 	if (Arms && Character->GetController())

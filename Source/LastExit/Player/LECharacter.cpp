@@ -29,6 +29,7 @@
 #include "Movement/LEParkourComponent.h"
 #include "Player/LEBodycamComponent.h"
 #include "Player/LEVitalsComponent.h"
+#include "Weapon/LEPistolComponent.h"
 #include "Perception/AISense_Hearing.h"
 #include "Perception/AISense_Sight.h"
 #include "Perception/AIPerceptionStimuliSourceComponent.h"
@@ -303,6 +304,7 @@ ALECharacter::ALECharacter(const FObjectInitializer& ObjectInitializer)
 	Bodycam = CreateDefaultSubobject<ULEBodycamComponent>(TEXT("Bodycam"));
 	Parkour = CreateDefaultSubobject<ULEParkourComponent>(TEXT("Parkour"));
 	Vitals = CreateDefaultSubobject<ULEVitalsComponent>(TEXT("Vitals"));
+	Pistol = CreateDefaultSubobject<ULEPistolComponent>(TEXT("Pistol"));
 
 	// Players are the only sight targets of the zombies (DefaultEngine.ini turns off automatic registration of every
 	// pawn, so zombies do not run sight queries against each other).
@@ -317,6 +319,15 @@ ALECharacter::ALECharacter(const FObjectInitializer& ObjectInitializer)
 	PlayerBodyRetargeter = TSoftObjectPtr<UIKRetargeter>(FSoftObjectPath(TEXT("/Game/LastExit/Characters/Player/Mixamo/RTG_UEFN_to_GasMask.RTG_UEFN_to_GasMask")));
 	DriverMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(TEXT("/Game/Characters/UEFN_Mannequin/Meshes/SKM_UEFN_Mannequin.SKM_UEFN_Mannequin")));
 	DriverAnimClass = TSoftClassPtr<UAnimInstance>(FSoftObjectPath(TEXT("/Game/LastExit/Animation/GASP/ABP_LE_GASP.ABP_LE_GASP_C")));
+
+	auto Clip = [](const TCHAR* Name)
+	{
+		return TSoftObjectPtr<UAnimSequenceBase>(FSoftObjectPath(FString::Printf(TEXT("/Game/LastExit/Characters/Zombies/Mixamo/Anims/%s.%s"), Name, Name)));
+	};
+	KnockdownFall[0] = Clip(TEXT("A_ZP_Stumble_Fall_InPlace"));
+	KnockdownGetUp[0] = Clip(TEXT("A_ZP_StandUp_A_InPlace"));
+	KnockdownFall[1] = Clip(TEXT("A_Zombie_Death_InPlace"));
+	KnockdownGetUp[1] = Clip(TEXT("A_ZP_StandUp_B_InPlace"));
 
 	SlideEnterMontage = TSoftObjectPtr<UAnimMontage>(FSoftObjectPath(TEXT("/Game/LastExit/Animation/Montages/AM_LE_Slide_Enter.AM_LE_Slide_Enter")));
 	SlideLoopMontage = TSoftObjectPtr<UAnimMontage>(FSoftObjectPath(TEXT("/Game/LastExit/Animation/Montages/AM_LE_Slide_Loop.AM_LE_Slide_Loop")));
@@ -372,6 +383,16 @@ void ALECharacter::BeginPlay()
 			PreloadedAnimations.Add(Loaded);
 		}
 	}
+	for (int32 i = 0; i < 2; ++i)
+	{
+		for (const TSoftObjectPtr<UAnimSequenceBase>* Clip : { &KnockdownFall[i], &KnockdownGetUp[i] })
+		{
+			if (UAnimSequenceBase* Loaded = Clip->LoadSynchronous())
+			{
+				PreloadedAnimations.Add(Loaded);
+			}
+		}
+	}
 }
 
 void ALECharacter::Tick(float DeltaSeconds)
@@ -386,6 +407,7 @@ void ALECharacter::Tick(float DeltaSeconds)
 		PendingDebugPress = NAME_None;
 		DebugPressInput(Action, PendingDebugHold);
 	}
+	UpdateKnockdown();
 	UpdateAirLedgeCatch();
 	UpdateBufferedInput();
 	if (PendingCompanionOrder > 0)
@@ -570,7 +592,8 @@ void ALECharacter::UpdateMovementRequests()
 	}
 	const bool bBusy = Move->IsTraversing() || Move->IsSliding() || Move->IsRecoveringFromLanding();
 	// Sprint: held key, enough stamina, not crouched/sliding/traversing. Stamina is spent on the server (vitals).
-	const bool bWantSprint = bSprintInputHeld && !bBusy && !bIsCrouched && !IsDowned() && Vitals
+	// Shooting, aiming and reloading need both hands: the sprint pauses and resumes by itself.
+	const bool bWantSprint = bSprintInputHeld && !bBusy && !bIsCrouched && !IsIncapacitated() && Vitals && !(Pistol && Pistol->WantsGunUp())
 		&& (Move->IsSprinting() ? Vitals->HasStaminaToSprint() : Vitals->CanStartSprint());
 	Move->SetSprintInput(bWantSprint);
 }
@@ -714,6 +737,24 @@ void ALECharacter::DebugPressInput(FName Action, float HoldTime)
 		HandleInteract();
 		return;
 	}
+	else if (Action == TEXT("Fire"))
+	{
+		HandleFirePressed();
+	}
+	else if (Action == TEXT("Aim"))
+	{
+		HandleAimPressed();
+	}
+	else if (Action == TEXT("Reload"))
+	{
+		HandleReload();
+		return;
+	}
+	else if (Action == TEXT("Holster"))
+	{
+		HandleHolster();
+		return;
+	}
 	else
 	{
 		UE_LOG(LogLastExitGame, Warning, TEXT("le.Test.Press: unknown action %s (Jump, Sprint, Crouch)."), *Action.ToString());
@@ -739,6 +780,14 @@ void ALECharacter::DebugReleaseInput(FName Action)
 	else if (Action == TEXT("Crouch"))
 	{
 		HandleCrouchReleased();
+	}
+	else if (Action == TEXT("Fire"))
+	{
+		HandleFireReleased();
+	}
+	else if (Action == TEXT("Aim"))
+	{
+		HandleAimReleased();
 	}
 }
 
@@ -778,6 +827,10 @@ void ALECharacter::EnsureDefaultInput()
 	if (!SprintAction) { SprintAction = LEInput::MakeAction(this, TEXT("IA_LE_Sprint"), EInputActionValueType::Boolean); }
 	if (!CrouchAction) { CrouchAction = LEInput::MakeAction(this, TEXT("IA_LE_Crouch"), EInputActionValueType::Boolean); }
 	if (!InteractAction) { InteractAction = LEInput::MakeAction(this, TEXT("IA_LE_Interact"), EInputActionValueType::Boolean); }
+	if (!FireAction)   { FireAction = LEInput::MakeAction(this, TEXT("IA_LE_Fire"), EInputActionValueType::Boolean); }
+	if (!AimAction)    { AimAction = LEInput::MakeAction(this, TEXT("IA_LE_Aim"), EInputActionValueType::Boolean); }
+	if (!ReloadAction) { ReloadAction = LEInput::MakeAction(this, TEXT("IA_LE_Reload"), EInputActionValueType::Boolean); }
+	if (!HolsterAction) { HolsterAction = LEInput::MakeAction(this, TEXT("IA_LE_Holster"), EInputActionValueType::Boolean); }
 
 	if (!MappingContext)
 	{
@@ -815,6 +868,15 @@ void ALECharacter::EnsureDefaultInput()
 		Context->MapKey(CrouchAction, EKeys::Gamepad_FaceButton_Right);
 		Context->MapKey(InteractAction, EKeys::E);
 		Context->MapKey(InteractAction, EKeys::Gamepad_FaceButton_Left);
+
+		Context->MapKey(FireAction, EKeys::LeftMouseButton);
+		Context->MapKey(FireAction, EKeys::Gamepad_RightTrigger);
+		Context->MapKey(AimAction, EKeys::RightMouseButton);
+		Context->MapKey(AimAction, EKeys::Gamepad_LeftTrigger);
+		Context->MapKey(ReloadAction, EKeys::R);
+		Context->MapKey(ReloadAction, EKeys::Gamepad_RightShoulder);
+		Context->MapKey(HolsterAction, EKeys::H);
+		Context->MapKey(HolsterAction, EKeys::Gamepad_FaceButton_Top);
 
 		// AI teammate orders: 1 move here, 2 hold, 3 regroup, 4 distract (d-pad on a gamepad).
 		const FKey OrderKeys[4] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four };
@@ -924,6 +986,12 @@ void ALECharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompone
 	Input->BindAction(SprintAction, ETriggerEvent::Completed, this, &ALECharacter::HandleSprintReleased);
 	Input->BindAction(CrouchAction, ETriggerEvent::Started, this, &ALECharacter::HandleCrouchPressed);
 	Input->BindAction(CrouchAction, ETriggerEvent::Completed, this, &ALECharacter::HandleCrouchReleased);
+	Input->BindAction(FireAction, ETriggerEvent::Started, this, &ALECharacter::HandleFirePressed);
+	Input->BindAction(FireAction, ETriggerEvent::Completed, this, &ALECharacter::HandleFireReleased);
+	Input->BindAction(AimAction, ETriggerEvent::Started, this, &ALECharacter::HandleAimPressed);
+	Input->BindAction(AimAction, ETriggerEvent::Completed, this, &ALECharacter::HandleAimReleased);
+	Input->BindAction(ReloadAction, ETriggerEvent::Started, this, &ALECharacter::HandleReload);
+	Input->BindAction(HolsterAction, ETriggerEvent::Started, this, &ALECharacter::HandleHolster);
 	if (InteractAction)
 	{
 		Input->BindAction(InteractAction, ETriggerEvent::Started, this, &ALECharacter::HandleInteract);
@@ -1007,6 +1075,7 @@ void ALECharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME_CONDITION(ALECharacter, CompanionLeader, COND_InitialOnly);
 	DOREPLIFETIME(ALECharacter, CompanionOrderState);
+	DOREPLIFETIME(ALECharacter, Knockdown);
 }
 
 void ALECharacter::PossessedBy(AController* NewController)
@@ -1031,7 +1100,11 @@ void ALECharacter::HandleMove(const FInputActionValue& Value)
 
 void ALECharacter::HandleLook(const FInputActionValue& Value)
 {
-	const FVector2D Axis = Value.Get<FVector2D>() * MouseSensitivity;
+	FVector2D Axis = Value.Get<FVector2D>() * MouseSensitivity;
+	if (IsKnockedDown())
+	{
+		Axis *= 0.35; // dazed
+	}
 	AddControllerYawInput(Axis.X);
 	AddControllerPitchInput(Axis.Y);
 }
@@ -1092,7 +1165,7 @@ ALEButton* ALECharacter::FindInteractTarget() const
 
 void ALECharacter::HandleInteract()
 {
-	if (IsDowned() || !IsLocallyControlled())
+	if (IsIncapacitated() || !IsLocallyControlled())
 	{
 		return;
 	}
@@ -1113,7 +1186,7 @@ void ALECharacter::UpdateAirLedgeCatch()
 	// Holding jump after a jump keeps catching Climbable ledges in the air (sill to sill up a facade): the climb
 	// starts as soon as the next sill is within reach, which is usually on the way up, not at the jump press.
 	// Pushing forward while in the air does the same for any ledge in reach (THE FINALS-style auto mantle).
-	if (!Parkour || !IsLocallyControlled() || !IsPlayerControlled() || IsDowned())
+	if (!Parkour || !IsLocallyControlled() || !IsPlayerControlled() || IsIncapacitated())
 	{
 		return;
 	}
@@ -1144,7 +1217,7 @@ void ALECharacter::HandleJumpPressed()
 {
 	bJumpInputHeld = true;
 	JumpPressTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
-	if (IsDowned())
+	if (IsIncapacitated())
 	{
 		return;
 	}
@@ -1225,7 +1298,7 @@ void ALECharacter::HandleCrouchPressed()
 {
 	bCrouchInputHeld = true;
 	ULECharacterMovementComponent* Move = GetLEMovement();
-	if (!Move || Move->IsTraversing() || IsDowned())
+	if (!Move || Move->IsTraversing() || IsIncapacitated())
 	{
 		return;
 	}
@@ -1269,7 +1342,7 @@ void ALECharacter::HandleCrouchReleased()
 bool ALECharacter::CanJumpInternal_Implementation() const
 {
 	const ULECharacterMovementComponent* Move = GetLEMovement();
-	if (Move && Move->IsTraversing())
+	if ((Move && Move->IsTraversing()) || IsKnockedDown())
 	{
 		return false;
 	}
@@ -1361,6 +1434,149 @@ void ALECharacter::HandleTraversalStarted(ELETraversalType Type, float ObstacleH
 	if (Bodycam && IsLocallyControlled())
 	{
 		Bodycam->OnTraversalStarted(Type, ObstacleHeight);
+	}
+}
+
+// ------------------------------------------------------------------------------------------------
+// Weapon input and knock-down
+// ------------------------------------------------------------------------------------------------
+
+void ALECharacter::HandleFirePressed()
+{
+	if (Pistol && !IsIncapacitated())
+	{
+		Pistol->PressFire();
+	}
+}
+
+void ALECharacter::HandleFireReleased()
+{
+	if (Pistol)
+	{
+		Pistol->ReleaseFire();
+	}
+}
+
+void ALECharacter::HandleAimPressed()
+{
+	if (Pistol)
+	{
+		Pistol->SetAimHeld(true);
+	}
+}
+
+void ALECharacter::HandleAimReleased()
+{
+	if (Pistol)
+	{
+		Pistol->SetAimHeld(false);
+	}
+}
+
+void ALECharacter::HandleReload()
+{
+	if (Pistol)
+	{
+		Pistol->PressReload();
+	}
+}
+
+void ALECharacter::HandleHolster()
+{
+	if (Pistol && !IsIncapacitated())
+	{
+		Pistol->ToggleHolster();
+	}
+}
+
+bool ALECharacter::IsKnockedDown() const
+{
+	return GetWorld() && GetWorld()->GetTimeSeconds() < KnockdownEnd;
+}
+
+bool ALECharacter::IsFriendlyTo(const ALECharacter* Other) const
+{
+	if (!Other || Other == this)
+	{
+		return true;
+	}
+	const ALECharacter* Mine = CompanionLeader ? CompanionLeader.Get() : this;
+	const ALECharacter* Theirs = Other->CompanionLeader ? Other->CompanionLeader.Get() : Other;
+	return Mine == Theirs || (Mine->GetTeamId() != FGenericTeamId::NoTeam.GetId() && Mine->GetTeamId() == Theirs->GetTeamId());
+}
+
+bool ALECharacter::ApplyKnockdown(FVector Travel, float HoldTime)
+{
+	const ULECharacterMovementComponent* Move = GetLEMovement();
+	if (!HasAuthority() || !Move || IsDowned() || bKnockdownPending || GetWorld()->GetTimeSeconds() < KnockdownEnd + KnockdownProtection)
+	{
+		return false;
+	}
+	if (Move->IsTraversing() || Move->IsOnLadder())
+	{
+		// In the middle of a vault or on a ladder: falls as soon as the hands are off (UpdateKnockdown).
+		bKnockdownPending = true;
+		PendingKnockdownTravel = Travel;
+		PendingKnockdownHold = HoldTime;
+		return true;
+	}
+	Knockdown.Serial = Knockdown.Serial == 255 ? 1 : Knockdown.Serial + 1;
+	Knockdown.bBackwards = FVector::DotProduct(Travel.GetSafeNormal2D(), GetActorForwardVector()) < 0.0 ? 1 : 0;
+	Knockdown.HoldTenths = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(HoldTime * 10.f), 0, 255));
+	ForceNetUpdate();
+	StartKnockdown();
+	return true;
+}
+
+void ALECharacter::OnRep_Knockdown()
+{
+	if (Knockdown.Serial != 0)
+	{
+		StartKnockdown();
+	}
+}
+
+void ALECharacter::StartKnockdown()
+{
+	const int32 Side = Knockdown.bBackwards ? 1 : 0;
+	UAnimSequenceBase* Fall = KnockdownFall[Side].LoadSynchronous();
+	UAnimSequenceBase* GetUp = KnockdownGetUp[Side].LoadSynchronous();
+	const float Hold = Knockdown.HoldTenths * 0.1f;
+	// The same length on every machine, with or without the clips.
+	const FVector2D FallPart = KnockdownFallPart[Side], GetUpPart = KnockdownGetUpPart[Side];
+	const float Length = static_cast<float>(FallPart.Y - FallPart.X) / KnockdownFallRate + Hold + static_cast<float>(GetUpPart.Y - GetUpPart.X) / KnockdownGetUpRate;
+	// Free to move while the last bit of the get-up blends into the first step.
+	KnockdownEnd = GetWorld()->GetTimeSeconds() + FMath::Max(0.5f, Length - 0.35f);
+	if (ULERetargetAnimInstance* Anim = VisibleBody ? Cast<ULERetargetAnimInstance>(VisibleBody->GetAnimInstance()) : nullptr)
+	{
+		Anim->PlayKnockdown(Fall, FallPart, KnockdownFallRate, Hold, GetUp, GetUpPart, KnockdownGetUpRate);
+	}
+	StopJumping();
+	JumpBufferTime = -10.0;
+	bSlideOnLanding = false;
+	if (ULECharacterMovementComponent* Move = GetLEMovement())
+	{
+		if (IsLocallyControlled())
+		{
+			Move->SetSprintInput(false);
+			Move->SetSlideInput(false);
+			UnCrouch();
+		}
+	}
+	UE_LOG(LogLastExitGame, Display, TEXT("[%s] %s knocked down (%s) for %.1f s"), HasAuthority() ? TEXT("Server") : TEXT("Client"), *GetName(),
+		Side ? TEXT("backwards") : TEXT("forwards"), static_cast<float>(KnockdownEnd - GetWorld()->GetTimeSeconds()));
+}
+
+void ALECharacter::UpdateKnockdown()
+{
+	if (bKnockdownPending && HasAuthority())
+	{
+		const ULECharacterMovementComponent* Move = GetLEMovement();
+		if (Move && !Move->IsTraversing() && !Move->IsOnLadder())
+		{
+			bKnockdownPending = false;
+			ApplyKnockdown(PendingKnockdownTravel, PendingKnockdownHold);
+		}
 	}
 }
 

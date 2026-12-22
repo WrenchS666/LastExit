@@ -1033,5 +1033,5 @@ void ULEParkourComponent::DebugSendFakeTraversal()
 bool ULEParkourComponent::IsOwnerDowned() const
 {
 	const ALECharacter* Character = Cast<ALECharacter>(OwnerCharacter);
-	return Character && Character->IsDowned();
+	return Character && Character->IsIncapacitated();
 }

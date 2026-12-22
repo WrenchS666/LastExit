@@ -80,6 +80,10 @@ struct FLEZombieKnockdownDef
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	float FallEnd = -1.f;
 
+	/** Where a pistol hit (Stun) enters the fall clip: past the swaying, as the knees give way. < 0: not used for it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	float StunStart = 0.f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	TSoftObjectPtr<UAnimSequenceBase> GetUp;
 
@@ -156,8 +160,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
 	bool IsKnockedDown() const;
 
-	/** Server: knocks the zombie down (fall + get up for everyone). Travel = direction the push went. */
-	void Knockdown(const FVector& Travel);
+	/** Server: knocks the zombie down (fall, StunTime on the ground, get up for everyone). Travel = direction the push went. */
+	void Knockdown(const FVector& Travel, float StunTime = 0.f);
+
+	/**
+	 * Server: a pistol hit. No health damage: the zombie goes down and lies stunned for StunTime, then gets up and turns
+	 * on the shooter. False if it is already on the ground (a zombie halfway up goes down again).
+	 */
+	bool Stun(const FVector& Travel, float StunTime, AActor* Shooter);
 
 	/** Server: a player ran / slid into the zombie (AI checks nearby players): knockdown or shove. */
 	bool HandlePlayerCollision(class ALECharacter* Player);
@@ -482,6 +492,8 @@ protected:
 	double ScreamEndTime = 0.0;
 	double AttackImpactTime = 0.0;   // world time of the current attack's blow
 	double KnockdownEndTime = 0.0;
+	/** From here on a zombie that is getting up can be knocked down again. */
+	double KnockdownAgainTime = 0.0;
 	double LimpEndTime = 0.0;
 	double LastCollisionTime = -100.0;
 	int32 CurrentAttack = INDEX_NONE;

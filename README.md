@@ -45,7 +45,7 @@ Movement beats firepower.
 
 ## Controls
 WASD move · Mouse look · **Space** jump / vault / mantle (also catches ledges mid-air) · **Left Shift** sprint ·
-**Left Ctrl / C** crouch (slide when running) · sprinting into a low obstacle vaults it automatically ·
+**Left mouse** fire · **Right mouse** aim · **R** reload · **H** put the pistol away / draw · **Left Ctrl / C** crouch (slide when running) · sprinting into a low obstacle vaults it automatically ·
 `~` then `TeamSay <text>` for team chat · `le.ParkourDebug 1` shows parkour scans · `le.GASPDebug 1` logs the GASP
 inputs · `le.NetDebug 1` logs network corrections · zombies `le.Zombies.*` (`le.Zombies.Stats`, `le.Zombies.PerfLog 1`,
 Docs/AI_Design.md) · test commands `le.Test.*` (Docs/MovementSystem.md).

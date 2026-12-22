@@ -1,0 +1,1217 @@
+#include "Weapon/LEPistolComponent.h"
+
+#include "AI/LEZombieCharacter.h"
+#include "AI/LEZombieSubsystem.h"
+#include "Animation/LERetargetAnimInstance.h"
+#include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Components/PointLightComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Core/LETypes.h"
+#include "Engine/DamageEvents.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
+#include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Movement/LECharacterMovementComponent.h"
+#include "Net/UnrealNetwork.h"
+#include "Player/LEBodycamComponent.h"
+#include "Player/LECharacter.h"
+#include "Sound/SoundAttenuation.h"
+#include "Sound/SoundBase.h"
+#include "TimerManager.h"
+#include "World/LEMechanism.h"
+
+static TAutoConsoleVariable<int32> CVarBodyJolt(
+	TEXT("le.Weapon.BodyJolt"), 1,
+	TEXT("1: a bullet pushes the body it hits with physics on top of the animation. 0: animation only."),
+	ECVF_Default);
+
+namespace LEPistol
+{
+	// Weapon space (cm): see Tools/blender/build_pistol.py.
+	const FVector Muzzle(16.7, 0.0, 2.55);
+	const FVector EjectionPort(7.0, 1.3, 3.4);
+	const FVector TriggerPin(5.05, 0.0, -0.02);
+	const FVector MagazineAxis(-0.2852, 0.0, -0.9585);
+	constexpr float SlideTravel = 4.2f;
+	const TCHAR* Dir = TEXT("/Game/LastExit/Weapons/Pistol/");
+
+	template <typename T>
+	T* Load(const TCHAR* Name)
+	{
+		return LoadObject<T>(nullptr, *FString::Printf(TEXT("%s%s.%s"), Dir, Name, Name), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	}
+
+	float Approach(float Current, float Target, float Rate, float Dt)
+	{
+		return Current + FMath::Clamp(Target - Current, -Rate * Dt, Rate * Dt);
+	}
+}
+
+void FLEWeaponSpring::Step(float Dt, float Stiffness, float Damping)
+{
+	// Small fixed steps: stable at any frame rate, hitches included.
+	for (float Left = FMath::Min(Dt, 0.1f); Left > 0.f; Left -= 1.f / 240.f)
+	{
+		const float H = FMath::Min(Left, 1.f / 240.f);
+		Velocity += (Value * -Stiffness - Velocity * Damping) * H;
+		Value += Velocity * H;
+	}
+	if (Value.ContainsNaN() || Velocity.ContainsNaN())
+	{
+		Value = Velocity = FVector::ZeroVector;
+	}
+}
+
+ULEPistolComponent::ULEPistolComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+	SetIsReplicatedByDefault(true);
+}
+
+ALECharacter* ULEPistolComponent::GetLECharacter() const
+{
+	return Cast<ALECharacter>(GetOwner());
+}
+
+void ULEPistolComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(ULEPistolComponent, ReloadSerial, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(ULEPistolComponent, bDrawn, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(ULEPistolComponent, bAiming, COND_SkipOwner);
+}
+
+void ULEPistolComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	Ammo = MagazineSize;
+	ALECharacter* Character = GetLECharacter();
+	if (!Character)
+	{
+		return;
+	}
+	LoadAssets();
+	// Movement -> weapon -> body pose -> parts follow the hand (attachment).
+	AddTickPrerequisiteComponent(Character->GetCharacterMovement());
+	if (USkeletalMeshComponent* Body = Character->GetVisibleBody())
+	{
+		Body->AddTickPrerequisiteComponent(this);
+	}
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		CreateParts();
+	}
+}
+
+void ULEPistolComponent::EndPlay(const EEndPlayReason::Type Reason)
+{
+	for (USceneComponent* Part : { static_cast<USceneComponent*>(Magazine.Get()), static_cast<USceneComponent*>(Trigger.Get()), static_cast<USceneComponent*>(Slide.Get()),
+		static_cast<USceneComponent*>(FlashLight.Get()), static_cast<USceneComponent*>(Frame.Get()) })
+	{
+		if (Part)
+		{
+			Part->DestroyComponent();
+		}
+	}
+	Super::EndPlay(Reason);
+}
+
+void ULEPistolComponent::LoadAssets()
+{
+	using namespace LEPistol;
+	FrameMesh = Load<UStaticMesh>(TEXT("SM_Pistol_Frame"));
+	SlideMesh = Load<UStaticMesh>(TEXT("SM_Pistol_Slide"));
+	TriggerMesh = Load<UStaticMesh>(TEXT("SM_Pistol_Trigger"));
+	MagazineMesh = Load<UStaticMesh>(TEXT("SM_Pistol_Magazine"));
+	CasingMesh = Load<UStaticMesh>(TEXT("SM_Pistol_Casing"));
+	PlaneMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane"));
+	FlashMaterial = Load<UMaterialInterface>(TEXT("M_LE_MuzzleFlash"));
+	HoleMaterial = Load<UMaterialInterface>(TEXT("M_LE_BulletHole"));
+	PuffMaterial = Load<UMaterialInterface>(TEXT("M_LE_Puff"));
+	ShotSound = Load<USoundBase>(TEXT("S_Pistol_Shot"));
+	DrySound = Load<USoundBase>(TEXT("S_Pistol_Dry"));
+	MagOutSound = Load<USoundBase>(TEXT("S_Pistol_MagOut"));
+	MagInSound = Load<USoundBase>(TEXT("S_Pistol_MagIn"));
+	SlideSound = Load<USoundBase>(TEXT("S_Pistol_Slide"));
+	ImpactSound = Load<USoundBase>(TEXT("S_Bullet_Impact"));
+	BodySound = Load<USoundBase>(TEXT("S_Bullet_Body"));
+	CasingSound = Load<USoundBase>(TEXT("S_Casing"));
+	if (!FrameMesh)
+	{
+		UE_LOG(LogLastExitGame, Warning, TEXT("Pistol assets missing: run Tools/import_pistol.py."));
+	}
+}
+
+void ULEPistolComponent::CreateParts()
+{
+	ALECharacter* Character = GetLECharacter();
+	USkeletalMeshComponent* Body = Character ? Character->GetVisibleBody() : nullptr;
+	const USkeletalMesh* Asset = Body ? Body->GetSkeletalMeshAsset() : nullptr;
+	if (!Asset || !FrameMesh)
+	{
+		return;
+	}
+	const FReferenceSkeleton& Ref = Asset->GetRefSkeleton();
+	RightRig = FLEHandRig::Measure(Ref, ELEHand::Right);
+	FName HandBone = NAME_None;
+	for (int32 i = 0; i < Ref.GetNum(); ++i)
+	{
+		if (Ref.GetBoneName(i).ToString().EndsWith(TEXT("RightHand")))
+		{
+			HandBone = Ref.GetBoneName(i);
+			break;
+		}
+	}
+	if (!RightRig.bValid || HandBone.IsNone())
+	{
+		UE_LOG(LogLastExitGame, Warning, TEXT("%s: no right hand for the pistol on %s."), *Character->GetName(), *Asset->GetName());
+		return;
+	}
+	const float BodyScale = static_cast<float>(Body->GetComponentScale().X);
+	HandInWeapon = FLEGripPose::Pistol(ELEHand::Right).HandInWeapon(RightRig, ELEHand::Right, BodyScale);
+	bHasRig = true;
+
+	auto Make = [&](const TCHAR* Name, UStaticMesh* Mesh, USceneComponent* Parent, FName Socket) -> UStaticMeshComponent*
+	{
+		UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(Character, Name);
+		Part->SetStaticMesh(Mesh);
+		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Part->SetCanEverAffectNavigation(false);
+		Part->SetupAttachment(Parent, Socket);
+		Part->RegisterComponent();
+		return Part;
+	};
+	Frame = Make(TEXT("PistolFrame"), FrameMesh, Body, HandBone);
+	const FTransform InHand = HandInWeapon.Inverse();
+	Frame->SetRelativeLocationAndRotation(InHand.GetLocation() / FMath::Max(BodyScale, 0.01f), InHand.GetRotation());
+	Frame->SetAbsolute(false, false, true);
+	Frame->SetWorldScale3D(FVector::OneVector);
+	Slide = Make(TEXT("PistolSlide"), SlideMesh, Frame, NAME_None);
+	Trigger = Make(TEXT("PistolTrigger"), TriggerMesh, Frame, NAME_None);
+	Trigger->SetRelativeLocation(LEPistol::TriggerPin);
+	Magazine = Make(TEXT("PistolMagazine"), MagazineMesh, Frame, NAME_None);
+
+	// Muzzle flash: a short star of additive planes and a light.
+	if (FlashMaterial && PlaneMesh)
+	{
+		for (int32 i = 0; i < 3; ++i)
+		{
+			UStaticMeshComponent* Plane = Make(*FString::Printf(TEXT("PistolFlash%d"), i), PlaneMesh, Frame, NAME_None);
+			Plane->SetMaterial(0, FlashMaterial);
+			Plane->SetCastShadow(false);
+			Plane->SetVisibility(false);
+			FlashPlanes.Add(Plane);
+		}
+	}
+	FlashLight = NewObject<UPointLightComponent>(Character, TEXT("PistolFlashLight"));
+	FlashLight->SetupAttachment(Frame);
+	FlashLight->SetRelativeLocation(LEPistol::Muzzle + FVector(12.0, 0.0, 2.0));
+	FlashLight->SetMobility(EComponentMobility::Movable);
+	FlashLight->SetIntensityUnits(ELightUnits::Candelas);
+	FlashLight->SetIntensity(0.f);
+	FlashLight->SetLightColor(FLinearColor(1.f, 0.72f, 0.38f));
+	FlashLight->SetAttenuationRadius(900.f);
+	FlashLight->SetCastShadows(false);
+	FlashLight->SetVisibility(false);
+	FlashLight->RegisterComponent();
+}
+
+// ------------------------------------------------------------------------------------------------ state
+
+bool ULEPistolComponent::CanUseGun() const
+{
+	const ALECharacter* Character = GetLECharacter();
+	const ULECharacterMovementComponent* Move = Character ? Character->GetLEMovement() : nullptr;
+	return Move && bDrawn && FrameMesh && !Character->IsCompanion() && !Character->IsIncapacitated() && !Move->IsTraversing() && !Move->IsOnLadder();
+}
+
+bool ULEPistolComponent::WantsGunUp() const
+{
+	return bDrawn && (bAimHeld || (GetWorld() && GetWorld()->GetTimeSeconds() < GunUpUntil));
+}
+
+void ULEPistolComponent::PressFire()
+{
+	bFireHeld = true;
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	if (!bDrawn)
+	{
+		ToggleHolster();
+	}
+	// The gun may still be coming up (out of a sprint, off a wall): the press is kept for a moment.
+	FireQueuedUntil = Now + 0.4;
+	GunUpUntil = Now + 0.9;
+}
+
+void ULEPistolComponent::ReleaseFire()
+{
+	bFireHeld = false;
+}
+
+void ULEPistolComponent::PressReload()
+{
+	if (!CanUseGun() || IsReloading() || Ammo >= MagazineSize)
+	{
+		return;
+	}
+	StartReload();
+	if (GetOwner()->HasAuthority())
+	{
+		Server_Reload_Implementation();
+	}
+	else
+	{
+		Server_Reload();
+	}
+}
+
+void ULEPistolComponent::ToggleHolster()
+{
+	if (IsReloading())
+	{
+		return;
+	}
+	bDrawn = !bDrawn;
+	if (!GetOwner()->HasAuthority())
+	{
+		Server_SetDrawn(bDrawn);
+	}
+	EmitSound(MagOutSound, GetOwner()->GetActorLocation(), 0.35f, 900.f);
+}
+
+void ULEPistolComponent::Server_SetDrawn_Implementation(bool bNewDrawn)
+{
+	bDrawn = bNewDrawn;
+}
+
+void ULEPistolComponent::Server_SetAiming_Implementation(bool bNewAiming)
+{
+	bAiming = bNewAiming;
+}
+
+// ------------------------------------------------------------------------------------------------ shooting
+
+FVector ULEPistolComponent::GetMuzzleLocation() const
+{
+	return Frame ? Frame->GetComponentTransform().TransformPosition(LEPistol::Muzzle) : FVector::ZeroVector;
+}
+
+FVector ULEPistolComponent::GetBarrelDirection() const
+{
+	return Frame ? Frame->GetForwardVector() : FVector::ForwardVector;
+}
+
+FLEPistolShot ULEPistolComponent::TraceShot(const FVector& Muzzle, const FVector& Direction) const
+{
+	FLEPistolShot Shot;
+	Shot.Muzzle = Muzzle;
+	Shot.Direction = Direction;
+	Shot.End = Muzzle + Direction * MaxRange;
+	const UWorld* World = GetWorld();
+	const ALECharacter* Character = GetLECharacter();
+	if (!World || !Character)
+	{
+		return Shot;
+	}
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(LEPistolShot), false, Character);
+	Params.bReturnPhysicalMaterial = false;
+	// World by the visibility channel; bodies by their physics shapes (character meshes ignore that channel, and capsules
+	// would swallow near misses), whichever comes first along the path eye -> muzzle -> barrel direction. The first leg
+	// keeps a barrel poking through a wall from shooting behind it.
+	FVector Eye;
+	FRotator Unused;
+	Character->GetActorEyesViewPoint(Eye, Unused);
+	const FVector Legs[2][2] = { { Eye, Muzzle }, { Muzzle, FVector(Shot.End) } };
+	for (const FVector (&Leg)[2] : Legs)
+	{
+		FHitResult Best;
+		const bool bWorld = World->LineTraceSingleByChannel(Best, Leg[0], Leg[1], ECC_Visibility, Params);
+		TArray<FHitResult> Bodies;
+		World->LineTraceMultiByObjectType(Bodies, Leg[0], bWorld ? FVector(Best.ImpactPoint) : Leg[1], FCollisionObjectQueryParams(ECC_Pawn), Params);
+		const FHitResult* Body = nullptr;
+		for (const FHitResult& Hit : Bodies)
+		{
+			const AActor* Other = Hit.GetActor();
+			if (Cast<USkeletalMeshComponent>(Hit.GetComponent()) && Other && (Other->IsA<ALEZombieCharacter>() || Other->IsA<ALECharacter>())
+				&& (!Body || Hit.Distance < Body->Distance))
+			{
+				Body = &Hit;
+			}
+		}
+		if (Body || bWorld)
+		{
+			const FHitResult& Hit = Body ? *Body : Best;
+			Shot.End = Hit.ImpactPoint;
+			Shot.Normal = Hit.ImpactNormal;
+			Shot.Kind = Body ? 2 : 1;
+			Shot.Target = Body ? Hit.GetActor() : nullptr;
+			Shot.Bone = Body ? Hit.BoneName : NAME_None;
+			break;
+		}
+	}
+	return Shot;
+}
+
+void ULEPistolComponent::TryFire()
+{
+	ALECharacter* Character = GetLECharacter();
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (FireQueuedUntil < Now || Now - LastShotTime < FireInterval || !CanUseGun() || IsReloading() || Ready < 0.85f || WallTilt > 0.45f || !Frame)
+	{
+		return;
+	}
+	FireQueuedUntil = -1.0;
+	LastShotTime = Now;
+	GunUpUntil = Now + 0.9;
+	TriggerPull = 1.f;
+	if (Ammo <= 0)
+	{
+		EmitSound(DrySound, GetMuzzleLocation(), 0.6f, 700.f);
+		PressReload();
+		return;
+	}
+	--Ammo;
+	const FLEPistolShot Shot = TraceShot(GetMuzzleLocation(), GetBarrelDirection());
+	PlayShot(Shot, true);
+	if (Character->HasAuthority())
+	{
+		// The host's own shot: the same path, counted once.
+		++Ammo;
+		Server_Fire_Implementation(Shot);
+	}
+	else
+	{
+		Server_Fire(Shot);
+	}
+}
+
+bool ULEPistolComponent::ValidateShot(const FLEPistolShot& Shot, FString& Why) const
+{
+	const ALECharacter* Character = GetLECharacter();
+	const UWorld* World = GetWorld();
+	const double Now = World->GetTimeSeconds();
+	const FVector Muzzle = Shot.Muzzle, Direction = FVector(Shot.Direction).GetSafeNormal(), End = Shot.End;
+	if (!CanUseGun()) { Why = TEXT("cannot use the gun now"); return false; }
+	if (Ammo <= 0) { Why = TEXT("empty"); return false; }
+	if (Now < ServerReloadEnd - 0.35) { Why = TEXT("reloading"); return false; }
+	// Packets bunch up: allow a little less than the interval between two arrivals.
+	if (!Character->IsLocallyControlled() && Now - LastShotTime < FireInterval * 0.4) { Why = TEXT("too fast"); return false; }
+	FVector Eye;
+	FRotator View;
+	Character->GetActorEyesViewPoint(Eye, View);
+	if (FVector::Dist(Eye, Muzzle) > 260.0) { Why = TEXT("muzzle too far from the player"); return false; }
+	// Recoil, sway and a fast turn during the trip to the server.
+	if (FVector::DotProduct(View.Vector(), Direction) < 0.6) { Why = TEXT("direction does not match the view"); return false; }
+	if (Shot.Target)
+	{
+		if (FVector::Dist(Muzzle, End) > MaxRange * 1.05) { Why = TEXT("out of range"); return false; }
+		// The point must lie on the shot line, near where the target is (or was a moment ago on the shooter's screen).
+		if (FMath::PointDistToLine(End, Direction, Muzzle) > 25.0) { Why = TEXT("target off the shot line"); return false; }
+		const float Slack = 170.f + static_cast<float>(Shot.Target->GetVelocity().Size()) * 0.35f;
+		if (FVector::Dist(End, Shot.Target->GetActorLocation()) > Slack) { Why = TEXT("target is elsewhere"); return false; }
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(LEPistolValidate), false, Character);
+		Params.AddIgnoredActor(Shot.Target);
+		FHitResult Block;
+		if (World->LineTraceSingleByObjectType(Block, Muzzle, End, FCollisionObjectQueryParams(ECC_WorldStatic), Params)
+			&& FVector::Dist(Block.ImpactPoint, End) > 40.0)
+		{
+			Why = FString::Printf(TEXT("%s is in the way"), *GetNameSafe(Block.GetActor()));
+			return false;
+		}
+	}
+	return true;
+}
+
+void ULEPistolComponent::Server_Fire_Implementation(const FLEPistolShot& Shot)
+{
+	ALECharacter* Character = GetLECharacter();
+	if (!Character)
+	{
+		return;
+	}
+	FString Why;
+	if (!ValidateShot(Shot, Why))
+	{
+		++ShotsRejected;
+		UE_LOG(LogLastExitGame, Display, TEXT("[Server] %s: shot rejected (%s)"), *Character->GetName(), *Why);
+		if (!Character->IsLocallyControlled())
+		{
+			Client_SetAmmo(Ammo);
+		}
+		return;
+	}
+	++ShotsAccepted;
+	--Ammo;
+	LastShotTime = GetWorld()->GetTimeSeconds();
+	ApplyShotEffect(Shot);
+	ULEZombieStatics::ReportNoise(this, Character->GetActorLocation(), NoiseRange, Character, TEXT("Gunshot"));
+	Multicast_Shot(Shot);
+}
+
+void ULEPistolComponent::ApplyShotEffect(const FLEPistolShot& Shot)
+{
+	ALECharacter* Character = GetLECharacter();
+	const FVector Direction = Shot.Direction;
+	if (ALEZombieCharacter* Zombie = Cast<ALEZombieCharacter>(Shot.Target))
+	{
+		const bool bDown = Zombie->Stun(Direction, ZombieStunTime, Character);
+		UE_LOG(LogLastExitGame, Display, TEXT("[Server] %s shot %s (%s): %s"), *Character->GetName(), *Zombie->GetName(), *Shot.Bone.ToString(), bDown ? TEXT("down") : TEXT("already down"));
+	}
+	else if (ALECharacter* Other = Cast<ALECharacter>(Shot.Target))
+	{
+		const bool bFriend = Other == Character || Character->IsFriendlyTo(Other);
+		const bool bDown = !bFriend && Other->ApplyKnockdown(Direction, PlayerStunTime);
+		UE_LOG(LogLastExitGame, Display, TEXT("[Server] %s shot %s: %s"), *Character->GetName(), *Other->GetName(), bFriend ? TEXT("teammate, no effect") : bDown ? TEXT("down") : TEXT("protected"));
+	}
+	else if (Shot.Kind == 1)
+	{
+		// World: the server's own trace decides what breaks.
+		FHitResult Hit;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(LEPistolWorld), false, Character);
+		if (GetWorld()->LineTraceSingleByChannel(Hit, FVector(Shot.Muzzle), FVector(Shot.Muzzle) + Direction * MaxRange, ECC_Visibility, Params))
+		{
+			if (ALEBreakableGlass* Glass = Cast<ALEBreakableGlass>(Hit.GetActor()))
+			{
+				Glass->BreakGlass(Hit.ImpactPoint, Direction);
+			}
+			else if (Hit.GetComponent() && Hit.GetComponent()->IsSimulatingPhysics())
+			{
+				Hit.GetComponent()->AddImpulseAtLocation(Direction * 2500.0, Hit.ImpactPoint);
+			}
+		}
+	}
+}
+
+void ULEPistolComponent::Multicast_Shot_Implementation(const FLEPistolShot& Shot)
+{
+	const ALECharacter* Character = GetLECharacter();
+	if (Character && !Character->IsLocallyControlled() && GetNetMode() != NM_DedicatedServer)
+	{
+		PlayShot(Shot, false);
+	}
+}
+
+void ULEPistolComponent::Client_SetAmmo_Implementation(int32 NewAmmo)
+{
+	Ammo = NewAmmo;
+}
+
+void ULEPistolComponent::PlayShot(const FLEPistolShot& Shot, bool bOwner)
+{
+	ALECharacter* Character = GetLECharacter();
+	if (!Character || !Frame)
+	{
+		return;
+	}
+	const FTransform Gun = Frame->GetComponentTransform();
+
+	// Recoil: the gun jumps on its springs; the climb stays until the player pulls it back down.
+	const float Steady = FMath::Lerp(1.f, 0.72f, Aim) * (Character->bIsCrouched ? 0.8f : 1.f);
+	Rotation.Velocity += FVector(FMath::FRandRange(-90.f, 90.f), Recoil.X * FMath::FRandRange(0.85f, 1.15f), FMath::FRandRange(-55.f, 55.f)) * Steady;
+	Position.Velocity += FVector(-Recoil.Y * FMath::FRandRange(0.9f, 1.1f), FMath::FRandRange(-9.f, 9.f), Recoil.Y * 0.18f) * Steady;
+	if (bOwner)
+	{
+		PendingClimb += FVector2D(FMath::FRandRange(-0.45f, 0.45f), Recoil.Z * FMath::FRandRange(0.8f, 1.2f)) * Steady;
+		if (Character->GetBodycam())
+		{
+			Character->GetBodycam()->AddWeaponJolt(Steady);
+		}
+	}
+	SlideTime = 0.f;
+	bSlideLocked = bOwner && Ammo <= 0;
+	FlashTime = 0.f;
+	for (int32 i = 0; i < FlashPlanes.Num(); ++i)
+	{
+		// Two planes along the barrel, one across it.
+		UStaticMeshComponent* Plane = FlashPlanes[i];
+		const float Long = FMath::FRandRange(0.10f, 0.17f), Wide = FMath::FRandRange(0.05f, 0.08f);
+		const float Spin = FMath::FRandRange(0.f, 180.f);
+		if (i < 2)
+		{
+			Plane->SetRelativeLocationAndRotation(LEPistol::Muzzle + FVector(Long * 42.0, 0.0, 0.0), FRotator(0.0, 0.0, Spin * 0.2f + 90.f * i));
+			Plane->SetRelativeScale3D(FVector(Long, Wide, 1.f));
+		}
+		else
+		{
+			Plane->SetRelativeLocationAndRotation(LEPistol::Muzzle + FVector(1.0, 0.0, 0.0), FQuat(FVector::ForwardVector, FMath::DegreesToRadians(Spin)) * FRotator(-90.0, 0.0, 0.0).Quaternion());
+			Plane->SetRelativeScale3D(FVector(Wide * 1.5f, Wide * 1.5f, 1.f));
+		}
+	}
+
+	// Casing: up, right and a little back, tumbling.
+	const FVector Eject = Gun.TransformVector(FVector(FMath::FRandRange(-70.f, 10.f), FMath::FRandRange(170.f, 240.f), FMath::FRandRange(150.f, 230.f))) + Character->GetVelocity();
+	ThrowPart(CasingMesh, FTransform(Gun.GetRotation(), Gun.TransformPosition(LEPistol::EjectionPort)), Eject,
+		FVector(FMath::FRandRange(-1500.f, 1500.f), FMath::FRandRange(-1500.f, 1500.f), FMath::FRandRange(1000.f, 3000.f)), 7.f);
+
+	EmitSound(ShotSound, Gun.TransformPosition(LEPistol::Muzzle), 1.f, 14000.f);
+	SpawnImpact(Shot);
+}
+
+void ULEPistolComponent::SpawnImpact(const FLEPistolShot& Shot) const
+{
+	UWorld* World = GetWorld();
+	if (!World || Shot.Kind == 0)
+	{
+		return;
+	}
+	const FVector At = Shot.End, Normal = Shot.Normal, Direction = Shot.Direction;
+	const bool bBody = Shot.Kind == 2;
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	if (PuffMaterial && PlaneMesh)
+	{
+		for (int32 i = 0; i < 2; ++i)
+		{
+			if (ALEImpactPuff* Puff = World->SpawnActor<ALEImpactPuff>(At + Normal * 4.0, FRotator::ZeroRotator, Params))
+			{
+				Puff->Setup(PlaneMesh, PuffMaterial, bBody ? FLinearColor(0.09f, 0.008f, 0.006f, 0.8f) : FLinearColor(0.36f, 0.33f, 0.29f, 0.55f),
+					bBody ? FMath::FRandRange(12.f, 20.f) : FMath::FRandRange(22.f, 40.f), bBody ? 0.35f : FMath::FRandRange(0.6f, 1.f),
+					Normal * FMath::FRandRange(40.f, 110.f) + FMath::VRand() * 20.0);
+			}
+		}
+	}
+	if (bBody)
+	{
+		ULEBodyJoltComponent::Jolt(Shot.Target, Shot.Bone, Direction * 5200.0);
+		EmitSound(BodySound, At, 0.8f, 2500.f);
+		return;
+	}
+	if (HoleMaterial)
+	{
+		const FRotator Facing = FRotationMatrix::MakeFromX(-Normal).Rotator();
+		UGameplayStatics::SpawnDecalAtLocation(World, HoleMaterial, FVector(6.0, 3.2, 3.2), At, FRotator(Facing.Pitch, Facing.Yaw, FMath::FRandRange(0.f, 360.f)), 25.f);
+	}
+	EmitSound(ImpactSound, At, 0.7f, 3000.f, 0.12f);
+}
+
+void ULEPistolComponent::ThrowPart(UStaticMesh* Mesh, const FTransform& From, const FVector& Velocity, const FVector& Spin, float Life) const
+{
+	UWorld* World = GetWorld();
+	if (!Mesh || !World)
+	{
+		return;
+	}
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	Params.ObjectFlags |= RF_Transient;
+	AStaticMeshActor* Part = World->SpawnActor<AStaticMeshActor>(From.GetLocation(), From.Rotator(), Params);
+	if (!Part)
+	{
+		return;
+	}
+	UStaticMeshComponent* Body = Part->GetStaticMeshComponent();
+	Part->SetMobility(EComponentMobility::Movable);
+	Body->SetStaticMesh(Mesh);
+	// Falls on the world only: no pushing of characters, no blocking of bullets.
+	Body->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	Body->SetCollisionObjectType(ECC_PhysicsBody);
+	Body->SetCollisionResponseToAllChannels(ECR_Ignore);
+	Body->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
+	Body->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
+	Body->SetCanEverAffectNavigation(false);
+	Body->SetSimulatePhysics(true);
+	Body->SetPhysicsLinearVelocity(Velocity);
+	Body->SetPhysicsAngularVelocityInDegrees(Spin);
+	Part->SetLifeSpan(Life);
+	if (Mesh == CasingMesh && CasingSound)
+	{
+		// The ring on the floor, when it has had time to fall.
+		FTimerHandle Handle;
+		TWeakObjectPtr<AActor> Weak(Part);
+		TWeakObjectPtr<const ULEPistolComponent> Self(this);
+		World->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateLambda([Weak, Self]()
+		{
+			if (Weak.IsValid() && Self.IsValid())
+			{
+				Self->EmitSound(Self->CasingSound, Weak->GetActorLocation(), 0.35f, 900.f, 0.12f);
+			}
+		}), 0.62f, false);
+	}
+}
+
+void ULEPistolComponent::EmitSound(USoundBase* Sound, const FVector& At, float Volume, float Range, float PitchSpread) const
+{
+	if (!Sound || !GetWorld() || GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	ULEPistolComponent* Self = const_cast<ULEPistolComponent*>(this);
+	TObjectPtr<USoundAttenuation>& Slot = Self->Attenuations.FindOrAdd(FMath::RoundToInt(Range));
+	if (!Slot)
+	{
+		USoundAttenuation* New = NewObject<USoundAttenuation>(Self);
+		New->Attenuation.bAttenuate = true;
+		New->Attenuation.bSpatialize = true;
+		New->Attenuation.AttenuationShape = EAttenuationShape::Sphere;
+		New->Attenuation.AttenuationShapeExtents = FVector(Range * 0.04f);
+		New->Attenuation.FalloffDistance = Range;
+		New->Attenuation.DistanceAlgorithm = EAttenuationDistanceModel::NaturalSound;
+		New->Attenuation.dBAttenuationAtMax = -50.f;
+		Slot = New;
+	}
+	UGameplayStatics::PlaySoundAtLocation(this, Sound, At, FRotator::ZeroRotator, Volume, FMath::FRandRange(1.f - PitchSpread, 1.f + PitchSpread), 0.f, Slot);
+}
+
+// ------------------------------------------------------------------------------------------------ reload
+
+void ULEPistolComponent::StartReload()
+{
+	ReloadTimeline = 0.f;
+	ReloadStage = 0;
+	bReloadFromEmpty = Ammo <= 0 || bSlideLocked;
+	GunUpUntil = GetWorld()->GetTimeSeconds() + ReloadTime;
+}
+
+void ULEPistolComponent::Server_Reload_Implementation()
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (!CanUseGun() || Ammo >= MagazineSize || Now < ServerReloadEnd)
+	{
+		return;
+	}
+	ServerReloadEnd = Now + ReloadTime;
+	ReloadSerial = ReloadSerial == 255 ? 1 : ReloadSerial + 1;
+	if (!GetLECharacter()->IsLocallyControlled() && GetNetMode() != NM_DedicatedServer)
+	{
+		StartReload(); // the listen server sees it too
+	}
+}
+
+void ULEPistolComponent::OnRep_ReloadSerial()
+{
+	if (ReloadSerial != 0 && HasBegunPlay())
+	{
+		StartReload();
+	}
+}
+
+void ULEPistolComponent::UpdateReload(float Dt)
+{
+	const ALECharacter* Character = GetLECharacter();
+	// The server refills when its own clock says so, whatever the animation does.
+	if (Character->HasAuthority() && ServerReloadEnd > 0.0 && GetWorld()->GetTimeSeconds() >= ServerReloadEnd)
+	{
+		ServerReloadEnd = -1.0;
+		if (!Character->IsIncapacitated())
+		{
+			Ammo = MagazineSize;
+		}
+		if (!Character->IsLocallyControlled())
+		{
+			Client_SetAmmo(Ammo);
+		}
+	}
+	if (ReloadTimeline < 0.f)
+	{
+		LeftOnGun = 1.f;
+		LeftHandFrame = FTransform::Identity;
+		return;
+	}
+	if (!CanUseGun())
+	{
+		// Knocked down or vaulting in the middle of it: start over later (the server still finishes a vault-reload).
+		ReloadTimeline = -1.f;
+		bMagazineVisible = true;
+		MagazineOut = 0.f;
+		return;
+	}
+	ReloadTimeline += Dt;
+	const float T = ReloadTimeline / ReloadTime;
+	const FVector Down = LEPistol::MagazineAxis;
+	const FTransform Gun = Frame ? Frame->GetComponentTransform() : FTransform::Identity;
+
+	// Left hand: off the grip, down to the belt, back with a full magazine, push it home, back onto the grip.
+	const FTransform AtWell(FRotator(0.0, 0.0, 0.0), FVector(-3.0, 1.2, -7.5));
+	const FTransform AtBelt(FRotator(-38.0, -18.0, 0.0), FVector(-17.0, -9.0, -27.0));
+	auto Ease = [](float A, float B, float X) { return FMath::SmoothStep(0.f, 1.f, FMath::Clamp((X - A) / (B - A), 0.f, 1.f)); };
+	FTransform Hand = FTransform::Identity;
+	if (T < 0.45f)
+	{
+		Hand.Blend(FTransform::Identity, AtBelt, Ease(0.06f, 0.40f, T));
+	}
+	else if (T < 0.72f)
+	{
+		const FVector Below = AtWell.GetLocation() + Down * 9.0;
+		Hand.Blend(AtBelt, FTransform(AtWell.GetRotation(), Below), Ease(0.45f, 0.66f, T));
+	}
+	else if (T < 0.80f)
+	{
+		Hand = AtWell;
+		Hand.SetLocation(AtWell.GetLocation() + Down * 9.0 * (1.f - Ease(0.70f, 0.77f, T)));
+	}
+	else
+	{
+		Hand.Blend(AtWell, FTransform::Identity, Ease(0.82f, 0.97f, T));
+	}
+	LeftHandFrame = Hand;
+	LeftOnGun = 1.f;
+
+	if (ReloadStage == 0 && T > 0.16f)
+	{
+		// The empty magazine drops out by its own weight.
+		ReloadStage = 1;
+		bMagazineVisible = false;
+		ThrowPart(MagazineMesh, FTransform(Gun.GetRotation(), Gun.TransformPosition(Down * 9.0)), Gun.TransformVector(Down * 130.0) + Character->GetVelocity(),
+			FVector(FMath::FRandRange(-90.f, 90.f), FMath::FRandRange(-160.f, 160.f), 0.f), 15.f);
+		EmitSound(MagOutSound, Gun.GetLocation(), 0.6f, 1200.f);
+		Position.Velocity += FVector(0.0, 0.0, 12.0);
+	}
+	if (ReloadStage == 1 && T > 0.46f)
+	{
+		ReloadStage = 2;
+		bMagazineVisible = true; // the fresh one, in the left hand
+	}
+	if (ReloadStage == 2)
+	{
+		// Travels with the hand: distance of the hand frame from its seated place along the well.
+		MagazineOut = 1.f; // position is taken from LeftHandFrame in UpdateParts
+	}
+	if (ReloadStage == 2 && T > 0.77f)
+	{
+		ReloadStage = 3;
+		MagazineOut = 0.f;
+		EmitSound(MagInSound, Gun.GetLocation(), 0.7f, 1200.f);
+		Position.Velocity += FVector(0.0, 0.0, 38.0);
+		Rotation.Velocity += FVector(0.0, 60.0, 0.0);
+	}
+	if (ReloadStage == 3 && T > 0.88f)
+	{
+		ReloadStage = 4;
+		if (bReloadFromEmpty)
+		{
+			bSlideLocked = false;
+			SlideTime = 0.03f; // runs forward
+			EmitSound(SlideSound, Gun.GetLocation(), 0.7f, 1200.f);
+			Rotation.Velocity += FVector(0.0, -80.0, 0.0);
+			Position.Velocity += FVector(14.0, 0.0, 0.0);
+		}
+	}
+	if (T >= 1.f)
+	{
+		ReloadTimeline = -1.f;
+		bSlideLocked = false;
+		bMagazineVisible = true;
+		MagazineOut = 0.f;
+		if (!Character->HasAuthority())
+		{
+			Ammo = MagazineSize; // Client_SetAmmo confirms
+		}
+	}
+}
+
+// ------------------------------------------------------------------------------------------------ handling
+
+void ULEPistolComponent::UpdateFreeAim(float Dt)
+{
+	ALECharacter* Character = GetLECharacter();
+	AController* Controller = Character->GetController();
+	if (!Controller)
+	{
+		return;
+	}
+	// Recoil climb eases into the control rotation over a few frames.
+	const FVector2D Climb = PendingClimb * FMath::Min(1.f, Dt * 22.f);
+	PendingClimb -= Climb;
+	FRotator Control = Controller->GetControlRotation();
+	if (!Climb.IsNearlyZero(1e-4))
+	{
+		Control.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Control.Pitch) + Climb.Y, -88.0, 88.0);
+		Control.Yaw += Climb.X;
+		Controller->SetControlRotation(Control);
+	}
+	if (bHasLastAim)
+	{
+		const FRotator Turn = (Control - LastAim).GetNormalized();
+		// The camera stays where it was; the gun has turned.
+		if (FMath::Abs(Turn.Yaw) < 60.0 && FMath::Abs(Turn.Pitch) < 60.0)
+		{
+			ViewLag -= FVector2D(Turn.Yaw, Turn.Pitch);
+			// The gun's weight: it trails its own aim a little and swings past it when the turn stops.
+			Rotation.Velocity += FVector(Turn.Yaw * 1.6, -Turn.Pitch * 2.6, -Turn.Yaw * 2.6) * Ready;
+			Position.Velocity += FVector(0.0, -Turn.Yaw * 0.55, -Turn.Pitch * 0.45) * Ready;
+		}
+	}
+	LastAim = Control;
+	bHasLastAim = true;
+
+	const FVector2D Zone = FMath::Lerp(DeadZone, DeadZoneAiming, Aim) * Ready;
+	const float Follow = FMath::Lerp(static_cast<float>(RecentreSpeed.X), static_cast<float>(RecentreSpeed.Y), Aim) + (1.f - Ready) * 14.f;
+	ViewLag *= FMath::Exp(-Follow * Dt);
+	// Outside the zone (an ellipse) the view is dragged along.
+	const FVector2D Norm(ViewLag.X / FMath::Max(Zone.X, 0.05), ViewLag.Y / FMath::Max(Zone.Y, 0.05));
+	const double Outside = Norm.Size();
+	if (Outside > 1.0)
+	{
+		ViewLag /= Outside;
+	}
+}
+
+void ULEPistolComponent::UpdateHandling(float Dt)
+{
+	ALECharacter* Character = GetLECharacter();
+	const ULECharacterMovementComponent* Move = Character->GetLEMovement();
+	USkeletalMeshComponent* Body = Character->GetVisibleBody();
+	const bool bOwner = Character->IsLocallyControlled();
+	const FVector Velocity = Character->GetVelocity();
+	const float Speed = static_cast<float>(Velocity.Size2D());
+
+	// Up in both hands, or carried by the running / climbing / falling body.
+	const bool bRunning = bOwner ? Move->IsSprinting() : Speed > 600.f;
+	const bool bUp = CanUseGun() && !(bRunning && !WantsGunUp() && !IsReloading());
+	Ready = LEPistol::Approach(Ready, bUp ? 1.f : 0.f, bUp ? 6.5f : 5.f, Dt);
+	const bool bAimNow = bUp && !IsReloading() && (bOwner ? bAimHeld : bAiming);
+	Aim = LEPistol::Approach(Aim, bAimNow ? 1.f : 0.f, 6.5f, Dt);
+
+	// Eye and aim.
+	FVector Eye;
+	FRotator AimRotation = Character->GetBaseAimRotation();
+	if (bOwner && Character->GetCamera())
+	{
+		Eye = Character->GetCamera()->GetComponentLocation();
+	}
+	else
+	{
+		const FName Head = Character->GetBodycam() ? Character->GetBodycam()->HeadBoneName : NAME_None;
+		Eye = Body && Body->GetBoneIndex(Head) != INDEX_NONE ? Body->GetBoneLocation(Head) + Character->GetActorForwardVector() * 9.0 + FVector(0.0, 0.0, 5.0)
+			: Character->GetActorLocation() + FVector(0.0, 0.0, Character->BaseEyeHeight);
+	}
+	const FQuat AimQuat = AimRotation.Quaternion();
+
+	// Inertia: accelerating, braking, strafing and landing push the gun the other way.
+	const FVector Accel = Dt > 0.f ? (Velocity - LastVelocity) / FMath::Max(Dt, 0.004f) : FVector::ZeroVector;
+	LastVelocity = Velocity;
+	const FVector Local = AimQuat.UnrotateVector(Accel.GetClampedToMaxSize(40000.0));
+	Position.Velocity -= Local * (0.011 * Dt * 60.0 / 10.0);
+	Rotation.Velocity += FVector(Local.Y * 0.012, -Local.Z * 0.010 - Local.X * 0.004, 0.0) * (Dt * 60.0 / 10.0);
+
+	Position.Step(Dt, static_cast<float>(Spring.X), static_cast<float>(Spring.Y));
+	Rotation.Step(Dt, static_cast<float>(Spring.X) * 1.15f, static_cast<float>(Spring.Y) * 0.95f);
+	Position.Value = Position.Value.GetClampedToMaxSize(9.0);
+	Rotation.Value = FVector(FMath::Clamp(Rotation.Value.X, -14.0, 14.0), FMath::Clamp(Rotation.Value.Y, -12.0, 18.0), FMath::Clamp(Rotation.Value.Z, -12.0, 12.0));
+
+	// Steps and breathing.
+	const float Steady = FMath::Lerp(1.f, 0.4f, Aim) * (Character->bIsCrouched ? 0.65f : 1.f);
+	const float Walk = Move->IsMovingOnGround() && !Move->IsSliding() ? FMath::Clamp(Speed / 550.f, 0.f, 1.3f) : 0.f;
+	StepPhase = FMath::Fmod(StepPhase + Dt * FMath::Lerp(1.5f, 2.5f, FMath::Min(1.f, Speed / 550.f)) * UE_TWO_PI * (Walk > 0.05f ? 1.f : 0.f), UE_TWO_PI * 100.f);
+	SwayTime += Dt;
+	const FVector StepOffset = FVector(0.35 * FMath::Sin(StepPhase * 2.f), 0.95 * FMath::Sin(StepPhase), -0.75 * FMath::Abs(FMath::Cos(StepPhase))) * (Walk * Steady);
+	const FVector StepTurn = FVector(1.5 * FMath::Sin(StepPhase), 0.8 * FMath::Sin(StepPhase * 2.f), 0.9 * FMath::Cos(StepPhase)) * (Walk * Steady);
+	const FVector Breath = FVector(0.0, FMath::PerlinNoise1D(SwayTime * 0.45f) * 0.8, FMath::PerlinNoise1D(SwayTime * 0.55f + 41.f) * 0.9) * Steady;
+
+	// Walls.
+	const FVector Offset = FMath::Lerp(HipOffset, AimOffset, FMath::SmoothStep(0.f, 1.f, Aim));
+	{
+		const FVector Side(0.0, Offset.Y, Offset.Z);
+		const FVector From = Eye + AimQuat.RotateVector(Side * 0.6);
+		const float Need = static_cast<float>(Offset.X) + BarrelClearance;
+		const FVector To = Eye + AimQuat.RotateVector(Side + FVector(Need, 0.0, 2.5));
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(LEPistolWall), false, Character);
+		FHitResult Hit;
+		float Push = 0.f;
+		if (Ready > 0.05f && GetWorld()->SweepSingleByChannel(Hit, From, To, FQuat::Identity, ECC_Visibility, FCollisionShape::MakeSphere(2.5f), Params))
+		{
+			Push = Hit.bStartPenetrating ? Need : Need * (1.f - Hit.Time);
+		}
+		WallPush = FMath::FInterpTo(WallPush, FMath::Min(Push, 11.f), Dt, 16.f);
+		WallTilt = FMath::FInterpTo(WallTilt, FMath::Clamp((Push - 9.f) / 18.f, 0.f, 1.f), Dt, 12.f);
+	}
+
+	// Reload: the gun comes up and turns its well towards the left hand.
+	const float Busy = IsReloading() ? FMath::SmoothStep(0.f, 1.f, FMath::Min(ReloadTimeline / 0.22f, (ReloadTime - ReloadTimeline) / 0.25f)) : 0.f;
+
+	const FVector Place = Offset + Position.Value + StepOffset + FVector(-WallPush, 0.0, 0.0) + FVector(-5.0, -1.5, 3.0) * Busy + FVector(-3.0, 0.0, -2.0) * WallTilt;
+	const FVector Turn = Rotation.Value + StepTurn + Breath + FVector(-24.0, 16.0, -6.0) * Busy + FVector(-10.0, 62.0, 0.0) * WallTilt;
+	const FQuat Offsets = FRotator(Turn.Y, Turn.Z, Turn.X).Quaternion();
+	const FTransform Gun(AimQuat * Offsets, Eye + AimQuat.RotateVector(Place));
+
+	if (ULERetargetAnimInstance* Anim = Body ? Cast<ULERetargetAnimInstance>(Body->GetAnimInstance()) : nullptr)
+	{
+		const FTransform ToBody = Body->GetComponentTransform();
+		FLEWeaponBodyPose Pose;
+		const bool bGun = bHasRig && Frame && !Character->IsCompanion();
+		if (bGun)
+		{
+			Pose.Weapon = Gun.GetRelativeTransform(ToBody);
+			Pose.LeftWeapon = (LeftHandFrame * Gun).GetRelativeTransform(ToBody);
+			const float Smooth = FMath::SmoothStep(0.f, 1.f, Ready);
+			Pose.RightArm = Smooth;
+			Pose.LeftArm = Smooth * LeftOnGun;
+			Pose.LeftFingers = Pose.LeftArm;
+			Pose.RightFingers = Frame->IsVisible() ? 1.f : 0.f; // still holding it while running
+			Pose.Trigger = FMath::Clamp(TriggerPull, 0.f, 1.f);
+			Pose.SpineAim = bOwner ? 0.f : 0.45f * Smooth;
+		}
+		Anim->WeaponPose = Pose;
+	}
+}
+
+void ULEPistolComponent::UpdateParts(float Dt)
+{
+	if (!Frame)
+	{
+		return;
+	}
+	const ALECharacter* Character = GetLECharacter();
+	const bool bShow = !Character->IsCompanion() && (bDrawn || Ready > 0.05f);
+	if (Frame->IsVisible() != bShow)
+	{
+		Frame->SetVisibility(bShow, false);
+		Slide->SetVisibility(bShow, false);
+		Trigger->SetVisibility(bShow, false);
+	}
+	Magazine->SetVisibility(bShow && bMagazineVisible, false);
+
+	// Slide: back in 25 ms, forward in 45 ms; stays back on an empty magazine.
+	SlideTime += Dt;
+	float Back = 0.f;
+	if (SlideTime < 0.025f)
+	{
+		Back = SlideTime / 0.025f;
+	}
+	else if (bSlideLocked)
+	{
+		Back = 0.96f;
+	}
+	else if (SlideTime < 0.075f)
+	{
+		Back = 1.f - (SlideTime - 0.025f) / 0.05f;
+	}
+	Slide->SetRelativeLocation(FVector(-Back * LEPistol::SlideTravel, 0.0, 0.0));
+
+	const bool bOwner = Character->IsLocallyControlled();
+	TriggerPull = FMath::FInterpTo(TriggerPull, bOwner && bFireHeld ? 1.f : (Aim > 0.5f ? 0.55f : 0.f), Dt, bFireHeld ? 30.f : 9.f);
+	Trigger->SetRelativeRotation(FRotator(FMath::Max(0.f, TriggerPull - 0.5f) * 2.f * -14.f, 0.0, 0.0));
+
+	if (MagazineOut > 0.f && IsReloading())
+	{
+		// In the left hand: where the hand frame is relative to its place under the seated magazine.
+		const FTransform Seated(FRotator::ZeroRotator, FVector(-3.0, 1.2, -7.5));
+		const FTransform InHand = Seated.Inverse() * LeftHandFrame;
+		Magazine->SetRelativeLocationAndRotation(InHand.GetLocation(), InHand.GetRotation());
+	}
+	else
+	{
+		Magazine->SetRelativeLocationAndRotation(FVector::ZeroVector, FQuat::Identity);
+	}
+
+	// Flash: two or three frames.
+	const bool bFlash = FlashTime < 0.045f;
+	FlashTime += Dt;
+	for (UStaticMeshComponent* Plane : FlashPlanes)
+	{
+		Plane->SetVisibility(bFlash && bShow);
+	}
+	FlashLight->SetVisibility(bFlash && bShow);
+	FlashLight->SetIntensity(bFlash ? 260.f * (1.f - FlashTime / 0.09f) : 0.f);
+}
+
+void ULEPistolComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	ALECharacter* Character = GetLECharacter();
+	if (!Character || DeltaTime <= 0.f || !Character->GetLEMovement())
+	{
+		return;
+	}
+	UpdateReload(DeltaTime);
+	if (GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	const bool bOwner = Character->IsLocallyControlled() && Character->IsPlayerControlled();
+	if (bOwner)
+	{
+		UpdateFreeAim(DeltaTime);
+		const bool bNewAiming = bAimHeld && CanUseGun();
+		if (bNewAiming != bAiming)
+		{
+			bAiming = bNewAiming;
+			if (!Character->HasAuthority())
+			{
+				Server_SetAiming(bAiming);
+			}
+		}
+	}
+	UpdateHandling(DeltaTime);
+	UpdateParts(DeltaTime);
+	if (bOwner)
+	{
+		TryFire();
+	}
+}
+
+FString ULEPistolComponent::Describe() const
+{
+	const ALECharacter* Character = GetLECharacter();
+	if (!Character || !Frame)
+	{
+		return TEXT("no gun");
+	}
+	const FVector Forward = Frame->GetForwardVector();
+	const FRotator View = Character->GetBaseAimRotation();
+	const FRotator Gun = Forward.Rotation();
+	const FRotator Off = (Gun - View).GetNormalized();
+	const FVector Eye = Character->GetCamera()->GetComponentLocation();
+	const FVector InView = View.UnrotateVector(Frame->GetComponentLocation() - Eye);
+	return FString::Printf(TEXT("ammo %d ready %.2f aim %.2f wall %.2f push %.1f gun-aim yaw %.1f pitch %.1f camera-aim yaw %.1f pitch %.1f gun in view (%.1f %.1f %.1f) reload %.2f slide %s"),
+		Ammo, Ready, Aim, WallTilt, WallPush, Off.Yaw, Off.Pitch, ViewLag.X, ViewLag.Y, InView.X, InView.Y, InView.Z, ReloadTimeline, bSlideLocked ? TEXT("locked") : TEXT("closed"));
+}
+
+// ------------------------------------------------------------------------------------------------ impact puff
+
+ALEImpactPuff::ALEImpactPuff()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	Plane = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Plane"));
+	RootComponent = Plane;
+	Plane->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Plane->SetCastShadow(false);
+	Plane->SetCanEverAffectNavigation(false);
+}
+
+void ALEImpactPuff::Setup(UStaticMesh* PlaneMesh, UMaterialInterface* Material, const FLinearColor& Colour, float InSize, float InLife, const FVector& InVelocity)
+{
+	Plane->SetStaticMesh(PlaneMesh);
+	MID = UMaterialInstanceDynamic::Create(Material, this);
+	MID->SetVectorParameterValue(TEXT("Colour"), Colour);
+	MID->SetScalarParameterValue(TEXT("Seed"), FMath::FRand());
+	Plane->SetMaterial(0, MID);
+	Size = InSize;
+	Life = FMath::Max(0.05f, InLife);
+	Drift = InVelocity;
+	Turn = FMath::FRandRange(0.f, 360.f);
+	SetLifeSpan(Life + 0.1f);
+	Tick(0.f);
+}
+
+void ALEImpactPuff::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	Age += DeltaSeconds;
+	const float T = FMath::Clamp(Age / Life, 0.f, 1.f);
+	Drift *= FMath::Exp(-3.f * DeltaSeconds);
+	FVector Location = GetActorLocation() + Drift * DeltaSeconds;
+	if (const APlayerController* PC = GetWorld()->GetFirstPlayerController())
+	{
+		if (PC->PlayerCameraManager)
+		{
+			const FVector ToCamera = (PC->PlayerCameraManager->GetCameraLocation() - Location).GetSafeNormal();
+			SetActorLocationAndRotation(Location, FRotationMatrix::MakeFromZ(ToCamera).ToQuat() * FQuat(FVector::UpVector, FMath::DegreesToRadians(Turn)));
+		}
+	}
+	SetActorScale3D(FVector(Size * (0.35f + 0.65f * FMath::Sqrt(T)) / 100.f * 2.f));
+	if (MID)
+	{
+		MID->SetScalarParameterValue(TEXT("Fade"), FMath::Square(1.f - T));
+	}
+}
+
+// ------------------------------------------------------------------------------------------------ body jolt
+
+ULEBodyJoltComponent::ULEBodyJoltComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+}
+
+void ULEBodyJoltComponent::Jolt(AActor* Target, FName Bone, const FVector& Impulse)
+{
+	if (!Target || CVarBodyJolt.GetValueOnGameThread() == 0)
+	{
+		return;
+	}
+	USkeletalMeshComponent* Body = nullptr;
+	if (const ALECharacter* Player = Cast<ALECharacter>(Target))
+	{
+		if (Player->IsLocallyControlled())
+		{
+			return; // the camera sits on this body's head
+		}
+		Body = Player->GetVisibleBody();
+	}
+	else if (const ACharacter* Character = Cast<ACharacter>(Target))
+	{
+		Body = Character->GetMesh();
+	}
+	if (!Body || !Body->GetPhysicsAsset() || Body->IsSimulatingPhysics())
+	{
+		return;
+	}
+	FName Spine = NAME_None;
+	for (int32 i = 0; i < Body->GetNumBones(); ++i)
+	{
+		const FName Name = Body->GetBoneName(i);
+		if (Name.ToString().EndsWith(TEXT("Spine")) || Name.ToString().EndsWith(TEXT("Spine1")))
+		{
+			if (Body->GetBodyInstance(Name))
+			{
+				Spine = Name;
+				break;
+			}
+		}
+	}
+	if (Spine.IsNone())
+	{
+		return;
+	}
+	ULEBodyJoltComponent* Self = Target->FindComponentByClass<ULEBodyJoltComponent>();
+	if (!Self)
+	{
+		Self = NewObject<ULEBodyJoltComponent>(Target);
+		Self->RegisterComponent();
+	}
+	Self->Mesh = Body;
+	Self->Root = Spine;
+	Self->Age = 0.f;
+	if (!Self->bRunning)
+	{
+		Self->bRunning = true;
+		Self->OldCollision = Body->GetCollisionEnabled();
+		Body->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		Body->SetAllBodiesBelowSimulatePhysics(Spine, true, true);
+	}
+	Body->SetAllBodiesBelowPhysicsBlendWeight(Spine, 0.75f, false, true);
+	const FName HitBone = !Bone.IsNone() && Body->GetBodyInstance(Bone) && Body->BoneIsChildOf(Bone, Spine) ? Bone : Spine;
+	Body->AddImpulse(Impulse, HitBone);
+}
+
+void ULEBodyJoltComponent::Stop()
+{
+	if (USkeletalMeshComponent* Body = Mesh.Get(); Body && bRunning)
+	{
+		Body->SetAllBodiesBelowPhysicsBlendWeight(Root, 0.f, false, true);
+		Body->SetAllBodiesBelowSimulatePhysics(Root, false, true);
+		if (Body->GetCollisionEnabled() != ECollisionEnabled::NoCollision)
+		{
+			Body->SetCollisionEnabled(OldCollision);
+		}
+	}
+	bRunning = false;
+}
+
+void ULEBodyJoltComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	constexpr float Duration = 0.55f;
+	Age += DeltaTime;
+	USkeletalMeshComponent* Body = Mesh.Get();
+	if (!Body || Age >= Duration)
+	{
+		Stop();
+		DestroyComponent();
+		return;
+	}
+	Body->SetAllBodiesBelowPhysicsBlendWeight(Root, 0.75f * FMath::Square(1.f - Age / Duration), false, true);
+}
+
+void ULEBodyJoltComponent::OnComponentDestroyed(bool bDestroyingHierarchy)
+{
+	Stop();
+	Super::OnComponentDestroyed(bDestroyingHierarchy);
+}

@@ -43,7 +43,7 @@ void ULEZombieAnimInstance::NativeInitializeAnimation()
 }
 
 void ULEZombieAnimInstance::PlayOneShot(UAnimSequenceBase* Sequence, bool bHoldLastFrame, float PlayRate, float StartTime,
-	UAnimSequenceBase* Next, float NextRate, float EndTime)
+	UAnimSequenceBase* Next, float NextRate, float EndTime, float NextDelay)
 {
 	if (!Sequence)
 	{
@@ -54,6 +54,10 @@ void ULEZombieAnimInstance::PlayOneShot(UAnimSequenceBase* Sequence, bool bHoldL
 	OneShotStart = FMath::Clamp(StartTime, 0.f, Sequence->GetPlayLength());
 	const float End = EndTime > 0.f ? FMath::Min(EndTime, Sequence->GetPlayLength()) : Sequence->GetPlayLength();
 	OneShotLength = FMath::Max(End - OneShotStart, 0.05f) / OneShotRate;
+	if (Next)
+	{
+		OneShotLength += FMath::Max(0.f, NextDelay); // lies in the last pose until the next clip starts
+	}
 	OneShotElapsed = 0.f;
 	bOneShotHold = bHoldLastFrame && !Next;
 	bOneShotStopping = false;

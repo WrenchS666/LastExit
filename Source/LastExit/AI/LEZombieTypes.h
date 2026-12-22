@@ -86,6 +86,10 @@ struct FLEZombieHitReact
 	UPROPERTY()
 	uint8 Variant = 0;
 
+	/** Knockdown: tenths of a second the zombie lies stunned between the fall and the get-up. */
+	UPROPERTY()
+	uint8 HoldTenths = 0;
+
 	static constexpr uint8 FlagHead = 1;
 	static constexpr uint8 FlagHeavy = 2;
 	static constexpr uint8 FlagClip = 4;

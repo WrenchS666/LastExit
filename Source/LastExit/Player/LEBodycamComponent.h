@@ -103,6 +103,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "LastExit|Bodycam")
 	void AddLandingImpact(float ImpactSpeed);
 
+	/** A shot: the view jumps a little (the gun itself recoils on its own springs, ULEPistolComponent). */
+	void AddWeaponJolt(float Strength);
+
+	/** Weight of the "head camera" while the player lies on the ground (view tumbles with the head). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Body", meta = (ClampMin = "0", ClampMax = "1"))
+	float KnockdownViewWeight = 0.75f;
+
 	/** Short camera jolt for traversal actions (vault, mantle). */
 	UFUNCTION(BlueprintCallable, Category = "LastExit|Bodycam")
 	void AddTraversalJolt(float Strength);
@@ -271,5 +278,10 @@ private:
 	FRotator LastControlRotation = FRotator::ZeroRotator;
 	FRotator SwayRotation = FRotator::ZeroRotator;
 	float NoiseTime = 0.f;
+	float ShotPitch = 0.f;
+	float ShotRoll = 0.f;
+	float KnockdownBlend = 0.f;
+	/** Head bone rotation (body component space) when standing: the tumble is measured against it. */
+	FQuat StandingHeadRotation = FQuat::Identity;
 	bool bHasLastControlRotation = false;
 };

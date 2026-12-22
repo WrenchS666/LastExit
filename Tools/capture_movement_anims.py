@@ -53,7 +53,7 @@ def add_cameras():
     sub = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
     world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
     for tag in ("AnimSide", "AnimEye"):
-        rt = unreal.RenderingLibrary.create_render_target2d(world, 480, 360, unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB)
+        rt = unreal.RenderingLibrary.create_render_target2d(world, CAP.get("size", (480, 360))[0], CAP.get("size", (480, 360))[1], unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB)
         a = sub.spawn_actor_from_class(unreal.SceneCapture2D, unreal.Vector(0, 0, 300), unreal.Rotator())
         a.set_editor_property("tags", [unreal.Name(tag)])
         c = a.get_component_by_class(unreal.SceneCaptureComponent2D)

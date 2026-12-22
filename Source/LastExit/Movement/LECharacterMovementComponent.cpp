@@ -210,7 +210,11 @@ float ULECharacterMovementComponent::GetMaxSpeed() const
 	{
 		Speed *= HardLandingSpeedMultiplier;
 	}
-	if (const ALECharacter* Character = Cast<ALECharacter>(CharacterOwner); Character && Character->IsDowned())
+	if (const ALECharacter* Character = Cast<ALECharacter>(CharacterOwner); Character && Character->IsKnockedDown())
+	{
+		Speed = 0.f; // on the ground, stunned
+	}
+	else if (Character && Character->IsDowned())
 	{
 		Speed = FMath::Min(Speed, DownedSpeed); // 0 HP: crawling until revived
 	}

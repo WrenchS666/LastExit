@@ -215,6 +215,9 @@ ALEZombieCharacter::ALEZombieCharacter(const FObjectInitializer& ObjectInitializ
 	Knockdowns.Add(MakeKnockdown(TEXT("A_Zombie_Death_InPlace"), -1.f, TEXT("A_ZP_StandUp_B_InPlace"), 1.5f, true));
 	Knockdowns.Add(MakeKnockdown(TEXT("A_Zombie_Dying_InPlace"), -1.f, TEXT("A_ZP_StandUp_C_InPlace"), 1.5f, false));
 	Knockdowns.Add(MakeKnockdown(TEXT("A_ZP_Stumble_Fall_InPlace"), -1.f, TEXT("A_ZP_StandUp_A_InPlace"), 1.1f, false));
+	Knockdowns[0].StunStart = 1.12f;
+	Knockdowns[1].StunStart = -1.f; // kneels for a second first: too slow for a shot
+	Knockdowns[2].StunStart = 1.72f;
 }
 
 void ALEZombieCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -1169,7 +1172,34 @@ void ALEZombieCharacter::PublishHitReact(FLEZombieHitReact React)
 	LastPlayedHitSerial = React.Serial;
 }
 
-void ALEZombieCharacter::Knockdown(const FVector& Travel)
+bool ALEZombieCharacter::Stun(const FVector& Travel, float StunTime, AActor* Shooter)
+{
+	if (!HasAuthority() || IsDead())
+	{
+		return false;
+	}
+	if (IsKnockedDown())
+	{
+		if (GetWorld()->GetTimeSeconds() < KnockdownAgainTime)
+		{
+			return false;
+		}
+		EndKnockdown();
+	}
+	FVector Flat(Travel.X, Travel.Y, 0.0);
+	if (!Flat.Normalize())
+	{
+		Flat = -GetActorForwardVector();
+	}
+	if (ALEZombieAIController* AI = Cast<ALEZombieAIController>(GetController()))
+	{
+		AI->NotifyDamaged(Shooter);
+	}
+	Knockdown(Flat, StunTime);
+	return IsKnockedDown();
+}
+
+void ALEZombieCharacter::Knockdown(const FVector& Travel, float StunTime)
 {
 	if (!HasAuthority() || IsDead() || IsKnockedDown() || Knockdowns.Num() == 0)
 	{
@@ -1184,7 +1214,7 @@ void ALEZombieCharacter::Knockdown(const FVector& Travel)
 	for (int32 i = 0; i < Knockdowns.Num(); ++i)
 	{
 		UAnimSequenceBase* Fall = LoadOptional(Knockdowns[i].Fall);
-		if (!Fall || !LoadOptional(Knockdowns[i].GetUp))
+		if (!Fall || !LoadOptional(Knockdowns[i].GetUp) || (StunTime > 0.f && Knockdowns[i].StunStart < 0.f))
 		{
 			continue;
 		}
@@ -1209,27 +1239,32 @@ void ALEZombieCharacter::Knockdown(const FVector& Travel)
 		return;
 	}
 	const FLEZombieKnockdownDef& Def = Knockdowns[Index];
-	const float FallLength = Def.FallEnd > 0.f ? Def.FallEnd : GetPlayLength(Def.Fall, 1.5f);
+	const float FallStart = StunTime > 0.f ? Def.StunStart : 0.f;
+	const float FallLength = (Def.FallEnd > 0.f ? Def.FallEnd : GetPlayLength(Def.Fall, 1.5f)) - FallStart;
 	const float GetUpLength = GetPlayLength(Def.GetUp, 2.5f) / FMath::Max(Def.GetUpRate, 0.1f);
 	const double Now = GetWorld()->GetTimeSeconds();
 
 	CancelAttack();
-	KnockdownEndTime = Now + FallLength + GetUpLength;
+	StunTime = FMath::Clamp(StunTime, 0.f, 25.f);
+	const float DownLength = FallLength + StunTime;
+	KnockdownEndTime = Now + DownLength + GetUpLength;
+	KnockdownAgainTime = Now + DownLength + GetUpLength * 0.45;
 	StaggerEndTime = KnockdownEndTime;
 	// The capsule follows the fall, then the get-up (root paths of both clips): the body ends where it lies.
 	Drifts.Reset();
-	StartDrift(LoadOptional(Def.Fall), 1.f, 0.f, Def.FallEnd);
-	StartDrift(LoadOptional(Def.GetUp), Def.GetUpRate, FallLength);
+	StartDrift(LoadOptional(Def.Fall), 1.f, -FallStart, Def.FallEnd);
+	StartDrift(LoadOptional(Def.GetUp), Def.GetUpRate, DownLength);
 	if (ALEZombieAIController* AI = Cast<ALEZombieAIController>(GetController()))
 	{
-		AI->NotifyStaggered(FallLength + GetUpLength);
+		AI->NotifyStaggered(DownLength + GetUpLength);
 	}
-	GetWorldTimerManager().SetTimer(KnockdownTimer, this, &ALEZombieCharacter::EndKnockdown, FallLength + GetUpLength, false);
+	GetWorldTimerManager().SetTimer(KnockdownTimer, this, &ALEZombieCharacter::EndKnockdown, DownLength + GetUpLength, false);
 
 	FLEZombieHitReact React;
 	React.DirectionByte = FLEZombieHitReact::QuantizeYaw(RelYaw);
 	React.Flags = FLEZombieHitReact::FlagKnockdown | FLEZombieHitReact::FlagHeavy;
 	React.Variant = static_cast<uint8>(Index + 1);
+	React.HoldTenths = static_cast<uint8>(FMath::RoundToInt(StunTime * 10.f));
 	PublishHitReact(React);
 }
 
@@ -1386,7 +1421,7 @@ void ALEZombieCharacter::PlayHitReactLocal(const FLEZombieHitReact& React)
 			UAnimSequenceBase* GetUp = LoadOptional(Def.GetUp);
 			if (Fall)
 			{
-				Anim->PlayOneShot(Fall, GetUp == nullptr, 1.f, 0.f, GetUp, Def.GetUpRate, Def.FallEnd);
+				Anim->PlayOneShot(Fall, GetUp == nullptr, 1.f, React.HoldTenths > 0 ? FMath::Max(0.f, Def.StunStart) : 0.f, GetUp, Def.GetUpRate, Def.FallEnd, React.HoldTenths * 0.1f);
 				Played = Fall->GetName() + (GetUp ? TEXT(" > ") + GetUp->GetName() : FString());
 			}
 		}

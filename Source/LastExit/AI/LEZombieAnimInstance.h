@@ -88,7 +88,7 @@ public:
 
 	/** Full-body one-shot. StartTime skips into the clip; Next (optional) plays right after it (fall -> get up). */
 	void PlayOneShot(UAnimSequenceBase* Sequence, bool bHoldLastFrame, float PlayRate = 1.f, float StartTime = 0.f,
-		UAnimSequenceBase* Next = nullptr, float NextRate = 1.f, float EndTime = -1.f);
+		UAnimSequenceBase* Next = nullptr, float NextRate = 1.f, float EndTime = -1.f, float NextDelay = 0.f);
 
 	/** Ends the current one-shot early with a blend out (cancelled attack). */
 	void StopOneShot(float BlendOut = 0.2f);

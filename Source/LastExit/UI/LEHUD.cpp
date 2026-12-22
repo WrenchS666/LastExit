@@ -11,6 +11,7 @@
 #include "Movement/LECharacterMovementComponent.h"
 #include "Player/LECharacter.h"
 #include "Player/LEVitalsComponent.h"
+#include "Weapon/LEPistolComponent.h"
 
 ALEHUD::ALEHUD()
 {
@@ -66,8 +67,12 @@ void ALEHUD::DrawHUD()
 	const float W = Canvas->ClipX;
 	const float H = Canvas->ClipY;
 
-	// Crosshair dot
-	DrawRect(FLinearColor(1.f, 1.f, 1.f, 0.6f), W * 0.5f - 1.5f, H * 0.5f - 1.5f, 3.f, 3.f);
+	// Dot for interaction and orders. With the gun in hand there is none: the barrel shows where the shot goes.
+	const ALECharacter* Armed = Cast<ALECharacter>(PlayerOwner->GetPawn());
+	if (!Armed || !Armed->GetPistol() || !Armed->GetPistol()->IsDrawn())
+	{
+		DrawRect(FLinearColor(1.f, 1.f, 1.f, 0.6f), W * 0.5f - 1.5f, H * 0.5f - 1.5f, 3.f, 3.f);
+	}
 
 	const ALEGameState* GS = GetWorld()->GetGameState<ALEGameState>();
 	const ALEPlayerState* Self = PlayerOwner->GetPlayerState<ALEPlayerState>();
@@ -181,8 +186,8 @@ void ALEHUD::DrawHUD()
 
 				if (const ULEVitalsComponent* Vitals = Character->GetVitals())
 				{
-					DrawText(FString::Printf(TEXT("HP %.0f  STA %.0f  %s %s"), Vitals->GetHealth(), Vitals->GetStamina(),
-						Character->GetGASPMovementModeName(), Character->GetGaitName()),
+					DrawText(FString::Printf(TEXT("HP %.0f  STA %.0f  %s %s  AMMO %d"), Vitals->GetHealth(), Vitals->GetStamina(),
+						Character->GetGASPMovementModeName(), Character->GetGaitName(), Character->GetPistol() ? Character->GetPistol()->GetAmmo() : 0),
 						FLinearColor(0.8f, 0.95f, 1.f, 0.7f), 24.f, H - 62.f, Small);
 				}
 			}

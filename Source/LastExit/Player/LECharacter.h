@@ -21,8 +21,23 @@ class ULECharacterMovementComponent;
 class ALEPlayerState;
 class UMotionWarpingComponent;
 class ULEVitalsComponent;
+class ULEPistolComponent;
 class UAnimMontage;
+class UAnimSequenceBase;
 struct FInputActionValue;
+
+/** Knock-down of a player (pistol hit): replicated so every machine plays the same fall. */
+USTRUCT()
+struct FLEPlayerKnockdown
+{
+	GENERATED_BODY()
+
+	UPROPERTY() uint8 Serial = 0;
+	/** 1 = falls backwards (hit from the front), 0 = forwards. */
+	UPROPERTY() uint8 bBackwards = 0;
+	/** Tenths of a second on the ground between the fall and the get-up. */
+	UPROPERTY() uint8 HoldTenths = 0;
+};
 
 /**
  * Player character, animated with the Game Animation Sample (GASP) architecture.
@@ -68,6 +83,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "LastExit|Character")
 	ULEVitalsComponent* GetVitals() const { return Vitals; }
 
+	UFUNCTION(BlueprintPure, Category = "LastExit|Character")
+	ULEPistolComponent* GetPistol() const { return Pistol; }
+
 	/** The visible player model (retargeted from the GASP driver mesh). */
 	UFUNCTION(BlueprintPure, Category = "LastExit|Character")
 	USkeletalMeshComponent* GetVisibleBody() const { return VisibleBody; }
@@ -98,6 +116,29 @@ public:
 	/** 0 HP: the player is down (crawl speed, no sprint/jump/parkour, ignored by zombies). */
 	UFUNCTION(BlueprintPure, Category = "LastExit|Vitals")
 	bool IsDowned() const;
+
+	/** Lying on the ground or getting up after a pistol hit: no moving, shooting, jumping or parkour. */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Combat")
+	bool IsKnockedDown() const;
+
+	/** Downed (0 HP) or knocked down. */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Combat")
+	bool IsIncapacitated() const { return IsDowned() || IsKnockedDown(); }
+
+	/** Same team, or an AI teammate and its leader / the leader's team. */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Combat")
+	bool IsFriendlyTo(const ALECharacter* Other) const;
+
+	/**
+	 * Server: puts the player on the ground: fall, HoldTime stunned, get up. Travel = direction of the push. False while
+	 * already down, just up again (KnockdownProtection) or extracted. During a vault it happens as soon as that ends.
+	 */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "LastExit|Combat")
+	bool ApplyKnockdown(FVector Travel, float HoldTime);
+
+	/** Seconds after getting up during which a player cannot be knocked down again. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Combat")
+	float KnockdownProtection = 2.f;
 
 	// ---------- AI teammate (ALECompanionAIController) ----------
 
@@ -172,6 +213,9 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<ULEVitalsComponent> Vitals;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+	TObjectPtr<ULEPistolComponent> Pistol;
 
 	/** Registers the player as a sight stimulus for zombie perception. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
@@ -253,6 +297,19 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Input")
 	TObjectPtr<UInputAction> InteractAction;
 
+	/** Fire (left mouse / right trigger), aim (right mouse / left trigger), reload (R), put the gun away / draw (H). */
+	UPROPERTY(EditAnywhere, Category = "LastExit|Input")
+	TObjectPtr<UInputAction> FireAction;
+
+	UPROPERTY(EditAnywhere, Category = "LastExit|Input")
+	TObjectPtr<UInputAction> AimAction;
+
+	UPROPERTY(EditAnywhere, Category = "LastExit|Input")
+	TObjectPtr<UInputAction> ReloadAction;
+
+	UPROPERTY(EditAnywhere, Category = "LastExit|Input")
+	TObjectPtr<UInputAction> HolsterAction;
+
 	// ---------- Default visuals (soft references so a missing asset never breaks loading) ----------
 	/** First person: the owner sees their own body (head hidden) instead of nothing. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Visuals")
@@ -316,6 +373,45 @@ protected:
 	void HandleSprintReleased();
 	void HandleCrouchPressed();
 	void HandleCrouchReleased();
+	void HandleFirePressed();
+	void HandleFireReleased();
+	void HandleAimPressed();
+	void HandleAimReleased();
+	void HandleReload();
+	void HandleHolster();
+
+	UFUNCTION()
+	void OnRep_Knockdown();
+	void StartKnockdown();
+	void UpdateKnockdown();
+
+	UPROPERTY(ReplicatedUsing = OnRep_Knockdown)
+	FLEPlayerKnockdown Knockdown;
+
+	/** Falls and get-ups (Mixamo clips on the shared Mixamo skeleton): [0] forwards, [1] backwards. */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Animation|Knockdown")
+	TSoftObjectPtr<UAnimSequenceBase> KnockdownFall[2];
+
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Animation|Knockdown")
+	TSoftObjectPtr<UAnimSequenceBase> KnockdownGetUp[2];
+
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Animation|Knockdown")
+	float KnockdownFallRate = 1.25f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Animation|Knockdown")
+	float KnockdownGetUpRate = 1.7f;
+
+	/** Used part of each clip (seconds): from the knees giving way to the ground; from the first push up to standing. */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Animation|Knockdown")
+	FVector2D KnockdownFallPart[2] = { FVector2D(1.72, 2.7), FVector2D(1.12, 2.1) };
+
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Animation|Knockdown")
+	FVector2D KnockdownGetUpPart[2] = { FVector2D(0.2, 2.75), FVector2D(0.95, 3.1) };
+
+	double KnockdownEnd = -100.0;
+	bool bKnockdownPending = false;
+	FVector PendingKnockdownTravel = FVector::ZeroVector;
+	float PendingKnockdownHold = 0.f;
 
 	UFUNCTION()
 	void HandleTraversalStarted(ELETraversalType Type, float ObstacleHeight);
