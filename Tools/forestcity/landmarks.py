@@ -371,7 +371,7 @@ def stair_turret(H, door_z, a0, R=172.0, r0=20.0, wall=26.0, rise=17.6, slot="Br
         for i in range(k):
             t0, t1 = base + half + (2 * PI - 2 * half) * i / k if gap else base + 2 * PI * i / k, base + half + (2 * PI - 2 * half) * (i + 1) / k if gap else base + 2 * PI * (i + 1) / k
             uv = [(R * t0 / 100, z0 / 100), (R * t1 / 100, z0 / 100), (R * t1 / 100, z1 / 100), (R * t0 / 100, z1 / 100)]
-            m.poly([P(R + wall, t0, z0), P(R + wall, t1, z0), P(R + wall, t1, z1), P(R + wall, t0, z1)], slot, uv, True); m.poly([P(R, t1, z0), P(R, t0, z0), P(R, t0, z1), P(R, t1, z1)], "InteriorWall", None, True)
+            m.poly([P(R + wall, t0, z0), P(R + wall, t1, z0), P(R + wall, t1, z1), P(R + wall, t0, z1)], slot, uv, True); m.poly([P(R, t1, z0), P(R, t0, z0), P(R, t0, z1), P(R, t1, z1)], "InteriorWall", [uv[1], uv[0], uv[3], uv[2]], True)
         if gap:
             for t, f in ((base - half, -1), (base + half, 1)):
                 q = [P(R, t, z0), P(R + wall, t, z0), P(R + wall, t, z1), P(R, t, z1)]; m.poly(q[::f], "Trim", None, True)
