@@ -3,8 +3,8 @@ LAST EXIT - zombie population / hit reaction / performance test in the real city
 
     py "<ProjectDir>/Tools/run_zombie_city_test.py"
 
-Opens /Game/LastExit/Maps/L_City_PostApo, starts PIE as listen server + 1 client (one process, 100 ms simulated lag)
-and runs, with the real horde director and the population zones from Tools/place_zombie_zones.py:
+Opens /Game/LastExit/Maps/L_Grayhollow, starts PIE as listen server + 1 client (one process, 100 ms simulated lag)
+and runs, with the real horde director and the population zones from Tools/forestcity/build_map.py:
 
   population   both players walk through the districts (downtown, industrial, shanty, shops, plaza); every 6 s the
                director counters, the zones that hold actors and every zombie are recorded. Each spawned zombie is
@@ -30,7 +30,7 @@ import time
 
 import unreal
 
-MAP = "/Game/LastExit/Maps/L_City_PostApo"
+MAP = "/Game/LastExit/Maps/L_Grayhollow"
 LINES = []
 STATE = {"samples": {}}
 

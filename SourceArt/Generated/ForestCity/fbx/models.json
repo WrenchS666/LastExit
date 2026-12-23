@@ -1,0 +1,1925 @@
+{
+ "SM_FC_FirA": {
+  "kind": "tree",
+  "lods": [
+   2952,
+   1224,
+   224,
+   6
+  ],
+  "screens": [
+   1.0,
+   0.42,
+   0.2,
+   0.085
+  ],
+  "H": 21.0
+ },
+ "SM_FC_FirB": {
+  "kind": "tree",
+  "lods": [
+   2580,
+   1080,
+   208,
+   6
+  ],
+  "screens": [
+   1.0,
+   0.42,
+   0.2,
+   0.085
+  ],
+  "H": 15.5
+ },
+ "SM_FC_FirC": {
+  "kind": "tree",
+  "lods": [
+   2472,
+   1024,
+   202,
+   6
+  ],
+  "screens": [
+   1.0,
+   0.42,
+   0.2,
+   0.085
+  ],
+  "H": 25.0
+ },
+ "SM_FC_FirD": {
+  "kind": "tree",
+  "lods": [
+   1488,
+   624,
+   150,
+   6
+  ],
+  "screens": [
+   1.0,
+   0.42,
+   0.2,
+   0.085
+  ],
+  "H": 18.5
+ },
+ "SM_FC_FirYoung": {
+  "kind": "tree",
+  "lods": [
+   1680,
+   696,
+   166,
+   6
+  ],
+  "screens": [
+   1.0,
+   0.42,
+   0.2,
+   0.085
+  ],
+  "H": 6.2
+ },
+ "SM_FC_Snag": {
+  "kind": "tree",
+  "lods": [
+   768,
+   320,
+   114,
+   6
+  ],
+  "screens": [
+   1.0,
+   0.42,
+   0.2,
+   0.085
+  ],
+  "H": 13.5
+ },
+ "SM_FC_RockA": {
+  "kind": "prop",
+  "lods": [
+   2600,
+   1040,
+   338
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   2.24,
+   3.36,
+   1.47
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_rock_moss_set_01"
+  ],
+  "thin": false
+ },
+ "SM_FC_RockB": {
+  "kind": "prop",
+  "lods": [
+   2600,
+   1040,
+   338
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   2.65,
+   3.27,
+   1.26
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_rock_moss_set_01"
+  ],
+  "thin": false
+ },
+ "SM_FC_RockC": {
+  "kind": "prop",
+  "lods": [
+   2399,
+   959,
+   311
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   2.13,
+   1.97,
+   1.77
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_rock_moss_set_01"
+  ],
+  "thin": false
+ },
+ "SM_FC_RockD": {
+  "kind": "prop",
+  "lods": [
+   2400,
+   960,
+   312
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   2.13,
+   2.76,
+   1.26
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_rock_moss_set_01"
+  ],
+  "thin": false
+ },
+ "SM_FC_RockE": {
+  "kind": "prop",
+  "lods": [
+   1600,
+   640,
+   208
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   2.2,
+   1.55,
+   0.77
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_rock_moss_set_02"
+  ],
+  "thin": false
+ },
+ "SM_FC_RockF": {
+  "kind": "prop",
+  "lods": [
+   1600,
+   640,
+   208
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   1.95,
+   1.53,
+   1.3
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_rock_moss_set_02"
+  ],
+  "thin": false
+ },
+ "SM_FC_RockG": {
+  "kind": "prop",
+  "lods": [
+   1600,
+   640,
+   208
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   2.1,
+   1.14,
+   1.25
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_rock_moss_set_02"
+  ],
+  "thin": false
+ },
+ "SM_FC_Boulder": {
+  "kind": "prop",
+  "lods": [
+   2400,
+   960,
+   312
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   1.92,
+   2.75,
+   1.5
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_boulder_01"
+  ],
+  "thin": false
+ },
+ "SM_FC_CliffA": {
+  "kind": "prop",
+  "lods": [
+   5000,
+   1999,
+   649
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   7.92,
+   6.12,
+   5.71
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_rock_face_01"
+  ],
+  "thin": false
+ },
+ "SM_FC_CliffB": {
+  "kind": "prop",
+  "lods": [
+   4500,
+   1800,
+   585
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   4.88,
+   3.83,
+   4.46
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_rock_face_02"
+  ],
+  "thin": false
+ },
+ "SM_FC_LogA": {
+  "kind": "prop",
+  "lods": [
+   2200,
+   880,
+   286
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   5.18,
+   0.47,
+   0.49
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_dead_tree_trunk"
+  ],
+  "thin": false
+ },
+ "SM_FC_LogB": {
+  "kind": "prop",
+  "lods": [
+   3000,
+   1200,
+   390
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   5.47,
+   1.41,
+   1.42
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_dead_tree_trunk_02"
+  ],
+  "thin": false
+ },
+ "SM_FC_StumpA": {
+  "kind": "prop",
+  "lods": [
+   2200,
+   880,
+   285
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   1.42,
+   1.59,
+   0.57
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_tree_stump_01"
+  ],
+  "thin": false
+ },
+ "SM_FC_StumpB": {
+  "kind": "prop",
+  "lods": [
+   2200,
+   880,
+   285
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   1.52,
+   1.39,
+   0.52
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_tree_stump_02"
+  ],
+  "thin": false
+ },
+ "SM_FC_Roots": {
+  "kind": "prop",
+  "lods": [
+   4999,
+   1997,
+   649
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   4.12,
+   2.68,
+   1.5
+  ],
+  "col": false,
+  "leaf": false,
+  "slots": [
+   "P_root_cluster_01"
+  ],
+  "thin": false
+ },
+ "SM_FC_Twigs": {
+  "kind": "prop",
+  "lods": [
+   1499
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   1.38,
+   1.69,
+   0.44
+  ],
+  "col": false,
+  "leaf": false,
+  "slots": [
+   "P_dry_branches_medium_01"
+  ],
+  "thin": false
+ },
+ "SM_FC_FernA": {
+  "kind": "prop",
+  "lods": [
+   1199
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   1.68,
+   1.52,
+   0.72
+  ],
+  "col": false,
+  "leaf": true,
+  "slots": [
+   "P_fern_02"
+  ],
+  "thin": false
+ },
+ "SM_FC_FernB": {
+  "kind": "prop",
+  "lods": [
+   1100
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   1.31,
+   1.15,
+   0.52
+  ],
+  "col": false,
+  "leaf": true,
+  "slots": [
+   "P_fern_02"
+  ],
+  "thin": false
+ },
+ "SM_FC_FernC": {
+  "kind": "prop",
+  "lods": [
+   699
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   0.86,
+   0.89,
+   0.32
+  ],
+  "col": false,
+  "leaf": true,
+  "slots": [
+   "P_fern_02"
+  ],
+  "thin": false
+ },
+ "SM_FC_ShrubA": {
+  "kind": "prop",
+  "lods": [
+   3000,
+   1200,
+   390
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   1.11,
+   1.28,
+   1.51
+  ],
+  "col": false,
+  "leaf": true,
+  "slots": [
+   "P_shrub_02"
+  ],
+  "thin": false
+ },
+ "SM_FC_ShrubB": {
+  "kind": "prop",
+  "lods": [
+   3000,
+   1200,
+   390
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   0.97,
+   0.99,
+   1.11
+  ],
+  "col": false,
+  "leaf": true,
+  "slots": [
+   "P_shrub_02"
+  ],
+  "thin": false
+ },
+ "SM_FC_Car": {
+  "kind": "prop",
+  "lods": [
+   5200,
+   2080,
+   676
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   1.79,
+   4.37,
+   1.41
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_covered_car"
+  ],
+  "thin": false
+ },
+ "SM_FC_Tyre": {
+  "kind": "prop",
+  "lods": [
+   700
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   0.6,
+   0.17,
+   0.6
+  ],
+  "col": false,
+  "leaf": false,
+  "slots": [
+   "P_old_tyre"
+  ],
+  "thin": false
+ },
+ "SM_FC_Barrier": {
+  "kind": "prop",
+  "lods": [
+   1400
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   1.93,
+   0.79,
+   1.04
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_concrete_road_barrier"
+  ],
+  "thin": false
+ },
+ "SM_FC_BarrierB": {
+  "kind": "prop",
+  "lods": [
+   1400
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   1.72,
+   0.48,
+   1.22
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_concrete_road_barrier_02"
+  ],
+  "thin": false
+ },
+ "SM_FC_StreetLamp": {
+  "kind": "prop",
+  "lods": [
+   2600,
+   1040,
+   337
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   0.88,
+   0.48,
+   4.84
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_street_lamp_01",
+   "P_street_lamp_01",
+   "P_street_lamp_01"
+  ],
+  "thin": false
+ },
+ "SM_FC_TrashCan": {
+  "kind": "prop",
+  "lods": [
+   1499
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   0.77,
+   0.55,
+   0.91
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_metal_trash_can_rust"
+  ],
+  "thin": false
+ },
+ "SM_FC_TrashBag": {
+  "kind": "prop",
+  "lods": [
+   700
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   0.66,
+   0.58,
+   0.72
+  ],
+  "col": false,
+  "leaf": false,
+  "slots": [
+   "P_trashbag"
+  ],
+  "thin": false
+ },
+ "SM_FC_UtilityBox": {
+  "kind": "prop",
+  "lods": [
+   1499
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   1.06,
+   0.49,
+   1.29
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_utility_box_02"
+  ],
+  "thin": false
+ },
+ "SM_FC_UtilityBoxB": {
+  "kind": "prop",
+  "lods": [
+   1199
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   0.6,
+   0.49,
+   1.29
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_utility_box_01"
+  ],
+  "thin": false
+ },
+ "SM_FC_Hydrant": {
+  "kind": "prop",
+  "lods": [
+   2400,
+   960,
+   312
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   0.3,
+   0.35,
+   0.88
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_fire_hydrant_aged"
+  ],
+  "thin": false
+ },
+ "SM_FC_AirCon": {
+  "kind": "prop",
+  "lods": [
+   1599,
+   741,
+   725
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   0.8,
+   0.37,
+   0.93
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_exterior_aircon_unit_rusted_01",
+   "P_exterior_aircon_unit_rusted_02"
+  ],
+  "thin": false
+ },
+ "SM_FC_Fence": {
+  "kind": "prop",
+  "lods": [
+   2600,
+   1040,
+   338
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   2.03,
+   0.15,
+   2.52
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_modular_chainlink_fence_wire",
+   "P_modular_chainlink_fence_posts"
+  ],
+  "thin": true
+ },
+ "SM_FC_Pole": {
+  "kind": "prop",
+  "lods": [
+   6499,
+   2598,
+   1306
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   1.62,
+   2.64,
+   8.28
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_modular_electricity_poles_pieces",
+   "P_modular_electricity_poles"
+  ],
+  "thin": false
+ },
+ "SM_FC_PoleB": {
+  "kind": "prop",
+  "lods": [
+   5500,
+   2200,
+   869
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   1.62,
+   1.15,
+   8.28
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_modular_electricity_poles_pieces",
+   "P_modular_electricity_poles"
+  ],
+  "thin": false
+ },
+ "SM_FC_Bench": {
+  "kind": "prop",
+  "lods": [
+   2400,
+   960,
+   312
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   1.84,
+   0.67,
+   0.87
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_modular_street_seating_timber",
+   "P_modular_street_seating_supports",
+   "P_modular_street_seating_armrests"
+  ],
+  "thin": false
+ },
+ "SM_FC_Barrel": {
+  "kind": "prop",
+  "lods": [
+   899
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   0.63,
+   0.64,
+   0.93
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_barrel_03"
+  ],
+  "thin": false
+ },
+ "SM_FC_BarrelB": {
+  "kind": "prop",
+  "lods": [
+   900
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   0.56,
+   0.56,
+   0.88
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_Barrel_01_explosive"
+  ],
+  "thin": false
+ },
+ "SM_FC_Jerrycan": {
+  "kind": "prop",
+  "lods": [
+   900
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   0.35,
+   0.17,
+   0.45
+  ],
+  "col": false,
+  "leaf": false,
+  "slots": [
+   "P_metal_jerrycan"
+  ],
+  "thin": false
+ },
+ "SM_FC_Propane": {
+  "kind": "prop",
+  "lods": [
+   900
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   0.33,
+   0.34,
+   0.55
+  ],
+  "col": false,
+  "leaf": false,
+  "slots": [
+   "P_propane_tank"
+  ],
+  "thin": false
+ },
+ "SM_FC_CrateA": {
+  "kind": "prop",
+  "lods": [
+   1500
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   0.53,
+   1.17,
+   0.46
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_wooden_crate_02"
+  ],
+  "thin": false
+ },
+ "SM_FC_CrateB": {
+  "kind": "prop",
+  "lods": [
+   2199,
+   878,
+   572
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   1.24,
+   0.52,
+   0.46
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_wooden_military_crate"
+  ],
+  "thin": false
+ },
+ "SM_FC_CrateC": {
+  "kind": "prop",
+  "lods": [
+   2200,
+   879,
+   383
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   0.82,
+   0.54,
+   0.3
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_old_military_crate"
+  ],
+  "thin": false
+ },
+ "SM_FC_Carton": {
+  "kind": "prop",
+  "lods": [
+   700
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   0.39,
+   0.52,
+   0.34
+  ],
+  "col": false,
+  "leaf": false,
+  "slots": [
+   "P_cardboard_box_01"
+  ],
+  "thin": false
+ },
+ "SM_FC_PlasticCrate": {
+  "kind": "prop",
+  "lods": [
+   2922,
+   2874,
+   2874
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   0.3,
+   0.5,
+   0.26
+  ],
+  "col": false,
+  "leaf": false,
+  "slots": [
+   "P_plastic_crate_01"
+  ],
+  "thin": false
+ },
+ "SM_FC_Desk": {
+  "kind": "prop",
+  "lods": [
+   1800,
+   720,
+   232
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   2.0,
+   0.95,
+   0.79
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_metal_office_desk"
+  ],
+  "thin": false
+ },
+ "SM_FC_Bookshelf": {
+  "kind": "prop",
+  "lods": [
+   1599,
+   639,
+   207
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   1.37,
+   0.58,
+   2.06
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_wooden_bookshelf_worn"
+  ],
+  "thin": false
+ },
+ "SM_FC_Sofa": {
+  "kind": "prop",
+  "lods": [
+   1800,
+   720,
+   232
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   2.08,
+   0.67,
+   1.09
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_painted_wooden_sofa"
+  ],
+  "thin": false
+ },
+ "SM_FC_Table": {
+  "kind": "prop",
+  "lods": [
+   600
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   1.92,
+   0.91,
+   0.77
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_painted_wooden_table"
+  ],
+  "thin": false
+ },
+ "SM_FC_Cabinet": {
+  "kind": "prop",
+  "lods": [
+   966
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   0.85,
+   0.61,
+   2.18
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_painted_wooden_cabinet_02"
+  ],
+  "thin": false
+ },
+ "SM_FC_Chair": {
+  "kind": "prop",
+  "lods": [
+   1000
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   0.64,
+   0.63,
+   0.88
+  ],
+  "col": false,
+  "leaf": false,
+  "slots": [
+   "P_plastic_monobloc_chair_01"
+  ],
+  "thin": false
+ },
+ "SM_FC_Bed": {
+  "kind": "prop",
+  "lods": [
+   1500
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   1.97,
+   0.85,
+   1.13
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_vintage_day_bed"
+  ],
+  "thin": false
+ },
+ "SM_FC_PicnicTable": {
+  "kind": "prop",
+  "lods": [
+   1599,
+   639,
+   207
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   2.01,
+   2.72,
+   0.67
+  ],
+  "col": true,
+  "leaf": false,
+  "slots": [
+   "P_wooden_picnic_table_bottom",
+   "P_wooden_picnic_table_top"
+  ],
+  "thin": false
+ },
+ "SM_FC_HandTruck": {
+  "kind": "prop",
+  "lods": [
+   1400
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   0.59,
+   0.69,
+   1.4
+  ],
+  "col": false,
+  "leaf": false,
+  "slots": [
+   "P_hand_truck"
+  ],
+  "thin": false
+ },
+ "SM_FC_Cement": {
+  "kind": "prop",
+  "lods": [
+   500
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   0.46,
+   0.7,
+   0.18
+  ],
+  "col": false,
+  "leaf": false,
+  "slots": [
+   "P_cement_bag"
+  ],
+  "thin": false
+ },
+ "SM_FC_Payphone": {
+  "kind": "prop",
+  "lods": [
+   1800,
+   720,
+   233
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   0.4,
+   0.3,
+   0.74
+  ],
+  "col": false,
+  "leaf": false,
+  "slots": [
+   "P_korean_public_payphone_01"
+  ],
+  "thin": false
+ },
+ "SM_FC_FirePit": {
+  "kind": "prop",
+  "lods": [
+   1300
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   1.45,
+   1.43,
+   0.39
+  ],
+  "col": false,
+  "leaf": false,
+  "slots": [
+   "P_stone_fire_pit"
+  ],
+  "thin": false
+ },
+ "SM_FC_Manhole": {
+  "kind": "prop",
+  "lods": [
+   700
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   0.69,
+   0.69,
+   0.07
+  ],
+  "col": false,
+  "leaf": false,
+  "slots": [
+   "P_water_manhole_cover"
+  ],
+  "thin": false
+ },
+ "SM_FC_CeilingLamp": {
+  "kind": "prop",
+  "lods": [
+   1200
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   0.54,
+   0.54,
+   1.36
+  ],
+  "col": false,
+  "leaf": false,
+  "slots": [
+   "P_hanging_industrial_lamp",
+   "P_hanging_industrial_lamp_glass"
+  ],
+  "thin": false
+ },
+ "SM_FC_IronGate": {
+  "kind": "prop",
+  "lods": [
+   6000,
+   2400,
+   789
+  ],
+  "screens": [
+   1.0,
+   0.3,
+   0.1
+  ],
+  "size": [
+   3.25,
+   0.11,
+   3.22
+  ],
+  "col": false,
+  "leaf": false,
+  "slots": [
+   "P_large_iron_gate"
+  ],
+  "thin": false
+ },
+ "SM_FC_BarkBits": {
+  "kind": "prop",
+  "lods": [
+   900
+  ],
+  "screens": [
+   1.0
+  ],
+  "size": [
+   1.9,
+   1.04,
+   0.16
+  ],
+  "col": false,
+  "leaf": false,
+  "slots": [
+   "P_bark_debris_01"
+  ],
+  "thin": false
+ },
+ "SM_FC_Grass": {
+  "kind": "tuft",
+  "lods": [
+   1900,
+   665
+  ],
+  "screens": [
+   1.0,
+   0.12
+  ],
+  "col": false,
+  "leaf": true,
+  "slots": [
+   "P_grass_bermuda_01"
+  ]
+ },
+ "SM_FC_GrassDry": {
+  "kind": "tuft",
+  "lods": [
+   850,
+   297
+  ],
+  "screens": [
+   1.0,
+   0.12
+  ],
+  "col": false,
+  "leaf": true,
+  "slots": [
+   "P_grass_bermuda_01"
+  ]
+ },
+ "SM_FC_Nettles": {
+  "kind": "tuft",
+  "lods": [
+   2600,
+   909
+  ],
+  "screens": [
+   1.0,
+   0.12
+  ],
+  "col": false,
+  "leaf": true,
+  "slots": [
+   "P_nettle_plant"
+  ]
+ },
+ "SM_FC_Periwinkle": {
+  "kind": "tuft",
+  "lods": [
+   2600,
+   909
+  ],
+  "screens": [
+   1.0,
+   0.12
+  ],
+  "col": false,
+  "leaf": true,
+  "slots": [
+   "P_periwinkle_plant"
+  ]
+ },
+ "textures": {
+  "rock_moss_set_01": {
+   "BC": "rock_moss_set_01/textures/rock_moss_set_01_diff_1k.jpg",
+   "N": "rock_moss_set_01/textures/rock_moss_set_01_nor_gl_1k.jpg"
+  },
+  "rock_moss_set_02": {
+   "BC": "rock_moss_set_02/textures/rock_moss_set_02_diff_1k.jpg",
+   "N": "rock_moss_set_02/textures/rock_moss_set_02_nor_gl_1k.jpg"
+  },
+  "boulder_01": {
+   "ARM": "boulder_01/textures/boulder_01_arm_1k.jpg",
+   "BC": "boulder_01/textures/boulder_01_diff_1k.jpg",
+   "N": "boulder_01/textures/boulder_01_nor_gl_1k.jpg"
+  },
+  "rock_face_01": {
+   "ARM": "rock_face_01/textures/rock_face_01_arm_1k.jpg",
+   "BC": "rock_face_01/textures/rock_face_01_diff_1k.jpg",
+   "N": "rock_face_01/textures/rock_face_01_nor_gl_1k.jpg"
+  },
+  "rock_face_02": {
+   "ARM": "rock_face_02/textures/rock_face_02_arm_1k.jpg",
+   "BC": "rock_face_02/textures/rock_face_02_diff_1k.jpg",
+   "N": "rock_face_02/textures/rock_face_02_nor_gl_1k.jpg"
+  },
+  "dead_tree_trunk": {
+   "ARM": "dead_tree_trunk/textures/dead_tree_trunk_arm_1k.jpg",
+   "BC": "dead_tree_trunk/textures/dead_tree_trunk_diff_1k.jpg",
+   "N": "dead_tree_trunk/textures/dead_tree_trunk_nor_gl_1k.jpg"
+  },
+  "dead_tree_trunk_02": {
+   "ARM": "dead_tree_trunk_02/textures/dead_tree_trunk_02_arm_1k.jpg",
+   "BC": "dead_tree_trunk_02/textures/dead_tree_trunk_02_diff_1k.jpg",
+   "N": "dead_tree_trunk_02/textures/dead_tree_trunk_02_nor_gl_1k.jpg"
+  },
+  "tree_stump_01": {
+   "ARM": "tree_stump_01/textures/tree_stump_01_arm_1k.jpg",
+   "BC": "tree_stump_01/textures/tree_stump_01_diff_1k.jpg",
+   "N": "tree_stump_01/textures/tree_stump_01_nor_gl_1k.jpg"
+  },
+  "tree_stump_02": {
+   "ARM": "tree_stump_02/textures/tree_stump_02_arm_1k.jpg",
+   "BC": "tree_stump_02/textures/tree_stump_02_diff_1k.jpg",
+   "N": "tree_stump_02/textures/tree_stump_02_nor_gl_1k.jpg"
+  },
+  "root_cluster_01": {
+   "ARM": "root_cluster_01/textures/root_cluster_01_arm_1k.jpg",
+   "BC": "root_cluster_01/textures/root_cluster_01_diff_1k.jpg",
+   "N": "root_cluster_01/textures/root_cluster_01_nor_gl_1k.jpg"
+  },
+  "dry_branches_medium_01": {
+   "ARM": "dry_branches_medium_01/textures/dry_branches_medium_01_arm_1k.jpg",
+   "BC": "dry_branches_medium_01/textures/dry_branches_medium_01_diff_1k.jpg",
+   "N": "dry_branches_medium_01/textures/dry_branches_medium_01_nor_gl_1k.jpg"
+  },
+  "fern_02": {
+   "ARM": "fern_02/textures/fern_02_arm_1k.jpg",
+   "BC": "fern_02/textures/fern_02_diff_1k.jpg",
+   "N": "fern_02/textures/fern_02_nor_gl_1k.jpg"
+  },
+  "shrub_02": {
+   "ARM": "shrub_02/textures/shrub_02_arm_1k.jpg",
+   "BC": "shrub_02/textures/shrub_02_diff_1k.jpg",
+   "N": "shrub_02/textures/shrub_02_nor_gl_1k.jpg"
+  },
+  "covered_car": {
+   "ARM": "covered_car/textures/covered_car_arm_1k.jpg",
+   "BC": "covered_car/textures/covered_car_diff_1k.jpg",
+   "N": "covered_car/textures/covered_car_nor_gl_1k.jpg"
+  },
+  "old_tyre": {
+   "ARM": "old_tyre/textures/old_tyre_arm_1k.jpg",
+   "BC": "old_tyre/textures/old_tyre_diff_1k.jpg",
+   "N": "old_tyre/textures/old_tyre_nor_gl_1k.jpg"
+  },
+  "concrete_road_barrier": {
+   "ARM": "concrete_road_barrier/textures/concrete_road_barrier_arm_1k.jpg",
+   "BC": "concrete_road_barrier/textures/concrete_road_barrier_diff_1k.jpg",
+   "N": "concrete_road_barrier/textures/concrete_road_barrier_nor_gl_1k.jpg"
+  },
+  "concrete_road_barrier_02": {
+   "ARM": "concrete_road_barrier_02/textures/concrete_road_barrier_02_arm_1k.jpg",
+   "BC": "concrete_road_barrier_02/textures/concrete_road_barrier_02_diff_1k.jpg",
+   "N": "concrete_road_barrier_02/textures/concrete_road_barrier_02_nor_gl_1k.jpg"
+  },
+  "street_lamp_01": {
+   "ARM": "street_lamp_01/textures/street_lamp_01_arm_1k.jpg",
+   "BC": "street_lamp_01/textures/street_lamp_01_diff_1k.jpg",
+   "N": "street_lamp_01/textures/street_lamp_01_nor_gl_1k.jpg"
+  },
+  "metal_trash_can": {
+   "ARM": "metal_trash_can/textures/metal_trash_can_arm_1k.jpg",
+   "BC": "metal_trash_can/textures/metal_trash_can_diff_1k.jpg",
+   "N": "metal_trash_can/textures/metal_trash_can_nor_gl_1k.jpg"
+  },
+  "metal_trash_can_rust": {
+   "ARM": "metal_trash_can/textures/metal_trash_can_rust_arm_1k.jpg",
+   "BC": "metal_trash_can/textures/metal_trash_can_rust_diff_1k.jpg",
+   "N": "metal_trash_can/textures/metal_trash_can_rust_nor_gl_1k.jpg"
+  },
+  "trashbag": {
+   "ARM": "trashbag/textures/trashbag_arm_1k.jpg",
+   "BC": "trashbag/textures/trashbag_diff_1k.jpg",
+   "N": "trashbag/textures/trashbag_nor_gl_1k.jpg"
+  },
+  "utility_box_02": {
+   "ARM": "utility_box_02/textures/utility_box_02_arm_1k.jpg",
+   "BC": "utility_box_02/textures/utility_box_02_diff_1k.jpg",
+   "N": "utility_box_02/textures/utility_box_02_nor_gl_1k.jpg"
+  },
+  "utility_box_01": {
+   "ARM": "utility_box_01/textures/utility_box_01_arm_1k.jpg",
+   "BC": "utility_box_01/textures/utility_box_01_diff_1k.jpg",
+   "N": "utility_box_01/textures/utility_box_01_nor_gl_1k.jpg"
+  },
+  "fire_hydrant_aged": {
+   "ARM": "fire_hydrant/textures/fire_hydrant_aged_arm_1k.jpg",
+   "BC": "fire_hydrant/textures/fire_hydrant_aged_diff_1k.jpg",
+   "N": "fire_hydrant/textures/fire_hydrant_aged_nor_gl_1k.jpg"
+  },
+  "fire_hydrant": {
+   "ARM": "fire_hydrant/textures/fire_hydrant_arm_1k.jpg",
+   "BC": "fire_hydrant/textures/fire_hydrant_diff_1k.jpg",
+   "N": "fire_hydrant/textures/fire_hydrant_nor_gl_1k.jpg"
+  },
+  "exterior_aircon_unit_01": {
+   "ARM": "exterior_aircon_unit/textures/exterior_aircon_unit_01_arm_1k.jpg",
+   "BC": "exterior_aircon_unit/textures/exterior_aircon_unit_01_diff_1k.jpg",
+   "N": "exterior_aircon_unit/textures/exterior_aircon_unit_01_nor_gl_1k.jpg"
+  },
+  "exterior_aircon_unit_02": {
+   "ARM": "exterior_aircon_unit/textures/exterior_aircon_unit_02_arm_1k.jpg",
+   "N": "exterior_aircon_unit/textures/exterior_aircon_unit_02_nor_gl_1k.jpg"
+  },
+  "exterior_aircon_unit_rusted_01": {
+   "ARM": "exterior_aircon_unit/textures/exterior_aircon_unit_rusted_01_arm_1k.jpg",
+   "BC": "exterior_aircon_unit/textures/exterior_aircon_unit_rusted_01_diff_1k.jpg",
+   "N": "exterior_aircon_unit/textures/exterior_aircon_unit_rusted_01_nor_gl_1k.jpg"
+  },
+  "exterior_aircon_unit_rusted_02": {
+   "ARM": "exterior_aircon_unit/textures/exterior_aircon_unit_rusted_02_arm_1k.jpg",
+   "N": "exterior_aircon_unit/textures/exterior_aircon_unit_rusted_02_nor_gl_1k.jpg"
+  },
+  "modular_chainlink_fence_posts": {
+   "ARM": "modular_chainlink_fence/textures/modular_chainlink_fence_posts_arm_1k.jpg",
+   "BC": "modular_chainlink_fence/textures/modular_chainlink_fence_posts_diff_1k.jpg",
+   "N": "modular_chainlink_fence/textures/modular_chainlink_fence_posts_nor_gl_1k.jpg"
+  },
+  "modular_chainlink_fence_wire": {
+   "ARM": "modular_chainlink_fence/textures/modular_chainlink_fence_wire_arm_1k.jpg",
+   "BC": "modular_chainlink_fence/textures/modular_chainlink_fence_wire_diff_1k.jpg",
+   "N": "modular_chainlink_fence/textures/modular_chainlink_fence_wire_nor_gl_1k.jpg"
+  },
+  "modular_electricity_poles": {
+   "ARM": "modular_electricity_poles/textures/modular_electricity_poles_arm_1k.jpg",
+   "BC": "modular_electricity_poles/textures/modular_electricity_poles_diff_1k.jpg",
+   "N": "modular_electricity_poles/textures/modular_electricity_poles_nor_gl_1k.jpg"
+  },
+  "modular_electricity_poles_pieces": {
+   "ARM": "modular_electricity_poles/textures/modular_electricity_poles_pieces_arm_1k.jpg",
+   "BC": "modular_electricity_poles/textures/modular_electricity_poles_pieces_diff_1k.jpg",
+   "N": "modular_electricity_poles/textures/modular_electricity_poles_pieces_nor_gl_1k.jpg"
+  },
+  "modular_street_seating_armrests": {
+   "ARM": "modular_street_seating/textures/modular_street_seating_armrests_arm_1k.jpg",
+   "BC": "modular_street_seating/textures/modular_street_seating_armrests_diff_1k.jpg",
+   "N": "modular_street_seating/textures/modular_street_seating_armrests_nor_gl_1k.jpg"
+  },
+  "modular_street_seating_connectors": {
+   "ARM": "modular_street_seating/textures/modular_street_seating_connectors_arm_1k.jpg",
+   "BC": "modular_street_seating/textures/modular_street_seating_connectors_diff_1k.jpg",
+   "N": "modular_street_seating/textures/modular_street_seating_connectors_nor_gl_1k.jpg"
+  },
+  "modular_street_seating_supports": {
+   "ARM": "modular_street_seating/textures/modular_street_seating_supports_arm_1k.jpg",
+   "BC": "modular_street_seating/textures/modular_street_seating_supports_diff_1k.jpg",
+   "N": "modular_street_seating/textures/modular_street_seating_supports_nor_gl_1k.jpg"
+  },
+  "modular_street_seating_timber": {
+   "ARM": "modular_street_seating/textures/modular_street_seating_timber_arm_1k.jpg",
+   "BC": "modular_street_seating/textures/modular_street_seating_timber_diff_1k.jpg",
+   "N": "modular_street_seating/textures/modular_street_seating_timber_nor_gl_1k.jpg"
+  },
+  "barrel_03": {
+   "ARM": "barrel_03/textures/barrel_03_arm_1k.jpg",
+   "BC": "barrel_03/textures/barrel_03_diff_1k.jpg",
+   "N": "barrel_03/textures/barrel_03_nor_gl_1k.jpg"
+  },
+  "Barrel_01_explosive": {
+   "ARM": "Barrel_01/textures/Barrel_01_explosive_arm_1k.jpg",
+   "BC": "Barrel_01/textures/Barrel_01_explosive_diff_1k.jpg",
+   "N": "Barrel_01/textures/Barrel_01_explosive_nor_gl_1k.jpg"
+  },
+  "metal_jerrycan": {
+   "ARM": "metal_jerrycan/textures/metal_jerrycan_arm_1k.jpg",
+   "BC": "metal_jerrycan/textures/metal_jerrycan_diff_1k.jpg",
+   "N": "metal_jerrycan/textures/metal_jerrycan_nor_gl_1k.jpg"
+  },
+  "propane_tank": {
+   "ARM": "propane_tank/textures/propane_tank_arm_1k.jpg",
+   "BC": "propane_tank/textures/propane_tank_diff_1k.jpg",
+   "N": "propane_tank/textures/propane_tank_nor_gl_1k.jpg"
+  },
+  "wooden_crate_02": {
+   "ARM": "wooden_crate_02/textures/wooden_crate_02_arm_1k.jpg",
+   "BC": "wooden_crate_02/textures/wooden_crate_02_diff_1k.jpg",
+   "N": "wooden_crate_02/textures/wooden_crate_02_nor_gl_1k.jpg"
+  },
+  "wooden_military_crate": {
+   "ARM": "wooden_military_crate/textures/wooden_military_crate_arm_1k.jpg",
+   "BC": "wooden_military_crate/textures/wooden_military_crate_diff_1k.jpg",
+   "N": "wooden_military_crate/textures/wooden_military_crate_nor_gl_1k.jpg"
+  },
+  "old_military_crate": {
+   "ARM": "old_military_crate/textures/old_military_crate_arm_1k.jpg",
+   "BC": "old_military_crate/textures/old_military_crate_diff_1k.jpg",
+   "N": "old_military_crate/textures/old_military_crate_nor_gl_1k.jpg"
+  },
+  "cardboard_box_01": {
+   "ARM": "cardboard_box_01/textures/cardboard_box_01_arm_1k.jpg",
+   "BC": "cardboard_box_01/textures/cardboard_box_01_diff_1k.jpg",
+   "N": "cardboard_box_01/textures/cardboard_box_01_nor_gl_1k.jpg"
+  },
+  "plastic_crate_01": {
+   "ARM": "plastic_crate_01/textures/plastic_crate_01_arm_1k.jpg",
+   "BC": "plastic_crate_01/textures/plastic_crate_01_diff_1k.jpg",
+   "N": "plastic_crate_01/textures/plastic_crate_01_nor_gl_1k.jpg"
+  },
+  "metal_office_desk": {
+   "ARM": "metal_office_desk/textures/metal_office_desk_arm_1k.jpg",
+   "BC": "metal_office_desk/textures/metal_office_desk_diff_1k.jpg",
+   "N": "metal_office_desk/textures/metal_office_desk_nor_gl_1k.jpg"
+  },
+  "wooden_bookshelf_worn": {
+   "ARM": "wooden_bookshelf_worn/textures/wooden_bookshelf_worn_arm_1k.jpg",
+   "BC": "wooden_bookshelf_worn/textures/wooden_bookshelf_worn_diff_1k.jpg",
+   "N": "wooden_bookshelf_worn/textures/wooden_bookshelf_worn_nor_gl_1k.jpg"
+  },
+  "painted_wooden_sofa": {
+   "ARM": "painted_wooden_sofa/textures/painted_wooden_sofa_arm_1k.jpg",
+   "BC": "painted_wooden_sofa/textures/painted_wooden_sofa_diff_1k.jpg",
+   "N": "painted_wooden_sofa/textures/painted_wooden_sofa_nor_gl_1k.jpg"
+  },
+  "painted_wooden_table": {
+   "ARM": "painted_wooden_table/textures/painted_wooden_table_arm_1k.jpg",
+   "BC": "painted_wooden_table/textures/painted_wooden_table_diff_1k.jpg",
+   "N": "painted_wooden_table/textures/painted_wooden_table_nor_gl_1k.jpg"
+  },
+  "painted_wooden_cabinet_02": {
+   "ARM": "painted_wooden_cabinet_02/textures/painted_wooden_cabinet_02_arm_1k.jpg",
+   "BC": "painted_wooden_cabinet_02/textures/painted_wooden_cabinet_02_diff_1k.jpg",
+   "N": "painted_wooden_cabinet_02/textures/painted_wooden_cabinet_02_nor_gl_1k.jpg"
+  },
+  "plastic_monobloc_chair_01": {
+   "ARM": "plastic_monobloc_chair_01/textures/plastic_monobloc_chair_01_arm_1k.jpg",
+   "BC": "plastic_monobloc_chair_01/textures/plastic_monobloc_chair_01_diff_1k.jpg",
+   "N": "plastic_monobloc_chair_01/textures/plastic_monobloc_chair_01_nor_gl_1k.jpg"
+  },
+  "vintage_day_bed": {
+   "ARM": "vintage_day_bed/textures/vintage_day_bed_arm_1k.jpg",
+   "BC": "vintage_day_bed/textures/vintage_day_bed_diff_1k.jpg",
+   "N": "vintage_day_bed/textures/vintage_day_bed_nor_gl_1k.jpg"
+  },
+  "wooden_picnic_table_bottom": {
+   "ARM": "wooden_picnic_table/textures/wooden_picnic_table_bottom_arm_1k.jpg",
+   "BC": "wooden_picnic_table/textures/wooden_picnic_table_bottom_diff_1k.jpg",
+   "N": "wooden_picnic_table/textures/wooden_picnic_table_bottom_nor_gl_1k.jpg"
+  },
+  "wooden_picnic_table_top": {
+   "ARM": "wooden_picnic_table/textures/wooden_picnic_table_top_arm_1k.jpg",
+   "BC": "wooden_picnic_table/textures/wooden_picnic_table_top_diff_1k.jpg",
+   "N": "wooden_picnic_table/textures/wooden_picnic_table_top_nor_gl_1k.jpg"
+  },
+  "hand_truck": {
+   "ARM": "hand_truck/textures/hand_truck_arm_1k.jpg",
+   "BC": "hand_truck/textures/hand_truck_diff_1k.jpg",
+   "N": "hand_truck/textures/hand_truck_nor_gl_1k.jpg"
+  },
+  "cement_bag": {
+   "ARM": "cement_bag/textures/cement_bag_arm_1k.jpg",
+   "BC": "cement_bag/textures/cement_bag_diff_1k.jpg",
+   "N": "cement_bag/textures/cement_bag_nor_gl_1k.jpg"
+  },
+  "korean_public_payphone_01": {
+   "ARM": "korean_public_payphone_01/textures/korean_public_payphone_01_arm_1k.jpg",
+   "BC": "korean_public_payphone_01/textures/korean_public_payphone_01_diff_1k.jpg",
+   "N": "korean_public_payphone_01/textures/korean_public_payphone_01_nor_gl_1k.jpg"
+  },
+  "stone_fire_pit": {
+   "ARM": "stone_fire_pit/textures/stone_fire_pit_arm_1k.jpg",
+   "BC": "stone_fire_pit/textures/stone_fire_pit_diff_1k.jpg",
+   "N": "stone_fire_pit/textures/stone_fire_pit_nor_gl_1k.jpg"
+  },
+  "water_manhole_cover": {
+   "ARM": "water_manhole_cover/textures/water_manhole_cover_arm_1k.jpg",
+   "BC": "water_manhole_cover/textures/water_manhole_cover_diff_1k.jpg",
+   "N": "water_manhole_cover/textures/water_manhole_cover_nor_gl_1k.jpg"
+  },
+  "hanging_industrial_lamp": {
+   "ARM": "hanging_industrial_lamp/textures/hanging_industrial_lamp_arm_1k.jpg",
+   "BC": "hanging_industrial_lamp/textures/hanging_industrial_lamp_diff_1k.jpg",
+   "N": "hanging_industrial_lamp/textures/hanging_industrial_lamp_nor_gl_1k.jpg"
+  },
+  "hanging_industrial_lamp_glass": {
+   "N": "hanging_industrial_lamp/textures/hanging_industrial_lamp_glass_nor_gl_1k.jpg"
+  },
+  "large_iron_gate": {
+   "ARM": "large_iron_gate/textures/large_iron_gate_arm_1k.jpg",
+   "BC": "large_iron_gate/textures/large_iron_gate_diff_1k.jpg",
+   "N": "large_iron_gate/textures/large_iron_gate_nor_gl_1k.jpg"
+  },
+  "bark_debris_01": {
+   "ARM": "bark_debris_01/textures/bark_debris_01_arm_1k.jpg",
+   "BC": "bark_debris_01/textures/bark_debris_01_diff_1k.jpg",
+   "N": "bark_debris_01/textures/bark_debris_01_nor_gl_1k.jpg"
+  },
+  "grass_bermuda_01": {
+   "ARM": "grass_bermuda_01/textures/grass_bermuda_01_arm_1k.jpg",
+   "BC": "grass_bermuda_01/textures/grass_bermuda_01_diff_1k.jpg",
+   "N": "grass_bermuda_01/textures/grass_bermuda_01_nor_gl_1k.jpg"
+  },
+  "nettle_plant": {
+   "ARM": "nettle_plant/textures/nettle_plant_arm_1k.jpg",
+   "BC": "nettle_plant/textures/nettle_plant_diff_1k.jpg",
+   "N": "nettle_plant/textures/nettle_plant_nor_gl_1k.jpg"
+  },
+  "periwinkle_plant": {
+   "ARM": "periwinkle_plant/textures/periwinkle_plant_arm_1k.jpg",
+   "BC": "periwinkle_plant/textures/periwinkle_plant_diff_1k.jpg",
+   "N": "periwinkle_plant/textures/periwinkle_plant_nor_gl_1k.jpg"
+  }
+ },
+ "terrain": [
+  "SM_FC_Ground_00",
+  "SM_FC_Ground_01",
+  "SM_FC_Ground_02",
+  "SM_FC_Ground_03",
+  "SM_FC_Ground_04",
+  "SM_FC_Ground_05",
+  "SM_FC_Ground_06",
+  "SM_FC_Ground_07",
+  "SM_FC_Ground_10",
+  "SM_FC_Ground_11",
+  "SM_FC_Ground_12",
+  "SM_FC_Ground_13",
+  "SM_FC_Ground_14",
+  "SM_FC_Ground_15",
+  "SM_FC_Ground_16",
+  "SM_FC_Ground_17",
+  "SM_FC_Ground_20",
+  "SM_FC_Ground_21",
+  "SM_FC_Ground_22",
+  "SM_FC_Ground_23",
+  "SM_FC_Ground_24",
+  "SM_FC_Ground_25",
+  "SM_FC_Ground_26",
+  "SM_FC_Ground_27",
+  "SM_FC_Ground_30",
+  "SM_FC_Ground_31",
+  "SM_FC_Ground_32",
+  "SM_FC_Ground_33",
+  "SM_FC_Ground_34",
+  "SM_FC_Ground_35",
+  "SM_FC_Ground_36",
+  "SM_FC_Ground_37",
+  "SM_FC_Ground_40",
+  "SM_FC_Ground_41",
+  "SM_FC_Ground_42",
+  "SM_FC_Ground_43",
+  "SM_FC_Ground_44",
+  "SM_FC_Ground_45",
+  "SM_FC_Ground_46",
+  "SM_FC_Ground_47",
+  "SM_FC_Ground_50",
+  "SM_FC_Ground_51",
+  "SM_FC_Ground_52",
+  "SM_FC_Ground_53",
+  "SM_FC_Ground_54",
+  "SM_FC_Ground_55",
+  "SM_FC_Ground_56",
+  "SM_FC_Ground_57",
+  "SM_FC_Ground_60",
+  "SM_FC_Ground_61",
+  "SM_FC_Ground_62",
+  "SM_FC_Ground_63",
+  "SM_FC_Ground_64",
+  "SM_FC_Ground_65",
+  "SM_FC_Ground_66",
+  "SM_FC_Ground_67",
+  "SM_FC_Ground_70",
+  "SM_FC_Ground_71",
+  "SM_FC_Ground_72",
+  "SM_FC_Ground_73",
+  "SM_FC_Ground_74",
+  "SM_FC_Ground_75",
+  "SM_FC_Ground_76",
+  "SM_FC_Ground_77"
+ ]
+}

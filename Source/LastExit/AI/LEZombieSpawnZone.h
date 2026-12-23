@@ -1,4 +1,4 @@
-// LAST EXIT - zombie population zone (placed in the map by Tools/place_zombie_zones.py, or by hand).
+// LAST EXIT - zombie population zone (placed in the map by Tools/forestcity/build_map.py, or by hand).
 
 #pragma once
 

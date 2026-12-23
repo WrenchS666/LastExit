@@ -471,7 +471,7 @@ protected:
 	ELEHitPart ClassifyHit(FName Bone, const FVector& ImpactPoint) const;
 	/** Full-body / upper-body clip for a reaction (same choice on every machine: side + Variant). */
 	UAnimSequenceBase* ChooseHitClip(const FLEZombieHitReact& React) const;
-	/** Server: moves the capsule along a clip's extracted root path (Tools/zombie_anim_prep.py) so the body never pops
+	/** Server: moves the capsule along a clip's extracted root path (Tools/zombie/export_anims.py) so the body never pops
 	 *  back to the capsule when the clip ends. Delay: seconds until it starts (chained clips). */
 	void StartDrift(const UAnimSequenceBase* Clip, float Rate, float Delay, float EndTime = -1.f);
 	void UpdateDrift(double Now);

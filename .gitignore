@@ -50,3 +50,6 @@ Content/JustBStudios/
 *.fbx
 *.FBX
 *.zip
+
+# Downloaded CC0 scans (Poly Haven); the imported .uasset files are tracked
+SourceArt/Downloaded/

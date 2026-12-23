@@ -410,14 +410,14 @@ protected:
 	float KnockdownFallRate = 1.25f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Animation|Knockdown")
-	float KnockdownGetUpRate = 1.7f;
+	float KnockdownGetUpRate = 2.1f;
 
 	/** Used part of each clip (seconds): from the knees giving way to the ground; from the first push up to standing. */
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Animation|Knockdown")
-	FVector2D KnockdownFallPart[2] = { FVector2D(1.72, 2.7), FVector2D(1.12, 2.1) };
+	FVector2D KnockdownFallPart[2] = { FVector2D(0.08, 1.25), FVector2D(0.06, 1.2) };
 
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Animation|Knockdown")
-	FVector2D KnockdownGetUpPart[2] = { FVector2D(0.2, 2.75), FVector2D(0.95, 3.1) };
+	FVector2D KnockdownGetUpPart[2] = { FVector2D(0.3, 3.6), FVector2D(0.3, 3.7) };
 
 	double KnockdownEnd = -100.0;
 	bool bKnockdownPending = false;

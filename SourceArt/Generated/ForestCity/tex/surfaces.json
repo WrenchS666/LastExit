@@ -1,0 +1,157 @@
+{
+ "Plaster": {
+  "BC": "painted_plaster_wall/Diffuse.jpg",
+  "N": "painted_plaster_wall/nor_dx.jpg",
+  "ARM": "painted_plaster_wall/arm.jpg"
+ },
+ "PlasterWorn": {
+  "BC": "worn_mossy_plasterwall/Diffuse.jpg",
+  "N": "worn_mossy_plasterwall/nor_dx.jpg",
+  "ARM": "worn_mossy_plasterwall/arm.jpg"
+ },
+ "PlasterPeel": {
+  "BC": "peeling_painted_wall/Diffuse.jpg",
+  "N": "peeling_painted_wall/nor_dx.jpg",
+  "ARM": "peeling_painted_wall/arm.jpg"
+ },
+ "PlasterBroken": {
+  "BC": "rough_plaster_broken/Diffuse.jpg",
+  "N": "rough_plaster_broken/nor_dx.jpg",
+  "ARM": "rough_plaster_broken/arm.jpg"
+ },
+ "Brick": {
+  "BC": "red_brick_03/Diffuse.jpg",
+  "N": "red_brick_03/nor_dx.jpg",
+  "ARM": "red_brick_03/arm.jpg"
+ },
+ "BrickMoss": {
+  "BC": "brick_moss_001/Diffuse.jpg",
+  "N": "brick_moss_001/nor_dx.jpg",
+  "ARM": "brick_moss_001/arm.jpg"
+ },
+ "Stone": {
+  "BC": "mossy_brick/Diffuse.jpg",
+  "N": "mossy_brick/nor_dx.jpg",
+  "ARM": "mossy_brick/arm.jpg"
+ },
+ "Concrete": {
+  "BC": "concrete_wall_008/Diffuse.jpg",
+  "N": "concrete_wall_008/nor_dx.jpg",
+  "ARM": "concrete_wall_008/arm.jpg"
+ },
+ "ConcreteMoss": {
+  "BC": "concrete_moss/Diffuse.jpg",
+  "N": "concrete_moss/nor_dx.jpg",
+  "ARM": "concrete_moss/arm.jpg"
+ },
+ "RoofSlate": {
+  "BC": "roof_slates_02/Diffuse.jpg",
+  "N": "roof_slates_02/nor_dx.jpg",
+  "ARM": "roof_slates_02/arm.jpg"
+ },
+ "RoofTile": {
+  "BC": "grey_roof_tiles_02/Diffuse.jpg",
+  "N": "grey_roof_tiles_02/nor_dx.jpg",
+  "ARM": "grey_roof_tiles_02/arm.jpg"
+ },
+ "PaintedMetal": {
+  "BC": "rusty_painted_metal/Diffuse.jpg",
+  "N": "rusty_painted_metal/nor_dx.jpg",
+  "ARM": "rusty_painted_metal/arm.jpg"
+ },
+ "Rust": {
+  "BC": "rust_coarse_01/Diffuse.jpg",
+  "N": "rust_coarse_01/nor_dx.jpg",
+  "ARM": "rust_coarse_01/arm.jpg"
+ },
+ "Corrugated": {
+  "BC": "rusty_corrugated_iron/Diffuse.jpg",
+  "N": "rusty_corrugated_iron/nor_dx.jpg",
+  "ARM": "rusty_corrugated_iron/arm.jpg"
+ },
+ "Wood": {
+  "BC": "weathered_peeling_timber/Diffuse.jpg",
+  "N": "weathered_peeling_timber/nor_dx.jpg",
+  "ARM": "weathered_peeling_timber/arm.jpg"
+ },
+ "Siding": {
+  "BC": "weathered_plank_siding/Diffuse.jpg",
+  "N": "weathered_plank_siding/nor_dx.jpg",
+  "ARM": "weathered_plank_siding/arm.jpg"
+ },
+ "FloorTile": {
+  "BC": "floor_tiles_09/Diffuse.jpg",
+  "N": "floor_tiles_09/nor_dx.jpg",
+  "ARM": "floor_tiles_09/arm.jpg"
+ },
+ "FloorWood": {
+  "BC": "old_wooden_floor_02/Diffuse.jpg",
+  "N": "old_wooden_floor_02/nor_dx.jpg",
+  "ARM": "old_wooden_floor_02/arm.jpg"
+ },
+ "InteriorWall": {
+  "BC": "damaged_plaster/Diffuse.jpg",
+  "N": "damaged_plaster/nor_dx.jpg",
+  "ARM": "damaged_plaster/arm.jpg"
+ },
+ "Pavement": {
+  "BC": "overgrown_concrete_pavers/Diffuse.jpg",
+  "N": "overgrown_concrete_pavers/nor_dx.jpg",
+  "ARM": "overgrown_concrete_pavers/arm.jpg"
+ },
+ "Cobble": {
+  "BC": "mossy_cobblestone/Diffuse.jpg",
+  "N": "mossy_cobblestone/nor_dx.jpg",
+  "ARM": "mossy_cobblestone/arm.jpg"
+ },
+ "Asphalt": {
+  "BC": "road_damaged/Diffuse.jpg",
+  "N": "road_damaged/nor_dx.jpg",
+  "ARM": "road_damaged/arm.jpg"
+ },
+ "AsphaltB": {
+  "BC": "asphalt_04/Diffuse.jpg",
+  "N": "asphalt_04/nor_dx.jpg",
+  "ARM": "asphalt_04/arm.jpg"
+ },
+ "Leaves": {
+  "BC": "forest_leaves_02/Diffuse.jpg",
+  "N": "forest_leaves_02/nor_dx.jpg",
+  "ARM": "forest_leaves_02/arm.jpg"
+ },
+ "Forest": {
+  "BC": "forest_ground_04/Diffuse.jpg",
+  "N": "forest_ground_04/nor_dx.jpg",
+  "ARM": "forest_ground_04/arm.jpg"
+ },
+ "ForestB": {
+  "BC": "leaves_forest_ground/Diffuse.jpg",
+  "N": "leaves_forest_ground/nor_dx.jpg",
+  "ARM": "leaves_forest_ground/arm.jpg"
+ },
+ "Mud": {
+  "BC": "brown_mud_leaves_01/Diffuse.jpg",
+  "N": "brown_mud_leaves_01/nor_dx.jpg",
+  "ARM": "brown_mud_leaves_01/arm.jpg"
+ },
+ "Trail": {
+  "BC": "rocky_trail/Diffuse.jpg",
+  "N": "rocky_trail/nor_dx.jpg",
+  "ARM": "rocky_trail/arm.jpg"
+ },
+ "Rubble": {
+  "BC": "rubble/Diffuse.jpg",
+  "N": "rubble/nor_dx.jpg",
+  "ARM": "rubble/arm.jpg"
+ },
+ "MossRock": {
+  "BC": "mossy_rock/Diffuse.jpg",
+  "N": "mossy_rock/nor_dx.jpg",
+  "ARM": "mossy_rock/arm.jpg"
+ },
+ "Bark": {
+  "BC": "pine_bark/Diffuse.jpg",
+  "N": "pine_bark/nor_dx.jpg",
+  "ARM": "pine_bark/arm.jpg"
+ }
+}

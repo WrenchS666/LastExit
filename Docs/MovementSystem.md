@@ -53,7 +53,7 @@ applied by the server (`ULEVitalsComponent`, which also owns health and stamina;
 
 ## Testing tools (cheat console commands, PIE only)
 `le.Test.Target/AutoRun/AutoRunYaw/Press/Slide/Face/Launch/FakeTraversal/Report`, `le.ParkourDebug`, `le.GASPDebug`.
-Scripted tests: `Tools/run_gasp_net_test.py` (2 players, 120 ms lag), `Tools/run_traversal_gym_test.py`; `Tools/capture_movement_anims.py` renders every
+Scripted tests: `Tools/run_traversal_gym_test.py`; `Tools/capture_movement_anims.py` renders every
 move frame by frame (side view and player's eye) to `Saved/AnimShots`.
 
 ## Test results (2-player listen server in PIE, `NetEmulation.PktLag 120`, 12 Dec 2026)

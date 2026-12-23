@@ -73,7 +73,7 @@ void ULEBodycamComponent::ApplyLensSettings()
 		}
 		else
 		{
-			UE_LOG(LogLastExitGame, Log, TEXT("Bodycam lens material not found (%s). Run Tools/build_graybox.py to create it."), *LensMaterial.ToString());
+			UE_LOG(LogLastExitGame, Log, TEXT("Bodycam lens material not found (%s). Run Tools/make_lens_material.py to create it."), *LensMaterial.ToString());
 		}
 	}
 	if (LensMID)

@@ -48,7 +48,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Lens")
 	float FilmGrain = 0.25f;
 
-	/** Post-process material with a scalar parameter named "Distortion". Created by Tools/build_graybox.py. */
+	/** Post-process material with a scalar parameter named "Distortion". Created by Tools/make_lens_material.py. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Lens")
 	TSoftObjectPtr<UMaterialInterface> LensMaterial;
 

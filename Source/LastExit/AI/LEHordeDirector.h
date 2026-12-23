@@ -12,7 +12,7 @@ class ALEZombieSpawnZone;
  * Server-only zombie population manager (Docs/AI_Design.md "Population and streaming"). Spawned by ALEGameMode when
  * the level has none. Three layers share one actor budget (MaxActive, x ExtractionPressure during an extraction):
  *
- *  1. Zones (ALEZombieSpawnZone, placed by Tools/place_zombie_zones.py): the map's resident population. Each zone has
+ *  1. Zones (ALEZombieSpawnZone, placed by Tools/forestcity/build_map.py): the map's resident population. Each zone has
  *     a head count; zones within ActivationDistance of a living player turn part of it into actors (a few per update,
  *     nearest zones first, never in a player's view or closer than MinSpawnDistance); zombies of zones every player
  *     has left go back into the head count when nobody sees them and they are not in combat.

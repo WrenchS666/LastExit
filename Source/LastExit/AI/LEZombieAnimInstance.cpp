@@ -302,7 +302,7 @@ void ULEZombieAnimInstance::UpdateLife(float Dt)
 	LifeTime += Dt;
 	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
 	// Lying, falling, getting up: the clips alone. (Those are the long one-shots; attacks and screams keep the posture.)
-	const bool bDown = IsPlayingOneShot() && (bOneShotHold || QueuedSequence || OneShotSequence->GetName().Contains(TEXT("StandUp")));
+	const bool bDown = IsPlayingOneShot() && (bOneShotHold || QueuedSequence || OneShotSequence->GetName().Contains(TEXT("GetUp")));
 	LifeWeight = Approach(LifeWeight, bDown ? 0.f : 1.f, bDown ? 7.f : 2.5f, Dt);
 
 	// Breath, the sway of the limp, and the posture itself.

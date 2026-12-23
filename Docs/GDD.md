@@ -56,17 +56,17 @@ The first squad on board wins. **Movement and route choice matter more than kill
 ## 6. Zombies **[Planned — Phase 5]** — see `AI_Design.md`.
 ## 7. AI companion **[Planned — Phase 3/4]** — see `AI_Design.md`.
 
-## 8. Map — `L_OldQuarter` **[Implemented]** — details in `OldQuarter.md`
-An old harbour quarter at night in a storm, 310 × 310 m. Four equal quarters turn around a walled hospital in the centre.
+## 8. Map — `L_Grayhollow` **[Implemented]** — details in `ForestCity.md`
+An abandoned mill town in a fir forest, at night in a storm, 310 × 310 m. Four equal quarters turn around a walled hospital in the centre.
 * **Teams**: four, one per corner; every team has the same streets, distances and choices.
-* **Streets**: 4–6 m wide, 3–4 storeys high, cobbles, courtyards, vaulted passages, scaffolds and plank bridges to the roofs.
-* **Objective**: start 3 of the 4 generators (clock tower, factory, hamam, bazaar). Cranking takes 12 s and is heard 60 m away.
+* **Way in**: woods with trails, cabins on the old logging road, then the town: brick and concrete blocks, overgrown asphalt, fallen
+  trees, yards, scaffolds and plank bridges to the roofs.
+* **Objective**: start 3 of the 4 generators (clock tower, sawmill, church, market hall). Cranking takes 12 s and is heard 60 m away.
 * **Then** the two steel gates of the hospital open. No stair goes all the way up: stairs, scaffold ladders, lift shaft, beams
   over a collapsed floor, crates through a ceiling, outside ladder, roof.
 * **Extraction**: helipad on the roof (30 m up), 45 s hold, all living teammates.
 * **Dark**: torch on F; everybody sees it.
 
-## 9. Environment art plan **[Planned]**
-The graybox uses Epic's LevelPrototyping materials. Final art will use real asset packs (see
-`ThirdPartyAssets.md` for the inventory and licence rules). Assets are selected for traversal function first:
+## 9. Environment art **[Implemented]**
+Photographed surfaces and scanned nature (Poly Haven, CC0) on buildings made by script; see `ThirdPartyAssets.md`. Whatever is added,
 facades must keep the standard heights (sill 90, parapet 100, landing steps 200).

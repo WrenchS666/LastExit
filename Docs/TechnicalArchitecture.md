@@ -18,24 +18,21 @@ Source/LastExit/
              (native runtime retarget onto the visible body), LETraversalWarping (warp windows)
   Player/    LECharacter (GASP driver + visible body, noise, downed), LEBodycamComponent, LEVitalsComponent
   Movement/  LECharacterMovementComponent, LEParkourComponent (scan + GASP traversal chooser), LETraversalRootMotion
+  Audio/     LEWorldSoundSubsystem (zombie voices, footsteps, forest)
   AI/        LEZombieCharacter, LEZombieAnimInstance (+ LEAnimNode_HitFlinch, LEZombieClipDrift.h generated root paths), LEZombieAIController, LEHordeDirector,
              LEZombieSpawnZone, LEZombieSubsystem (registry, client visual LOD, perf sampling), LEZombieTypes
 Source/LastExitEditor/  LEGraphTools (implement a Blueprint interface with variables, compile, PIE settings)
   Match/     LEExtractionZone
   UI/        LEHUD (canvas, asset-free)
-Tools/oldquarter/             main map: textures, Blender kit, city plan, Unreal builder
-Tools/build_graybox.py        retired graybox city; still makes the lens material
-Tools/build_movement_gym.py   editor-Python movement test map
+Tools/forestcity/             main map: textures, Blender kit, city plan, Unreal builder
+Tools/make_lens_material.py   makes the bodycam lens material
+Tools/zombie/                 zombie bodies and animations (rig.py, clips.py), previews without Unreal
+Tools/build_traversal_gym.py  editor-Python: parkour test map
 Tools/setup_parkour_animation.py  editor-Python: compatible skeletons, root-motion settings, AM_LE_* montages, report
-Tools/build_postapo_city.py   editor-Python: L_City_PostApo, triplanar materials, pack collision fixes (Environment.md)
 Tools/migrate_gasp.py         editor-Python (run in a GASP 5.8 project): migrates the sample's animation system
 Tools/setup_gasp_character.py editor-Python: ABP_LE_GASP (child of the GASP ABP) + BP_LE_Character interface variables
 Tools/import_mixamo.py        editor-Python: Mixamo zombie/player meshes, animations, IK rig + retargeter
-Tools/run_gasp_net_test.py, run_zombie_test.py   scripted PIE tests
-Tools/place_zombie_zones.py     editor-Python: zombie population zones from the generated city
-Tools/optimize_zombie_assets.py editor-Python: zombie mesh LODs, material / Nanite report
-Tools/run_zombie_city_test.py   scripted 2-player PIE test in L_City_PostApo (population, nav, perception, hits, load)
-Tools/run_zombie_perf.py        standalone server + client processes, le.Zombies.PerfRun load stages
+Tools/run_zombie_city_test.py   scripted 2-player PIE test base used by the other test scripts (population, nav, perception, hits, load)
 ```
 
 ## Responsibilities
@@ -73,9 +70,8 @@ WASD move · Mouse look · Space jump / vault / mantle · Left Shift sprint · L
 
 ## Content used
 Epic template content copied from the engine's template resources (licensed for use in Unreal Engine projects):
-`/Game/Characters/Mannequins` (body mesh, `ABP_Unarmed`, locomotion anims) and `/Game/LevelPrototyping`
-(grid materials). Traversal, slide and landing animations: 42 assets migrated from Epic's Game Animation Sample
-(see ThirdPartyAssets.md); project montages in `/Game/LastExit/Animation/Montages`. Generated: `/Game/LastExit/Maps/L_OldQuarter`, `/Game/LastExit/Maps/L_MovementGym`,
+`/Game/Characters/Mannequins` (body mesh, `ABP_Unarmed`, locomotion anims). Traversal, slide and landing animations: 42 assets migrated from Epic's Game Animation Sample
+(see ThirdPartyAssets.md); project montages in `/Game/LastExit/Animation/Montages`. Generated: `/Game/LastExit/Maps/L_Grayhollow`, `/Game/LastExit/Maps/L_TraversalGym`,
 `/Game/LastExit/PostProcess/M_BodycamLens`.
 
 ## Build notes

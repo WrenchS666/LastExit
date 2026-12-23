@@ -3,7 +3,7 @@ LAST EXIT - imports the pistol (Unreal Editor Python).
 
     py "<ProjectDir>/Tools/import_pistol.py"
 
-SourceArt/Generated/Pistol (made by Tools/blender/build_pistol.py and Tools/make_pistol_sounds.py) ->
+SourceArt/Generated/Pistol (made by Tools/blender/build_pistol.py and Tools/make_recorded_sounds.py) ->
 /Game/LastExit/Weapons/Pistol: SM_Pistol_* meshes, T_Pistol_* textures, M_LE_Pistol, effect materials
 (M_LE_MuzzleFlash, M_LE_BulletHole, M_LE_Puff) and the sounds. Safe to run again (replaces).
 Also makes the player's Mixamo skeleton accept the zombie clips used for the knock-down.

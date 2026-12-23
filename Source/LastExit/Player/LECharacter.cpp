@@ -324,12 +324,12 @@ ALECharacter::ALECharacter(const FObjectInitializer& ObjectInitializer)
 
 	auto Clip = [](const TCHAR* Name)
 	{
-		return TSoftObjectPtr<UAnimSequenceBase>(FSoftObjectPath(FString::Printf(TEXT("/Game/LastExit/Characters/Zombies/Mixamo/Anims/%s.%s"), Name, Name)));
+		return TSoftObjectPtr<UAnimSequenceBase>(FSoftObjectPath(FString::Printf(TEXT("/Game/LastExit/Characters/Zombies/Own/Anims/%s.%s"), Name, Name)));
 	};
-	KnockdownFall[0] = Clip(TEXT("A_ZP_Stumble_Fall_InPlace"));
-	KnockdownGetUp[0] = Clip(TEXT("A_ZP_StandUp_A_InPlace"));
-	KnockdownFall[1] = Clip(TEXT("A_Zombie_Death_InPlace"));
-	KnockdownGetUp[1] = Clip(TEXT("A_ZP_StandUp_B_InPlace"));
+	KnockdownFall[0] = Clip(TEXT("A_Z_Fall_Front"));
+	KnockdownGetUp[0] = Clip(TEXT("A_Z_GetUp_Front"));
+	KnockdownFall[1] = Clip(TEXT("A_Z_Fall_Back"));
+	KnockdownGetUp[1] = Clip(TEXT("A_Z_GetUp_Back"));
 
 	SlideEnterMontage = TSoftObjectPtr<UAnimMontage>(FSoftObjectPath(TEXT("/Game/LastExit/Animation/Montages/AM_LE_Slide_Enter.AM_LE_Slide_Enter")));
 	SlideLoopMontage = TSoftObjectPtr<UAnimMontage>(FSoftObjectPath(TEXT("/Game/LastExit/Animation/Montages/AM_LE_Slide_Loop.AM_LE_Slide_Loop")));

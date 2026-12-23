@@ -1,6 +1,6 @@
 # Multiplayer Architecture
 
-Model: **server-authoritative**, listen server first (`ServerDefaultMap = L_OldQuarter`), designed so a dedicated
+Model: **server-authoritative**, listen server first (`ServerDefaultMap = L_Grayhollow`), designed so a dedicated
 server needs no gameplay changes.
 
 ## What replicates
@@ -37,7 +37,7 @@ traversal request is rejected and corrected. Details: MovementSystem.md.
 ## Testing (listen server)
 * **In editor**: Play ▸ Number of Players = 2, Net Mode = *Play As Listen Server*. Each window is a different
   team (balanced assignment) and spawns at its team corner.
-* **Two machines / packaged**: host runs `open L_OldQuarter?listen`; client runs `open <host-ip>`.
+* **Two machines / packaged**: host runs `open L_Grayhollow?listen`; client runs `open <host-ip>`.
 * Lag: `NetEmulation.PktLag 120` in the console. Repeatable runs: `le.Test.*` commands (MovementSystem.md).
 
 ## Known gaps

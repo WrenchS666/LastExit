@@ -72,6 +72,8 @@ if GYM:
     move_shot("zlook", simple(crowd(620), []), 5.0, 90, dist=420.0, every=10)
     move_shot("zrun", simple(crowd(1300, True), []), 3.6, 90, dist=330.0, every=6, watch=watch_zombies)
     move_shot("zwalk", simple(crowd(900), []), 7.0, 90, dist=330.0, every=12, watch=watch_zombies)
+    move_shot("zshot", simple(crowd(420), [(0.2, lambda: press("Aim", 7.5))] + [(0.9 + 0.5 * i, lambda: press("Fire", 0.05)) for i in range(5)]), 8.0, 90, dist=330.0, every=8, watch=watch_zombies)
+    move_shot("zbite", simple(crowd(260), []), 5.0, 90, dist=300.0, every=8, watch=watch_zombies)
     move_shot("reload", simple(lambda: tele(-1200, -420, 0, 0, 0), [(0.1, lambda: press("Fire", 0.05)), (0.5, lambda: press("Reload", 0.05))]), 2.8, 90, dist=170.0)
 else:
     x, y = h(-105, 1210)

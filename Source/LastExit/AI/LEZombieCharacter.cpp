@@ -30,10 +30,12 @@ namespace
 {
 	enum class EZombieAction : uint8 { Scream, Alert };
 	const TCHAR* ZombieRoot = TEXT("/Game/LastExit/Characters/Zombies/Mixamo");
+	/** Our own clips (Tools/zombie: rig.py, clips.py); the travel of the ones that move is in LEZombieClipDrift.h. */
+	const TCHAR* AnimRoot = TEXT("/Game/LastExit/Characters/Zombies/Own/Anims");
 
 	TSoftObjectPtr<UAnimSequenceBase> ZombieAnim(const TCHAR* Name)
 	{
-		return TSoftObjectPtr<UAnimSequenceBase>(FSoftObjectPath(FString::Printf(TEXT("%s/Anims/%s.%s"), ZombieRoot, Name, Name)));
+		return TSoftObjectPtr<UAnimSequenceBase>(FSoftObjectPath(FString::Printf(TEXT("%s/%s.%s"), AnimRoot, Name, Name)));
 	}
 
 	/** Loads a soft reference once per process; a missing optional asset (e.g. a hit clip that was never imported)
@@ -169,62 +171,56 @@ ALEZombieCharacter::ALEZombieCharacter(const FObjectInitializer& ObjectInitializ
 	{
 		ZombieMeshes.Add(TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(FString::Printf(TEXT("/Game/LastExit/Characters/Zombies/Own/%s.%s"), Name, Name))));
 	}
-	IdleAnim = ZombieAnim(TEXT("A_Zombie_Idle"));
-	for (const TCHAR* Name : { TEXT("A_Zombie_Idle"), TEXT("A_ZP_Idle_A"), TEXT("A_ZP_Idle_B"), TEXT("A_ZP_Idle_C"), TEXT("A_ZP_Idle_D"), TEXT("A_ZP_Scratch_Idle") })
+	IdleAnim = ZombieAnim(TEXT("A_Z_Idle_A"));
+	for (const TCHAR* Name : { TEXT("A_Z_Idle_A"), TEXT("A_Z_Idle_B"), TEXT("A_Z_Idle_C"), TEXT("A_Z_Idle_D") })
 	{
 		IdleAnims.Add(ZombieAnim(Name));
 	}
-	FeedingAnims.Add(ZombieAnim(TEXT("A_Zombie_Biting")));
-	FeedingAnims.Add(ZombieAnim(TEXT("A_Zombie_Biting_2")));
-	WalkAnim = ZombieAnim(TEXT("A_Zombie_Walk_InPlace"));
-	RunAnim = ZombieAnim(TEXT("A_Zombie_Run_InPlace"));
-	// Authored speeds: hips travel per second of the root-motion originals, measured by Tools/zombie_anim_prep.py
-	// (A_Zombie_Walk / _Run were downloaded in place only: their speeds are the stride-matched values from the
-	// first zombie session). A zombie only gets a walk whose speed range covers its own wander speed.
-	WalkAnims.Add(ZombieAnim(TEXT("A_Zombie_Walk_InPlace")));       WalkAnimSpeeds.Add(110.f);
-	WalkAnims.Add(ZombieAnim(TEXT("A_ZP_Walking_A_InPlace")));      WalkAnimSpeeds.Add(54.f);
-	WalkAnims.Add(ZombieAnim(TEXT("A_ZP_Walking_B_InPlace")));      WalkAnimSpeeds.Add(34.f);
-	JogAnim = ZombieAnim(TEXT("A_ZP_Running_InPlace"));
-	JogAnimSpeed = 299.f;
+	FeedingAnims.Add(ZombieAnim(TEXT("A_Z_Feed_A")));
+	FeedingAnims.Add(ZombieAnim(TEXT("A_Z_Feed_B")));
+	WalkAnim = ZombieAnim(TEXT("A_Z_Walk_C"));
+	RunAnim = ZombieAnim(TEXT("A_Z_Run"));
+	// Speeds the gaits are made for (clips.py: planted feet move back at exactly this speed). A zombie only gets a walk
+	// whose speed range covers its own wander speed.
+	WalkAnims.Add(ZombieAnim(TEXT("A_Z_Walk_C")));       WalkAnimSpeeds.Add(108.f);
+	WalkAnims.Add(ZombieAnim(TEXT("A_Z_Walk_A")));       WalkAnimSpeeds.Add(54.f);
+	WalkAnims.Add(ZombieAnim(TEXT("A_Z_Walk_B")));       WalkAnimSpeeds.Add(34.f);
+	JogAnim = ZombieAnim(TEXT("A_Z_Jog"));
+	JogAnimSpeed = 295.f;
 	RunAnimSpeed = 450.f;
-	TurnAnim = ZombieAnim(TEXT("A_ZP_Turn"));
-	AlertAnims.Add(ZombieAnim(TEXT("A_ZP_Transition_A")));
-	AlertAnims.Add(ZombieAnim(TEXT("A_ZP_Transition_B")));
+	TurnAnim = ZombieAnim(TEXT("A_Z_Turn"));
+	AlertAnims.Add(ZombieAnim(TEXT("A_Z_Alert_A")));
+	AlertAnims.Add(ZombieAnim(TEXT("A_Z_Alert_B")));
 
-	// Melee set: impact times measured by Tools/zombie_anim_prep.py (the hand / foot / head reaching furthest forward);
-	// long clip tails are cut (EndTime) so the recovery is a short, readable window, not a minute of flailing.
-	// Walkers: wind-ups of 0.5-1.3 s; runners lunge in from ~3.5 m during the swipe's wind-up.
-	Attacks.Add(MakeAttack(TEXT("A_ZP_Attack_Swipe"), 1.46f, 2.4f, 1.1f, 200.f, 175.f, 0.f, MaskWalker));
-	Attacks.Add(MakeAttack(TEXT("A_ZP_Punch_A"), 0.34f, 1.03f, 0.7f, 180.f, 160.f, 0.f, MaskWalker));
-	Attacks.Add(MakeAttack(TEXT("A_Zombie_Attack"), 1.08f, 2.0f, 1.0f, 200.f, 170.f, 0.f, MaskWalker));
-	Attacks.Add(MakeAttack(TEXT("A_ZP_Headbutt"), 1.3f, 2.2f, 1.0f, 170.f, 145.f, 0.f, MaskWalker, true));
-	Attacks.Add(MakeAttack(TEXT("A_ZP_Attack_Swipe"), 1.46f, 2.3f, 1.25f, 360.f, 195.f, 650.f, MaskRunner));
-	Attacks.Add(MakeAttack(TEXT("A_Zombie_Attack"), 1.08f, 1.9f, 1.15f, 330.f, 190.f, 600.f, MaskRunner));
+	// Melee set: impact times as authored. Walkers: long wind-ups to read; runners lunge in from ~3.5 m during theirs.
+	Attacks.Add(MakeAttack(TEXT("A_Z_Attack_Swipe"), 0.80f, 1.6f, 0.75f, 200.f, 175.f, 0.f, MaskWalker));
+	Attacks.Add(MakeAttack(TEXT("A_Z_Attack_Grab"), 0.80f, 1.75f, 0.85f, 190.f, 170.f, 0.f, MaskWalker));
+	Attacks.Add(MakeAttack(TEXT("A_Z_Attack_Smash"), 0.84f, 1.75f, 0.75f, 190.f, 170.f, 0.f, MaskWalker));
+	Attacks.Add(MakeAttack(TEXT("A_Z_Attack_Bite"), 0.86f, 1.7f, 0.8f, 170.f, 145.f, 0.f, MaskWalker, true));
+	Attacks.Add(MakeAttack(TEXT("A_Z_Attack_Swipe"), 0.80f, 1.6f, 0.85f, 360.f, 195.f, 650.f, MaskRunner));
+	Attacks.Add(MakeAttack(TEXT("A_Z_Attack_Grab"), 0.80f, 1.75f, 0.9f, 330.f, 190.f, 600.f, MaskRunner));
 
 	// Indexed by ELEHitSide (Front, Back, Left, Right).
-	HitAnims.Add(ZombieAnim(TEXT("A_Zombie_Hit_Front")));
-	HitAnims.Add(ZombieAnim(TEXT("A_Zombie_Hit_Back")));
-	HitAnims.Add(ZombieAnim(TEXT("A_Zombie_Hit_Left")));
-	HitAnims.Add(ZombieAnim(TEXT("A_Zombie_Hit_Right")));
-	// Heavy clips travel (the body is thrown back 1-1.6 m): their root-extracted versions, the capsule follows the path.
-	HeavyHitAnims.Add(ZombieAnim(TEXT("A_Zombie_Hit_Heavy_Front_InPlace")));
-	HeavyHitAnims.Add(ZombieAnim(TEXT("A_Zombie_Hit_Heavy_Back_InPlace")));
-	HeavyHitAnims.Add(ZombieAnim(TEXT("A_ZP_Reaction_A")));            // extra heavy-front variants (zombie stagger)
-	HeavyHitAnims.Add(ZombieAnim(TEXT("A_ZP_Reaction_B_InPlace")));
-	HeadHitAnim = ZombieAnim(TEXT("A_Zombie_Hit_Head"));
-	DeathAnims.Add(ZombieAnim(TEXT("A_Zombie_Death")));
-	DeathAnims.Add(ZombieAnim(TEXT("A_Zombie_Dying")));
-	ScreamAnim = ZombieAnim(TEXT("A_Zombie_Scream"));
+	HitAnims.Add(ZombieAnim(TEXT("A_Z_Hit_Front")));
+	HitAnims.Add(ZombieAnim(TEXT("A_Z_Hit_Back")));
+	HitAnims.Add(ZombieAnim(TEXT("A_Z_Hit_Left")));
+	HitAnims.Add(ZombieAnim(TEXT("A_Z_Hit_Right")));
+	// Heavy hits throw the body about a metre: the capsule follows the clip's path.
+	HeavyHitAnims.Add(ZombieAnim(TEXT("A_Z_Stagger_Back")));   // hit from the front
+	HeavyHitAnims.Add(ZombieAnim(TEXT("A_Z_Stagger_Front")));  // hit from behind
+	HeadHitAnim = ZombieAnim(TEXT("A_Z_Hit_Head"));
+	DeathAnims.Add(ZombieAnim(TEXT("A_Z_Death_Back")));
+	DeathAnims.Add(ZombieAnim(TEXT("A_Z_Death_Front")));
+	ScreamAnim = ZombieAnim(TEXT("A_Z_Scream"));
 
-	// Falls and get-ups: each get-up is the one whose first pose is closest to the fall's last pose (pose distance
-	// measured by Tools/zombie_anim_prep.py: Death->StandUp_B 25, Dying->StandUp_C 25, Stumble->StandUp_A 41). The
-	// direction a fall travels picks it (pushed backwards -> falls backwards, etc.).
-	Knockdowns.Add(MakeKnockdown(TEXT("A_Zombie_Death_InPlace"), -1.f, TEXT("A_ZP_StandUp_B_InPlace"), 1.5f, true));
-	Knockdowns.Add(MakeKnockdown(TEXT("A_Zombie_Dying_InPlace"), -1.f, TEXT("A_ZP_StandUp_C_InPlace"), 1.5f, false));
-	Knockdowns.Add(MakeKnockdown(TEXT("A_ZP_Stumble_Fall_InPlace"), -1.f, TEXT("A_ZP_StandUp_A_InPlace"), 1.1f, false));
-	Knockdowns[0].StunStart = 1.12f;
-	Knockdowns[1].StunStart = -1.f; // kneels for a second first: too slow for a shot
-	Knockdowns[2].StunStart = 1.72f;
+	// Each get-up starts in exactly the pose its fall ends in. The direction a fall travels picks it.
+	Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Back"), -1.f, TEXT("A_Z_GetUp_Back"), 1.15f, true));
+	Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Front"), -1.f, TEXT("A_Z_GetUp_Front"), 1.15f, false));
+	Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Side"), -1.f, TEXT("A_Z_GetUp_Side"), 1.1f, false));
+	for (FLEZombieKnockdownDef& Def : Knockdowns)
+	{
+		Def.StunStart = 0.06f; // a bullet: past the first instant, already going
+	}
 }
 
 void ALEZombieCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -1562,7 +1558,7 @@ void ALEZombieCharacter::EnterDeathState()
 	if (Anim && Death)
 	{
 		// From a knockdown the zombie is already on the ground: start the death clip near its end (no second fall).
-		const bool bOnGround = Anim->IsPlayingOneShot() && Anim->GetOneShotName().Contains(TEXT("StandUp")) == false
+		const bool bOnGround = Anim->IsPlayingOneShot() && Anim->GetOneShotName().Contains(TEXT("GetUp")) == false
 			&& Anim->GetOneShotName().Contains(TEXT("Fall"));
 		Anim->PlayOneShot(Death, true, 1.f, bOnGround ? Death->GetPlayLength() * 0.8f : 0.f); // holds the last frame
 		LastActionName = Death->GetName();

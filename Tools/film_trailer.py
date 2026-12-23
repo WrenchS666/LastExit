@@ -3,7 +3,7 @@ LAST EXIT - films the gameplay trailer (Unreal Editor Python).
 
     globals: SIZE = (1920, 1080), SHOTS_WANTED = None or ["walk", ...], TAG = "hd"
 
-Solo PIE on L_OldQuarter with a fixed time step: 60 simulation steps a second, every second one is captured through the
+Solo PIE on L_Grayhollow with a fixed time step: 60 simulation steps a second, every second one is captured through the
 player's own camera (or a free camera for the two establishing shots), so the film is smooth however slow the machine is.
 The player is driven with the game's own inputs (le.Test.*) and a smoothed look; zombies are the game's zombies, placed for
 each shot. Frames: Saved/Trailer/<TAG>/<shot>_<nnnn>.jpg, events for the sound mix: Saved/Trailer/<TAG>/events.json.
@@ -19,14 +19,14 @@ import zipfile
 
 import unreal
 
-_t = os.path.join(unreal.Paths.project_dir(), "Tools", "run_oldquarter_test.py")
+_t = os.path.join(unreal.Paths.project_dir(), "Tools", "run_grayhollow_test.py")
 with open(_t) as _f:
     exec(compile(_f.read().rsplit("\nmain()", 1)[0], _t, "exec"), globals())
 
 SIZE = globals().get("SIZE", (1920, 1080))
 WANTED = globals().get("SHOTS_WANTED")
 TAG = globals().get("TAG", "hd")
-MAP = globals().get("FILM_MAP", "/Game/LastExit/Maps/L_OldQuarter")
+MAP = globals().get("FILM_MAP", "/Game/LastExit/Maps/L_Grayhollow")
 OUT = globals().get("FILM_LOG", "LE_Trailer.txt")
 PACK = globals().get("PACK", False)   # True: zip the frames instead of encoding them
 DIR = os.path.join(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir()), "Trailer", TAG)
