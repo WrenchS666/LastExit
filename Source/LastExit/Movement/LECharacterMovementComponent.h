@@ -124,6 +124,39 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Slide")
 	float SlideCooldown = 0.6f;
 
+	// ---------- Grapple hook ----------
+	/** Longest and shortest rope (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Grapple")
+	float GrappleRange = 2800.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Grapple")
+	float GrappleMinRange = 400.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Grapple")
+	float GrappleSpeed = 1600.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Grapple")
+	float GrappleAcceleration = 5200.f;
+
+	/** Seconds between the end of a pull and the next one. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Grapple")
+	float GrappleCooldown = 6.f;
+
+	/** Upward speed when the hook is reached: enough to get over the edge above it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Grapple")
+	float GrappleExitLift = 560.f;
+
+	/** What the hook would catch when fired now (solid level geometry along the view; not a point below the feet). */
+	bool FindGrapplePoint(FVector& OutPoint) const;
+	void SetGrappleInput(bool bInWantsToGrapple) { bWantsToGrapple = bInWantsToGrapple; }
+	const FVector& GetGrapplePoint() const { return GrapplePoint; }
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Movement")
+	bool IsGrappling() const { return IsCustomMovementMode(ELECustomMovementMode::Grapple); }
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Movement")
+	float GetGrappleCooldownRemaining() const { return GrappleCooldownRemaining; }
+
 	// ---------- Landing ----------
 	/** Downward speed (cm/s) above which a landing counts as hard and slows the player. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Landing")
@@ -334,6 +367,11 @@ private:
 
 	void TryAirStep(float DeltaTime);
 
+	void TryEnterGrapple();
+	void PhysGrapple(float DeltaTime, int32 Iterations);
+	/** Lets go of the rope. bAtHook: hop up onto whatever is above the hook. */
+	void EndGrapple(bool bAtHook);
+
 	/** Flying belongs to traversals only: a correction that arrives after one has ended must not leave the player flying. */
 	void EndStrayFlying();
 	double StrayFlyingSince = -1.0;
@@ -350,6 +388,13 @@ private:
 
 	/** Input state carried in saved moves (FLAG_Custom_1). */
 	bool bWantsToSlide = false;
+
+	/** One pull requested (FLAG_Custom_2). Client and server find the same point from the view the move was made with. */
+	bool bWantsToGrapple = false;
+	FVector GrapplePoint = FVector::ZeroVector;
+	float GrappleCooldownRemaining = 0.f;
+	float GrappleTime = 0.f;
+	float GrappleBlockedTime = 0.f;
 
 	bool bMontageTraversal = false;
 	bool bTraversalEndInFalling = false;

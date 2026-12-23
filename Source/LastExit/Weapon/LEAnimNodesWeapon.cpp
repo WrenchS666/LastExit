@@ -458,10 +458,43 @@ void FLEAnimNode_WeaponArms::SolveClimb(FCompactPose& P) const
 	}
 }
 
+void FLEAnimNode_WeaponArms::SolveKick(FCompactPose& P) const
+{
+	const float W = FMath::Clamp(Pose.Kick, 0.f, 1.f);
+	const FLeg& Leg = Legs[0];
+	if (W <= 0.001f || !Leg.Upper.IsValid() || !Leg.Lower.IsValid() || !Leg.Foot.IsValid())
+	{
+		return;
+	}
+	const FCompactPoseBoneIndex Chain[3] = { Leg.Upper.Index, Leg.Lower.Index, Leg.Foot.Index };
+	const FQuat Before[3] = { P[Chain[0]].GetRotation(), P[Chain[1]].GetRotation(), P[Chain[2]].GetRotation() };
+	const FVector A = ComponentSpace(P, Leg.Upper.Index).GetLocation();
+	const FVector K = ComponentSpace(P, Leg.Lower.Index).GetLocation();
+	const FVector F = ComponentSpace(P, Leg.Foot.Index).GetLocation();
+	const float L1 = static_cast<float>(FVector::Dist(A, K)), L2 = static_cast<float>(FVector::Dist(K, F));
+	const FVector To = Pose.KickFoot - A;
+	const float L = FMath::Clamp(static_cast<float>(To.Size()), FMath::Abs(L1 - L2) + 1.f, (L1 + L2) * 0.99f);
+	const FVector Dir = To.GetSafeNormal();
+	const FVector Pole(-0.1, 0.8, 1.0); // the knee comes up and forward
+	const FVector Out = (Pole - Dir * FVector::DotProduct(Pole, Dir)).GetSafeNormal();
+	const float Cos = FMath::Clamp((L1 * L1 + L * L - L2 * L2) / (2.f * L1 * L), -1.f, 1.f);
+	const FVector Knee = A + Dir * (L1 * Cos) + Out * (L1 * FMath::Sqrt(FMath::Max(0.f, 1.f - Cos * Cos)));
+	PointBone(P, Leg.Upper.Index, Leg.Upper.ChildOffset, Knee - A);
+	PointBone(P, Leg.Lower.Index, Leg.Lower.ChildOffset, A + Dir * L - ComponentSpace(P, Leg.Lower.Index).GetLocation());
+	// Sole towards the target: the toes turn up with the height of the foot. (The body faces +Y, its side axis is X.)
+	const float Toes = FMath::Clamp(static_cast<float>((Pose.KickFoot.Z - 9.0) / 75.0), 0.f, 1.f) * 62.f;
+	SetComponentRotation(P, Leg.Foot.Index, FQuat(FVector::XAxisVector, FMath::DegreesToRadians(Toes)) * Leg.FootRest);
+	for (int32 i = 0; i < 3; ++i)
+	{
+		P[Chain[i]].SetRotation(FQuat::Slerp(Before[i], P[Chain[i]].GetRotation(), W));
+	}
+}
+
 void FLEAnimNode_WeaponArms::Evaluate_AnyThread(FPoseContext& Output)
 {
 	Source.Evaluate(Output);
 	SolveClimb(Output.Pose);
+	SolveKick(Output.Pose);
 	if (FMath::Max(FMath::Max(Pose.RightArm, Pose.LeftArm), FMath::Max(Pose.RightFingers, Pose.LeftFingers)) <= 0.001f)
 	{
 		return;

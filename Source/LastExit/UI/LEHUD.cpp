@@ -10,6 +10,7 @@
 #include "Match/LEExtractionZone.h"
 #include "World/LEPowerStation.h"
 #include "Movement/LECharacterMovementComponent.h"
+#include "Player/LEAbilityComponent.h"
 #include "Player/LECharacter.h"
 #include "Player/LEVitalsComponent.h"
 #include "Weapon/LEPistolComponent.h"
@@ -185,6 +186,26 @@ void ALEHUD::DrawHUD()
 			const FVector From = PlayerOwner->GetPawn() ? PlayerOwner->GetPawn()->GetActorLocation() : ZoneLoc;
 			DrawWorldMarker(ZoneLoc + FVector(0.f, 0.f, 600.f),
 				FString::Printf(TEXT("[ EXTRACTION %.0fm ]"), FVector::Dist(From, ZoneLoc) / 100.f), FLinearColor(0.3f, 1.f, 0.4f));
+		}
+	}
+
+	// ---- Abilities ----
+	if (const ALECharacter* Me = Cast<ALECharacter>(PlayerOwner->GetPawn()); Me && Me->GetAbilities() && Me->GetLEMovement() && !Me->IsIncapacitated())
+	{
+		const float Hook = Me->GetLEMovement()->GetGrappleCooldownRemaining(), Kick = Me->GetAbilities()->GetKickCooldownRemaining();
+		auto Line = [&](const TCHAR* Label, float Left, float Row)
+		{
+			const FString Text = Left > 0.f ? FString::Printf(TEXT("%s  %.0f"), Label, FMath::CeilToFloat(Left)) : FString(Label);
+			float TW = 0.f, TH = 0.f;
+			GetTextSize(Text, TW, TH, Small);
+			DrawText(Text, FLinearColor(1.f, 1.f, 1.f, Left > 0.f ? 0.35f : 0.8f), W - TW - 24.f, H - Row, Small);
+		};
+		Line(TEXT("Q  HOOK"), Hook, 62.f);
+		Line(TEXT("V  KICK"), Kick, 40.f);
+		FVector Point;
+		if (Hook <= 0.f && !Me->GetLEMovement()->IsGrappling() && Me->GetLEMovement()->FindGrapplePoint(Point))
+		{
+			DrawWorldMarker(Point, TEXT("o"), FLinearColor(1.f, 1.f, 1.f, 0.75f)); // the hook would hold here
 		}
 	}
 

@@ -214,7 +214,7 @@ PROPS = {
     "Fence": ("modular_chainlink_fence", "^modular_chainlink_fence_double$|^modular_chainlink_fence_post$", 2600, 1, B, {"thin": 1}),
     "Pole": ("modular_electricity_poles", "^preset_01", 6500, 1.35, "post", {}), "PoleB": ("modular_electricity_poles", "^preset_02", 5500, 1.35, "post", {}),
     "Bench": ("modular_street_seating", None, 2400, 1, B, {"pick": ["seat", "seat_back", "back_support_l", "back_support_r", "legs_single"]}),
-    "Barrel": ("barrel_03", None, 900, 1, B, {}), "BarrelB": ("Barrel_01", None, 900, 1, B, {}), "Jerrycan": ("metal_jerrycan", None, 900, 1, None, {}), "Propane": ("propane_tank", None, 900, 1, None, {}),
+    "Barrel": ("barrel_03", None, 900, 1, B, {}), "BarrelB": ("Barrel_01", None, 900, 1, B, {}), "Jerrycan": ("metal_jerrycan", None, 900, 1, None, {}), "PortableGen": ("portable_generator", None, 3600, 1, B, {}), "Propane": ("propane_tank", None, 900, 1, None, {}),
     "CrateA": ("wooden_crate_02", None, 1500, 1, B, {}), "CrateB": ("wooden_military_crate", None, 2200, 1, B, {}), "CrateC": ("old_military_crate", "_a", 2200, 1, B, {}), "Carton": ("cardboard_box_01", None, 700, 1, None, {}),
     "PlasticCrate": ("plastic_crate_01", None, 1200, 1, None, {}), "Desk": ("metal_office_desk", None, 1800, 1, B, {}), "Bookshelf": ("wooden_bookshelf_worn", None, 1600, 1, B, {}), "Sofa": ("painted_wooden_sofa", None, 1800, .85, B, {}),
     "Table": ("painted_wooden_table", None, 600, .8, B, {}), "Cabinet": ("painted_wooden_cabinet_02", None, 966, .85, B, {}), "Chair": ("plastic_monobloc_chair_01", None, 1000, 1, None, {}), "Bed": ("vintage_day_bed", None, 1500, 1, B, {}),
@@ -282,7 +282,9 @@ def reduce(o, budget):
 
 
 def props():
+    only = sys.argv[5] if len(sys.argv) > 5 else ""
     for name, (scan, pat, budget, scale, col, opt) in PROPS.items():
+        if only and name != only: continue
         objs = load(scan); textures(scan)
         if "pick" in opt: use = [next(o for o in objs if re.sub(r"\.\d+$", "", o.name) == p) for p in opt["pick"]]
         else: use = [o for o in objs if not pat or re.search(pat, re.sub(r"\.\d+$", "", o.name))]
@@ -325,7 +327,7 @@ def props():
             reduce(q, 160); export([q], out + "_COL")
         info[out] = dict(kind="prop", lods=lods, screens=[1.0, .30, .10][:len(lods)], size=[round(float(x), 2) for x in s], col=bool(col), leaf=bool(opt.get("leaf")), slots=[m.name for m in o.data.materials], thin=bool(opt.get("thin")))
         print(out, lods, info[out]["size"], info[out]["slots"])
-    for name, (scan, pat, n, R, sc) in TUFTS.items():
+    for name, (scan, pat, n, R, sc) in () if only else TUFTS.items():
         objs = [o for o in load(scan) if re.search(pat, o.name)]; textures(scan); rename_slots(objs); g = np.random.default_rng(8); made = []
         for o in objs:
             b = np.array([v.co for v in o.data.vertices]); o.data.transform(Matrix.Translation((-(b[:, 0].min() + b[:, 0].max()) / 2, -(b[:, 1].min() + b[:, 1].max()) / 2, 0)))

@@ -25,9 +25,14 @@ static TAutoConsoleVariable<int32> CVarZombieDebug(
 	ECVF_Cheat);
 
 static TAutoConsoleVariable<int32> CVarZombieMaxAttackers(
-	TEXT("le.Zombies.MaxAttackers"), 3,
+	TEXT("le.Zombies.MaxAttackers"), 2,
 	TEXT("Zombies allowed to engage one player at the same time; the others hold a ring around them."),
 	ECVF_Default);
+
+static TAutoConsoleVariable<int32> CVarZombieMaxChasers(
+	TEXT("le.Zombies.MaxChasers"), 5,
+	TEXT("How many zombies may be after one player at the same time; the others notice but do not join."),
+	ECVF_Cheat);
 
 static TAutoConsoleVariable<int32> CVarZombieCrowd(
 	TEXT("le.Zombies.Crowd"), 1,
@@ -178,6 +183,42 @@ bool ALEZombieAIController::IsValidTarget(const AActor* Actor) const
 	return IsValid(Player) && !Player->IsDowned();
 }
 
+bool ALEZombieAIController::MayChase(const AActor* Player) const
+{
+	const ALEZombieCharacter* Me = Zombie.Get();
+	const UWorld* World = GetWorld();
+	if (!Me || !World || !Player)
+	{
+		return false;
+	}
+	const double Now = World->GetTimeSeconds();
+	const float Dist = static_cast<float>(FVector::Dist2D(Player->GetActorLocation(), Me->GetActorLocation()));
+	const float Up = static_cast<float>(FMath::Abs(Player->GetActorLocation().Z - Me->GetActorLocation().Z));
+	if (Now < DazedUntil && Dist > DazedSightRange)
+	{
+		return false;
+	}
+	if (Now < IgnoreUntil && IgnoredPlayer.Get() == Player && (Up > 180.f || Dist > 600.f))
+	{
+		return false;
+	}
+	if (Dist < 350.f && Up < 150.f)
+	{
+		return true; // bumping into one always wakes it
+	}
+	int32 After = 0;
+	if (const ULEZombieSubsystem* Sub = ULEZombieSubsystem::Get(this))
+	{
+		for (const TWeakObjectPtr<ALEZombieCharacter>& Weak : Sub->GetZombies())
+		{
+			const ALEZombieCharacter* Other = Weak.Get();
+			const ALEZombieAIController* AI = Other && Other != Me && !Other->IsDead() ? Cast<ALEZombieAIController>(Other->GetController()) : nullptr;
+			After += AI && AI->Target.Get() == Player && (AI->State == ELEZombieState::Chase || AI->State == ELEZombieState::Attack) ? 1 : 0;
+		}
+	}
+	return After < FMath::Max(1, CVarZombieMaxChasers.GetValueOnGameThread());
+}
+
 void ALEZombieAIController::HandlePerception(AActor* Actor, FAIStimulus Stimulus)
 {
 	if (CVarZombieDebug.GetValueOnGameThread() > 0 && Zombie.IsValid())
@@ -203,7 +244,14 @@ void ALEZombieAIController::HandlePerception(AActor* Actor, FAIStimulus Stimulus
 				< FVector::DistSquared(Current->GetActorLocation(), Zombie->GetActorLocation()) * 0.6f;
 			if (State != ELEZombieState::Chase && State != ELEZombieState::Attack)
 			{
-				StartChase(Actor, true);
+				if (MayChase(Actor))
+				{
+					StartChase(Actor, true);
+				}
+				else if (State == ELEZombieState::Idle)
+				{
+					Zombie->FaceTowards(Actor); // watches, does not join
+				}
 			}
 			else if (bCloser && Actor != Current)
 			{
@@ -218,6 +266,10 @@ void ALEZombieAIController::HandlePerception(AActor* Actor, FAIStimulus Stimulus
 	}
 	else if (Stimulus.WasSuccessfullySensed() && State != ELEZombieState::Chase && State != ELEZombieState::Attack)
 	{
+		if (GetWorld()->GetTimeSeconds() < DazedUntil || Zombie->IsKnockedDown() || !MayChase(Actor))
+		{
+			return; // enough of them are on the way already
+		}
 		NoiseLocation = Stimulus.StimulusLocation;
 		SetState(ELEZombieState::Investigate);
 		Zombie->SetIdleVariant(0);
@@ -232,7 +284,7 @@ void ALEZombieAIController::HandlePerception(AActor* Actor, FAIStimulus Stimulus
 			StartChase(Actor, false);
 			return;
 		}
-		Zombie->SetChasing(bLoud);
+		Zombie->SetChasing(bLoud && !bShot); // towards a shot they come walking: time to be somewhere else
 		// Noises from roofs / balconies: walk to the closest reachable spot (below it), not to an unreachable point
 		// that would end the investigation at once.
 		if (const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld()))
@@ -294,7 +346,8 @@ void ALEZombieAIController::StartChase(AActor* NewTarget, bool bAlertOthers)
 
 void ALEZombieAIController::NotifyAlerted(AActor* NewTarget, const FVector& Location)
 {
-	if (!Zombie.IsValid() || Zombie->IsDead() || State == ELEZombieState::Chase || State == ELEZombieState::Attack || !IsValidTarget(NewTarget))
+	if (!Zombie.IsValid() || Zombie->IsDead() || State == ELEZombieState::Chase || State == ELEZombieState::Attack || !IsValidTarget(NewTarget)
+		|| Zombie->IsKnockedDown() || !MayChase(NewTarget))
 	{
 		return;
 	}
@@ -420,26 +473,24 @@ void ALEZombieAIController::ThinkChase(ALEZombieCharacter* Me, AActor* Victim, d
 	}
 
 	CheckStuck(Me, Now);
+	Me->SetChasing(Dist > EngageDistance || bHasSlot || Dist < 120.f); // the ones waiting their turn walk
 	if (Dist < EngageDistance && !bHasSlot)
 	{
-		// Hold a spot on the ring, on this zombie's side of the player (a bit sideways so they spread out).
-		const FVector Away = (MyLocation - TargetLocation).GetSafeNormal2D();
-		const float Side = (GetUniqueID() % 2 == 0 ? 1.f : -1.f) * 25.f;
-		const FVector Ring = TargetLocation + Away.RotateAngleAxis(Side, FVector::UpVector) * (320.f + static_cast<float>(GetUniqueID() % 5) * 30.f);
-		if (Dist < 260.f || FVector::Dist2D(MyLocation, Ring) > 120.f)
+		// Not its turn: it walks up to about 4 m and stands there watching. No circling, no backing off: whoever is
+		// nearer simply waits where it is, and steps in when a slot gets free.
+		const float Hold = 340.f + static_cast<float>(GetUniqueID() % 5) * 35.f;
+		if (Dist > Hold + 60.f)
 		{
-			if (const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld()))
-			{
-				FNavLocation Point;
-				if (Nav->ProjectPointToNavigation(Ring, Point, FVector(150.f, 150.f, 200.f)))
-				{
-					RequestMoveToLocation(Point.Location, 60.f);
-				}
-			}
+			RequestMoveToActor(Victim);
 		}
 		else
 		{
-			Me->FaceTowards(Victim); // waiting its turn, watching the player
+			if (GetMoveStatus() == EPathFollowingStatus::Moving)
+			{
+				StopMovement();
+				MoveGoalActor.Reset();
+			}
+			Me->FaceTowards(Victim);
 		}
 		return;
 	}
@@ -470,9 +521,13 @@ void ALEZombieAIController::ThinkChase(ALEZombieCharacter* Me, AActor* Victim, d
 		if (Now - UnreachableSince > UnreachableGiveUpTime)
 		{
 			ReleaseSlot();
+			IgnoredPlayer = Victim;
+			IgnoreUntil = Now + UnreachableIgnoreTime;
+			Target.Reset();
+			LastKnownLocation = MyLocation;
 			SetState(ELEZombieState::Search);
 			Me->SetChasing(false);
-			MoveToRandomPoint(MyLocation, 500.f);
+			MoveToRandomPoint(MyLocation, 900.f);
 		}
 	}
 	else
@@ -499,6 +554,22 @@ void ALEZombieAIController::NotifyStaggered(float Duration)
 		}
 	}
 	GetWorldTimerManager().SetTimer(StaggerTimer, this, &ALEZombieAIController::EndStagger, Duration, false);
+}
+
+void ALEZombieAIController::NotifyStunned(float Duration)
+{
+	ReleaseSlot();
+	StopMovement();
+	MoveGoalActor.Reset();
+	MoveGoalLocation = FVector(FLT_MAX);
+	Target.Reset();
+	DazedUntil = GetWorld()->GetTimeSeconds() + Duration + 6.0;
+	if (Zombie.IsValid())
+	{
+		LastKnownLocation = Zombie->GetActorLocation();
+		Zombie->SetChasing(false);
+	}
+	SetState(ELEZombieState::Search);
 }
 
 void ALEZombieAIController::EndStagger()
@@ -729,6 +800,21 @@ void ALEZombieAIController::Think()
 	if (Me->IsStaggered() || Me->IsKnockedDown())
 	{
 		return; // the reaction plays out; the state machine continues afterwards where it was
+	}
+	if (State != ELEZombieState::Chase && State != ELEZombieState::Attack && CurrentLOD <= ELEZombieLOD::Mid && Perception)
+	{
+		// Perception only reports changes. A player who was in view all along (this zombie was dazed, or enough others were
+		// after them) has to be looked at again.
+		TArray<AActor*> Seen;
+		Perception->GetCurrentlyPerceivedActors(UAISense_Sight::StaticClass(), Seen);
+		for (AActor* Actor : Seen)
+		{
+			if (IsValidTarget(Actor) && MayChase(Actor))
+			{
+				StartChase(Actor, true);
+				return;
+			}
+		}
 	}
 
 	switch (State)

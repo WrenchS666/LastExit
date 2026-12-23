@@ -2,14 +2,15 @@
 LAST EXIT - Grayhollow test (Unreal Editor Python):  py "<ProjectDir>/Tools/run_grayhollow_test.py"
 
 PIE listen server + 1 client on L_Grayhollow. The client is driven with the input test driver through the whole way up the
-hospital (stairs, scaffold ladders, shaft ladder, beams, crates, roof ladder), a sample of the city's ladders, three
+hospital (stairs, scaffold stairs, shaft ladder, beams, crates, roof ladder), up the clock tower, the church turret, a fire escape, a
+house to its roof and the galleries, three
 generators with the interact key, the gates and the extraction phase; nav mesh paths from every spawn to the gates and
 generators; frame times with rendering on. Results: Saved/LE_GrayhollowTest.txt.
 """
 import json
 import math
 import os
-import random
+import time
 
 import unreal
 
@@ -58,10 +59,7 @@ def hospital(r):
         run_case(r, "stairs %s upper" % name, (x + 180, y + 360, f * H + H / 2, -90), (f + 1) * H, 1.9)
     x, y = h(150, 1200)
     run_case(r, "door to the scaffold", (x, y, 2 * H, 180), 2 * H, 1.0, inside=lambda a, b: a < -1200)
-    x, y = h(-105, 1170)
-    run_case(r, "scaffold ladder F2-F3", (x, y, 2 * H, -90), 3 * H, 4.5)
-    x, y = h(-105, 1400)
-    run_case(r, "scaffold ladder F3-F4", (x, y, 3 * H, 90), 4 * H, 4.5)
+    walk(r, "scaffold stairs F2-F4", [(*h(*p[:2]), p[2]) for p in ((-55, 1200, 2 * H), (-55, 880, 2 * H), (-145, 880, 2 * H), (-145, 1420, 3 * H), (-55, 1430, 3 * H), (-55, 880, 3 * H), (-145, 880, 3 * H), (-145, 1420, 4 * H), (-105, 1650, 4 * H))], 14)
     x, y = h(-105, 1650)
     run_case(r, "scaffold into F4", (x, y, 4 * H, 0), 4 * H, 1.0, inside=lambda a, b: a > -1190)
     x, y = h(1200, 900)
@@ -77,13 +75,74 @@ def hospital(r):
     run_case(r, "roof ladder", (x, y, 8 * H, 90), 9 * H, 5.0)
 
 
-def ladders(r):
-    r.add(0.2, lambda: note("CITY LADDERS"))
-    pick = [l for l in D["ladders"] if math.hypot(l[0] - D["stations"][0]["x"], l[1] - D["stations"][0]["y"]) < 700]
-    pick += random.Random(3).sample([l for l in D["ladders"] if abs(l[0]) > 3000 or abs(l[1]) > 3000], 14)
-    for i, (x, y, z, yaw, height) in enumerate(pick):
-        a = math.radians(yaw)
-        run_case(r, "ladder %d (%.0f cm) at %.0f %.0f" % (i, height, x, y), (x - 75 * math.cos(a), y - 75 * math.sin(a), z, yaw), z + height, 2.0 + height / 130.0)
+def walk(r, label, pts, secs):
+    """Runs from point to point (x, y, feet z), looking where it goes; ok when the last one is reached in time."""
+    st = {}
+
+    def go():
+        cmd("le.Test.AutoRun 0")
+        x, y, z = pts[0]
+        put(x, y, z, math.degrees(math.atan2(pts[1][1] - y, pts[1][0] - x)))
+        st.update(i=1, t=None)
+    r.add(0.3, go)
+    r.add(0.7, lambda: (cmd("le.Test.AutoRun 1"), st.update(t0=time.time())))
+
+    def tick():
+        if st["i"] >= len(pts):
+            return
+        p = STATE["client_local"].get_actor_location(); q = pts[st["i"]]
+        if math.hypot(p.x - q[0], p.y - q[1]) < 48 and abs(p.z - HH - q[2]) < 60:
+            st["i"] += 1
+            if st["i"] >= len(pts):
+                st["t"] = time.time() - st["t0"]; cmd("le.Test.AutoRun 0")
+                return
+            q = pts[st["i"]]
+        cmd("le.Test.Face %.1f 0" % math.degrees(math.atan2(q[1] - p.y, q[0] - p.x)))
+    for _ in range(int(secs / 0.05)):
+        r.add(0.05, tick)
+
+    def check():
+        cmd("le.Test.AutoRun 0")
+        p = STATE["client_local"].get_actor_location(); ok = st["i"] >= len(pts)
+        RES.append((label, ok))
+        note("%s %s: %s at %.0f %.0f feet %.0f" % ("ok  " if ok else "FAIL", label, "%.1f s" % st["t"] if ok else "stuck before point %d of %d %s" % (st["i"], len(pts) - 1, tuple(round(v) for v in pts[min(st["i"], len(pts) - 1)])), p.x, p.y, p.z - HH))
+    r.add(0.1, check)
+
+
+def frame(mesh, k=0):
+    """Building frame -> world, of the k-th item with that mesh."""
+    it = [i for i in D["items"] if i["mesh"].startswith("SM_FC_" + mesh)][k]; a = math.radians(it["yaw"]); c, s = math.cos(a), math.sin(a)
+    return it, lambda x, y, z=0.0: (it["x"] + x * c - y * s, it["y"] + x * s + y * c, it["z"] + z)
+
+
+def stairs(r):
+    """Every way up in the town is walked from the street to the top."""
+    r.add(0.2, lambda: note("WAYS UP"))
+    _, f = frame("ClockTower")
+    corner = [(85, 615), (615, 615), (615, 85), (85, 85)]
+    walk(r, "clock tower, door to the bells", [f(350, -120), f(350, 70), f(85, 85)] + [f(*corner[k % 4], (k + 1) * 215.0) for k in range(8)], 34)
+    _, f = frame("Church")
+    n = round(1560 / 17.6); per = n / (round(n / 18 - .95) + .95); cx, cy = -190.0, 242.0
+    end = 90 + math.degrees(math.asin(56 / 172.0)) * .2; first = end - n * 360 / per
+    ring = [f(cx + 100 * math.cos(math.radians(first + (i + .5) * 360 / per)), cy + 100 * math.sin(math.radians(first + (i + .5) * 360 / per)), (i + 1) * 1560.0 / n) for i in range(0, n, 2)]
+    walk(r, "church, newel stair to the belfry", [f(-190, 600), f(-190, 400), f(-190, 340)] + ring + [f(cx, cy + 95, 1560), f(-190, 480, 1560)], 34)
+    _, f = frame("Factory")
+    walk(r, "sawmill gallery, middle stair", [f(1620, 780), f(1620, 930), f(1620, 1640, 420)], 6); walk(r, "sawmill gallery, left stair", [f(89, 1040), f(89, 1150), f(89, 1640, 420)], 5)
+    _, f = frame("MarketHall")
+    walk(r, "market gallery", [f(1200, 352), f(1290, 352), f(1895, 352, 345), f(1895, 200, 345)], 7)
+    for k in range(3):
+        it, f = frame("FireEscape", k); L = int(it["mesh"][-1]); pts = [f(-300, -131)]
+        for l in range(L):
+            pts += [f(-240, -131, l * H), f(258, -131, (l + 1) * H), f(258, -50, (l + 1) * H)] + ([f(-262, -50, (l + 1) * H), f(-265, -131, (l + 1) * H)] if l < L - 1 else [])
+        walk(r, "fire escape %d (%d floors)" % (k + 1, L), pts + [f(66, -45, L * H + 90), f(66, 220, L * H)], 9 * L)
+    import re
+    hs = sorted({i["mesh"] for i in D["items"] if "_House" in i["mesh"]}); KW = {"9": 900, "10": 1000, "11": 1100, "12": 1200}
+    for mesh in hs:
+        w, L = re.match(r"SM_FC_House(12|11|10|9)[LRC]?(\d)", mesh).groups(); w, L = KW[w], int(L)
+        it, f = frame(mesh[6:]); x0 = w - 280; pts = [f(x0 + 60, 200)]
+        for l in range(L):
+            pts += [f(x0 + 60, 280, l * H), f(x0 + 60, 640, l * H + 170), f(x0 + 180, 640, l * H + 170), f(x0 + 180, 230, (l + 1) * H)] + ([f(x0 + 60, 230, (l + 1) * H)] if l < L - 1 else [])
+        walk(r, "%s to the roof" % mesh[6:], pts + [f(x0 + 183, 90, L * H)], 8 * L)
 
 
 def generators(r):
@@ -251,7 +310,7 @@ def main():
     r.add(8.0, start_pie)
     r.add(40.0, gym_setup)
     r.add(1.0, lambda: note("start"))
-    only = globals().get("ONLY") or ("spawns", "nav", "hospital", "ladders", "generators", "weather", "perf", "sounds", "extraction")
+    only = globals().get("ONLY") or ("spawns", "nav", "hospital", "stairs", "generators", "weather", "perf", "sounds", "extraction")
     for n in only:
         globals()[n](r)
     r.add(0.5, end_summary)

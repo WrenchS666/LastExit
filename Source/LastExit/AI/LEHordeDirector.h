@@ -32,24 +32,31 @@ public:
 	ALEHordeDirector();
 
 	// ---------- Budget ----------
-	/** Zombies that may exist as actors at once (zones + ambient + horde). */
+	/** Upper limit of zombies that exist as actors at once (zones + ambient + horde); see BaseActive. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde")
 	int32 MaxActive = 32;
 
-	/** MaxActive is multiplied by this while an extraction is in progress (32 -> 48). */
+	/** The budget grows with the living players (AI teammates count): BaseActive + ActivePerPlayer each, up to MaxActive. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde")
-	float ExtractionPressure = 1.5f;
+	int32 BaseActive = 6;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde")
+	int32 ActivePerPlayer = 4;
+
+	/** MaxActive is multiplied by this while an extraction is in progress (x 1.25). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde")
+	float ExtractionPressure = 1.25f;
 
 	/** Actors created per update at most (spawning is spread over frames). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde")
-	int32 SpawnsPerUpdate = 3;
+	int32 SpawnsPerUpdate = 2;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde")
 	float UpdateInterval = 0.5f;
 
 	/** Share of fast runners (zones may override). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde", meta = (ClampMin = "0", ClampMax = "1"))
-	float RunnerChance = 0.25f;
+	float RunnerChance = 0.15f;
 
 	/** Seconds after the match starts before the first zombie spawns. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde")
@@ -61,23 +68,30 @@ public:
 
 	/** Zones closer than this to a living player are populated. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Zones")
-	float ActivationDistance = 9000.f;
+	float ActivationDistance = 7500.f;
 
 	/** Zone zombies further than this from every player go back into their zone's head count (if unseen, not fighting). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Zones")
-	float DeactivationDistance = 11500.f;
+	float DeactivationDistance = 9500.f;
 
 	/** No zombie is created closer than this to a living player. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Zones")
-	float MinSpawnDistance = 2500.f;
+	float MinSpawnDistance = 3000.f;
 
 	/** No zombie is created within this radius of a team spawn point (players must not start in a fight). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Zones")
-	float TeamSpawnSafeRadius = 3000.f;
+	float TeamSpawnSafeRadius = 4500.f;
 
 	/** Multiplies every zone's InitialPopulation (and MaxZombies). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Zones")
-	float PopulationScale = 1.f;
+	float PopulationScale = 0.55f;
+
+	/** Killed zombies come back this much later, and this share as often, as the zone says. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Zones")
+	float RespawnDelayScale = 2.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Zones")
+	float RespawnCountScale = 0.5f;
 
 	/** Per-area density on top of PopulationScale (missing areas = 1). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Zones")
@@ -85,16 +99,16 @@ public:
 
 	// ---------- Ambient / extraction ----------
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Ambient")
-	int32 AmbientMax = 4;
+	int32 AmbientMax = 2;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Ambient")
-	float SpawnRadiusMin = 2500.f;
+	float SpawnRadiusMin = 3500.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Ambient")
-	float SpawnRadiusMax = 5000.f;
+	float SpawnRadiusMax = 6000.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Ambient")
-	int32 ExtractionHordeMax = 16;
+	int32 ExtractionHordeMax = 8;
 
 	// ---------- LOD ----------
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|LOD")
@@ -197,6 +211,7 @@ protected:
 	FTimerHandle UpdateTimer;
 
 	// Counters
+	int32 LivingPlayers = 1;
 	int32 StatSpawnedZone = 0;
 	int32 StatSpawnedAmbient = 0;
 	int32 StatSpawnedHorde = 0;

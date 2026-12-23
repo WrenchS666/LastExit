@@ -428,12 +428,13 @@ SURFACES = {
     "Wall": ("Plaster", 3.0, (1, 1, 1), 0.6, 0, 0, "Tint0"), "Siding": ("Siding", 2.2, (0.95, 0.95, 0.95), 0.55, 0, 0, ""), "Panel": ("Concrete", 3.4, (0.78, 0.79, 0.76), 0.6, 0, 0, ""),
     "Brick": ("Brick", 2.0, (0.9, 0.9, 0.9), 0.55, 0, 0, ""), "Stone": ("Stone", 2.0, (0.9, 0.9, 0.9), 0.6, 0.3, 0, ""), "Concrete": ("Concrete", 3.0, (0.8, 0.8, 0.8), 0.6, 0.8, 0, ""),
     "Trim": ("Concrete", 1.6, (0.62, 0.60, 0.55), 0.6, 0, 0, ""), "RoofTile": ("RoofSlate", 2.0, (0.52, 0.53, 0.55), 0.6, 0, 0, ""),
-    "Metal": ("PaintedMetal", 2.0, (0.8, 0.8, 0.8), 0.8, 0.2, 0.0, ""), "Rust": ("Rust", 1.5, (0.52, 0.60, 0.66), 0.65, 0.2, 0.35, ""), "Wood": ("Wood", 1.8, (0.9, 0.9, 0.9), 0.55, 0, 0, ""),
-    "Paint": ("PaintedMetal", 2.4, (1.1, 1.1, 1.05), 0.8, 0, 0, ""), "FloorTile": ("FloorTile", 2.0, (0.75, 0.75, 0.75), 0.7, 0.6, 0, ""), "FloorWood": ("FloorWood", 2.2, (0.8, 0.8, 0.8), 0.6, 0.2, 0, ""),
+    "Metal": ("MachinePaint", 1.6, (0.19, 0.21, 0.22), 0.8, 0.2, 0.0, ""), "Rust": ("Rust", 1.5, (0.52, 0.60, 0.66), 0.65, 0.2, 0.35, ""), "Wood": ("Wood", 1.8, (0.9, 0.9, 0.9), 0.55, 0, 0, ""),
+    "Paint": ("MachinePaint", 2.0, (0.62, 0.61, 0.55), 0.8, 0, 0, ""), "FloorTile": ("FloorTile", 2.0, (0.75, 0.75, 0.75), 0.7, 0.6, 0, ""), "FloorWood": ("FloorWood", 2.2, (0.8, 0.8, 0.8), 0.6, 0.2, 0, ""),
     "InteriorWall": ("InteriorWall", 3.0, (0.85, 0.85, 0.85), 0.7, 0, 0, ""), "Pavement": ("Pavement", 2.6, (0.8, 0.8, 0.8), 0.6, 0.6, 0, ""), "Cobble": ("Cobble", 2.0, (0.85, 0.85, 0.85), 0.55, 0.8, 0, ""),
     "Asphalt": ("Asphalt", 4.0, (0.9, 0.9, 0.9), 0.55, 1.0, 0, ""),
+    "Machine": ("MachinePaint", 1.1, (0.17, 0.23, 0.15), 0.8, 0, 0.0, ""), "Copper": ("Rust", 1.2, (0.42, 0.62, 0.50), 0.7, 0, 0.6, ""), "LogBark": ("Bark", 1.4, (0.9, 0.85, 0.8), 0.6, 0, 0, ""),
 }
-NO_MOSS = ("FloorTile", "FloorWood", "InteriorWall", "Paint")
+NO_MOSS = ("FloorTile", "FloorWood", "InteriorWall", "Paint", "Machine", "Copper")
 WALLS = [(0.92, 0.88, 0.80), (0.78, 0.72, 0.62), (0.80, 0.82, 0.80), (0.66, 0.72, 0.72), (0.88, 0.80, 0.68), (0.72, 0.76, 0.66), (0.82, 0.70, 0.62), (0.70, 0.71, 0.75)]
 
 
@@ -577,6 +578,7 @@ def do_materials():
             MEL.set_material_instance_scalar_parameter_value(mi, p, float(v))
         if not master:
             MEL.set_material_instance_vector_parameter_value(mi, "Tint", unreal.LinearColor(tint[0], tint[1], tint[2], 1))
+        MEL.update_material_instance(mi)        # without it a new texture shows only after the next start of the editor
         EAL.save_loaded_asset(mi)
 
     yield
@@ -596,6 +598,7 @@ def do_materials():
             m.out(m.mul(t, m.scalar("Power", glow)), P.MP_EMISSIVE_COLOR)
         m.done()
     simple("M_FC_Dark", (0.012, 0.012, 0.012), 0.7)
+    simple("M_FC_Dial", (0.62, 0.59, 0.48), 0.35, ((1.0, 0.86, 0.62), 0.03))
     simple("M_FC_Fabric", (0.16, 0.045, 0.035), 0.55, two_sided=True)
     simple("M_FC_Lamp", (0.2, 0.2, 0.2), 0.3, ((1.0, 0.60, 0.27), 40.0))
 
@@ -624,7 +627,7 @@ def do_materials():
 
 
 def slot_material(slot):
-    slot = slot.split(".")[0]
+    slot = slot.split(".")[0].replace("SignLit", "Sign")
     if slot.startswith("P_"):
         return load("Materials/MI_FC_" + slot) if EAL.does_asset_exist(DST + "/Materials/MI_FC_" + slot) else load("Materials/MI_FC_Rust")
     if slot in SURFACES:
@@ -690,7 +693,9 @@ def place_items(D):
         c.set_default_custom_primitive_data_vector4(0, unreal.Vector4(*(WALLS[t] + (1.0,))))
         o, e = a.get_actor_bounds(False)
         size = max(e.x, e.y, e.z)
-        if size < 90:
+        if it.get("cull"):
+            put(c, ld_max_draw_distance=float(it["cull"]))
+        elif size < 90:
             put(c, ld_max_draw_distance=6000.0)
         elif size < 220:
             put(c, ld_max_draw_distance=11000.0)
@@ -759,9 +764,13 @@ def place_play(D):
         put(a, end_offset=V(0, 0, g["up"]), travel_time=7.0, start_at_end=False)
         gates.append(a)
     for s in D["stations"]:
-        a = spawn(unreal.LEPowerStation, "Generator_" + s["name"], "ForestCity/Exit", V(s["x"], s["y"], s["z"] + 55), R(s["yaw"]))
+        a = spawn(unreal.LEPowerStation, "Generator_" + s["name"], "ForestCity/Exit", V(s["x"], s["y"], s["z"] + s["h"]), R(s["yaw"]))
         put(a, gates=gates, engine_sound=load("Sounds/S_Generator"))
         a.get_editor_property("post").set_material(0, rust)
+        a.get_editor_property("post").set_relative_scale3d(V(0.05, 0.16, 0.16))        # the button box on the panel of the machine
+        a.get_editor_property("knob").set_world_scale3d(V(0.05, 0.06, 0.06))
+        a.get_editor_property("knob").set_relative_location(V(70, 0, 0), False, False)
+        comp(a, unreal.PointLightComponent).set_relative_location(V(900, 0, 300), False, False)   # in front of the panel, not on it
     e = D["extraction"]
     a = spawn(unreal.LEExtractionZone, "Extraction_HospitalRoof", "ForestCity/Exit", V(e["x"], e["y"], e["z"]))
     for c in a.get_components_by_class(unreal.StaticMeshComponent):

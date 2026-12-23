@@ -12,7 +12,7 @@ import random
 FLOOR_H = 340.0
 T = 30.0
 SLOTS = ["Wall", "Siding", "Panel", "Brick", "Stone", "Concrete", "Trim", "RoofTile", "Metal", "Rust", "Wood", "Paint", "Glass", "GlassLit",
-         "FloorTile", "FloorWood", "InteriorWall", "Sign", "SignLit", "Fabric", "Dark", "Lamp", "Pavement", "Cobble", "Asphalt"]
+         "FloorTile", "FloorWood", "InteriorWall", "Sign", "SignLit", "Fabric", "Dark", "Lamp", "Pavement", "Cobble", "Asphalt", "Machine", "Copper", "LogBark", "Dial"]
 
 
 class Mesh:
@@ -442,7 +442,7 @@ def flat_roof(m, w, d, z, rnd, parapet=90, hatch=None, gaps=(), slot="Wall", dre
             cur = b
     if not dress:
         return
-    keep = [(hatch[0] - 80, hatch[1] - 120, hatch[2] + 80, hatch[3] + 160)] if hatch else []
+    keep = [(hatch[0] - 140, hatch[1] - 340, hatch[2] + 80, hatch[3] + 60)] if hatch else []
 
     def spot(hx, hy):
         for _ in range(20):
@@ -601,9 +601,19 @@ def stair_origin(w):
     return (w - T - 250.0, 300.0)
 
 
-def roof_hatch(w):
-    x0, y0 = stair_origin(w)
-    return (x0, y0 + 420.0, x0 + 120.0, y0 + 520.0)
+def penthouse(m, w, d, z, slot, rnd):
+    """The stair comes out on the roof in its own little house with a steel door that stands open."""
+    x0, y0 = stair_origin(w); a, b, c, e = x0 - 26, y0 - 150, x0 + 254, y0 + 426; h = 246
+    door = (x0 + 128, x0 + 238)
+    m.box(a, b, z, door[0], b + 14, z + h, slot); m.box(door[1], b, z, c, b + 14, z + h, slot); m.box(door[0], b, z + 218, door[1], b + 14, z + h, slot)
+    m.box(a, b + 14, z, a + 14, e, z + h, slot); m.box(c - 14, b + 14, z, c, e, z + h, slot); m.box(a + 14, e - 14, z, c - 14, e, z + h, slot)
+    m.box(a - 16, b - 22, z + h, c + 16, e + 16, z + h + 14, "Concrete"); m.box(a - 20, b - 26, z + h + 14, c + 20, e + 20, z + h + 19, "Metal", False)
+    for x in door: m.box(x - 5, b - 4, z, x + 5, b + 16, z + 222, "Metal", False)
+    m.box(door[0] - 5, b - 4, z + 216, door[1] + 5, b + 16, z + 224, "Metal", False)
+    m.box(door[1] - 2, b - 106, z + 3, door[1] + 3, b - 2, z + 214, "Rust"); m.box(door[1] - 6, b - 96, z + 98, door[1] - 2, b - 78, z + 102, "Metal", False)
+    m.box(x0, y0 - 5, z, x0 + 118, y0, z + 100, "InteriorWall")            # breast wall above the lower flight
+    m.box(door[0] + 20, b - 6, z + 232, door[1] - 20, b, z + 244, "Metal", False)
+    m.cyl(a + 60, y0 + 330, z + h + 18, z + h + 66, 13, "Metal", 12, False); m.cyl(a + 60, y0 + 330, z + h + 66, z + h + 78, 22, "Metal", 12, False, 6)
 
 
 def stairwell(w):
@@ -667,7 +677,7 @@ def furnish(m, x0, y0, x1, y1, z, rnd, keep):
 
 
 def house(spec):
-    """Enterable house with the measured interior: hallway, stairs on the right, side rooms, roof hatch with a ladder."""
+    """Enterable house with the measured interior: hallway, stairs on the right, side rooms; the stairs go on up to a stair house on the roof."""
     rnd = random.Random(spec["seed"])
     m = Mesh()
     w, d, F = spec["w"], spec["d"], spec["floors"]
@@ -702,7 +712,7 @@ def house(spec):
     sw = stairwell(w)
     for f in range(1, F):
         slab_holes(m, T, T, w - T, d - T, f * FLOOR_H - 25, f * FLOOR_H, [sw], "FloorWood" if f % 2 else "FloorTile")
-    for f in range(F - 1):
+    for f in range(F):
         stairs(m, w, f)
     sx = stair_origin(w)[0]
     py = d * 0.5
@@ -717,5 +727,6 @@ def house(spec):
         keep = [(w * 0.5 - 100, 0, w * 0.5 + 100, d), (w * 0.25 - 80, py - 130, w * 0.25 + 80, py + 130), (sx - 130, 0, w, d)]
         furnish(m, T + 40, T + 120, w * 0.5 - 100, py - 40, z0, rnd, list(keep))
         furnish(m, T + 40, py + 40, w * 0.5 - 100, d - T - 120, z0, rnd, list(keep))
-    flat_roof(m, w, d, H, rnd, 100, hatch=roof_hatch(w), gaps=spec.get("gaps", ()), slot=st["slot"])
+    flat_roof(m, w, d, H, rnd, 100, hatch=sw, gaps=spec.get("gaps", ()), slot=st["slot"])
+    penthouse(m, w, d, H, st["slot"], rnd)
     return m

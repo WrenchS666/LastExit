@@ -9,6 +9,8 @@ import random
 
 from kit import (FLOOR_H, STYLES, T, Mesh, Side, ac_unit, awning, cables, columns, cornice, flat_roof, roller, sign, slab_holes, stairs, upper_floor, wall_run, window)
 
+from landmarks import board_stack, crane, fire_escape, flight, lathe, log_pile, rail, rod, set_down, stair_turret, switchboard, wheel  # noqa: F401
+
 
 def stair_block(m, x0, y0, z, flip=False, slot="Concrete"):
     """One floor (340) of two flights in a 240 x 400 footprint; starts at the low-y end."""
@@ -43,7 +45,7 @@ def rubble(m, x0, y0, x1, y1, z, h, rnd, n=26, slot="Concrete"):
 def exit_building():
     """
     Abandoned hospital, 24 x 24 m, 9 floors, helipad on the roof. No stair goes all the way up:
-      F0-F2 stairs (SE) | out of the west wall onto the scaffold, two ladders to F4 | jump into the lift shaft, ladder F4-F6
+      F0-F2 stairs (SE) | out of the west wall onto the scaffold, two steel flights to F4 | jump into the lift shaft, ladder F4-F6
       F6 beams over the collapsed floor (falling = F5, stairs back up in the SW) | stairs (NE) F6-F7
       F7 crates through a hole in the ceiling to F8 | south platform, ladder to the roof.
     """
@@ -160,7 +162,7 @@ def exit_building():
             m.cyl(x, y, 0, 4 * H + 210, 3, "Metal", 6)
     for lv in (2, 3, 4):
         z = lv * H
-        slab_holes(m, -200, 830, 0, 1770, z - 8, z, {2: [], 3: [(-170, 1042, -40, 1160)], 4: [(-170, 1440, -40, 1558)]}[lv], "Wood")
+        slab_holes(m, -200, 830, 0, 1770, z - 8, z, {2: [], 3: [(-190, 930, -100, 1364)], 4: [(-190, 930, -100, 1364)]}[lv], "Wood")
         for dz in (50, 100):
             m.tube([(-195, 830, z + dz), (-195, 1770, z + dz)], 2.4, "Metal", 5)
         m.box(-198, 830, z, -192, 1770, z + 100, "Metal", True, False)
@@ -169,7 +171,9 @@ def exit_building():
             m.tube([(-195, y + 3, z + 100), (-5, y + 3, z + 100)], 2.4, "Metal", 5)
     for i, y in enumerate((950, 1200, 1450)):
         m.tube([(-190, y, i * 200), (-190, y + 250, 340 + i * 200)], 2.2, "Metal", 5)
-    anchors["ladders"] += [(-105, 1040, 2 * H, -90, H), (-105, 1560, 3 * H, 90, H)]
+    for lv in (2, 3):
+        flight(m, (-188, 932, lv * H), (0, 1, 0), (86, 0, 0), 19, 17, 22.7, "Rust", -1, "Rust"); rail(m, (-101, 932, lv * H + 17), (-101, 1364, lv * H + H), 92, "Metal")
+        rail(m, (-101, 932, (lv + 1) * H), (-101, 1364, (lv + 1) * H), 100, "Metal") if lv == 3 else None
     # F8 south platform and roof ladder
     m.box(600, -170, 8 * H - 12, 1000, 0, 8 * H, "Rust")
     for (x0, y0, x1, y1) in ((600, -170, 1000, -165), (600, -170, 605, 0), (995, -170, 1000, 0)):
@@ -200,76 +204,12 @@ def exit_building():
     return m, anchors
 
 
-def generator(m, x, y, z, yaw=0):
-    g = Mesh()
-    g.box(-110, -45, 0, 110, 45, 14, "Rust")
-    g.box(-105, -40, 14, 60, 40, 118, "Metal")
-    for i in range(9):
-        g.box(-96 + i * 15, -41.5, 40, -88 + i * 15, -40, 100, "Dark", False)
-        g.box(-96 + i * 15, 40, 40, -88 + i * 15, 41.5, 100, "Dark", False)
-    g.box(62, -34, 14, 108, 34, 96, "Rust")
-    g.box(108, -20, 40, 112, 20, 86, "Paint", False)
-    g.cyl(-70, 0, 118, 190, 7, "Rust", 8)
-    g.tube([(60, -30, 60), (90, -60, 20), (160, -90, 3), (260, -70, 3)], 3, "Dark")
-    m.merge(g, x, y, z, yaw)
-
-
-def clock_tower():
-    """N: 20 m stone clock tower; ladders between timber decks; the generator sits under the bells."""
-    rnd = random.Random(5)
-    m = Mesh()
-    W, top = 700.0, 1720.0
-    a = {"ladders": [], "generator": (350, 480, top, 0)}
-    for s in "fblr":
-        S = Side(m, s, W, W)
-        ops = [(350, 120, 0, 240)] if s in "fb" else []
-        wall_run(S, 0, 430, ops, "Stone", True, True)
-        S.box(-20, 0, 0, W + 20, 20, 70, "Stone", False) if not ops else (S.box(-20, 0, 0, 285, 20, 70, "Stone", False), S.box(415, 0, 0, W + 20, 20, 70, "Stone", False))
-        for i in range(1, 4):
-            wall_run(S, i * 430, (i + 1) * 430, [(350, 80, i * 430 + 150, i * 430 + 330)], "Stone", True, True)
-            S.box(-6, 0, i * 430 - 22, W + 6, 14, i * 430, "Trim", False)
-            S.box(310, -20, i * 430 + 150, 390, -18, i * 430 + 330, "Dark", False) if i == 2 else None
-        # clock face under the belfry
-        c, r, n = 1590, 100, 28
-        S.quad([(350 + r * math.cos(k * 2 * math.pi / n), 6, c - 60 + r * math.sin(k * 2 * math.pi / n)) for k in range(n)], "Glass")
-        for k in range(12):
-            t = k * math.pi / 6
-            S.quad([(350 + q * math.cos(t) + e * math.sin(t), 7, c - 60 + q * math.sin(t) - e * math.cos(t)) for q, e in ((76, -3), (94, -3), (94, 3), (76, 3))], "Dark")
-        for t, l in ((1.1, 78), (2.7, 54)):
-            S.quad([(350 + q * math.cos(t) + e * math.sin(t), 8, c - 60 + q * math.sin(t) - e * math.cos(t)) for q, e in ((-12, -4), (l, -2), (l, 2), (-12, 4))], "Dark")
-        S.box(-30, 0, top - 24, W + 30, 34, top, "Trim", True)
-        # belfry: corner piers, parapet, arches
-        for u in (0, W - 110):
-            S.box(u, -110, top, u + 110, 0, top + 330, "Stone")
-        S.box(110, -22, top, W - 110, 0, top + 90, "Stone")
-        S.box(-14, 0, top + 330, W + 14, 24, top + 356, "Trim", False)
-    m.box(0, 0, top + 330, W, W, top + 356, "Stone")
-    apex = (W / 2, W / 2, top + 760)
-    c = [(-30, -30, top + 356), (W + 30, -30, top + 356), (W + 30, W + 30, top + 356), (-30, W + 30, top + 356)]
-    for i in range(4):
-        m.poly([c[i], c[(i + 1) % 4], apex], "Metal", None, True)
-    m.cyl(W / 2, W / 2, top + 750, top + 860, 4, "Rust", 6)
-    m.box(T, T, -8, W - T, W - T, 1, "Cobble")
-    levels = [430, 860, 1290, top]
-    for i, z in enumerate(levels):
-        # hatch for the ladder that arrives here
-        x = 60 if i % 2 == 0 else W - 60 - 130
-        slab_holes(m, T, T, W - T, W - T, z - 22, z, [(x, 90, x + 130, 230)], "Wood")
-        z0 = levels[i - 1] if i else 0
-        a["ladders"].append((x + 65, 228, z0, 90, z - z0))
-        for k in range(3):
-            m.box(150 + k * 190, T, z - 44, 176 + k * 190, W - T, z - 22, "Wood", False)
-    m.cyl(W / 2, W / 2 - 60, top + 215, top + 300, 60, "Rust", 16, r2=30)
-    generator(m, *a["generator"])
-    return m, a
-
-
 def factory():
     """E: brick machine hall 30 x 20 m with a sawtooth roof, a gallery along the back and a chimney."""
     rnd = random.Random(9)
     m = Mesh()
     W, D, H = 3000.0, 2000.0, 860.0
-    a = {"ladders": [], "generator": (2500, 1790, 420, 180)}
+    a = {"ladders": [], "props": []}
     for s in "fblr":
         S = Side(m, s, W, D)
         cols = [200 + i * (S.len - 400) / (6 if s in "fb" else 4) for i in range(7 if s in "fb" else 5)]
@@ -307,35 +247,41 @@ def factory():
     for x in (750, 1500, 2250):
         for y in (660, 1340):
             m.box(x - 14, y - 14, 0, x + 14, y + 14, H + 10, "Rust")
-    # gallery at 420 along the back, stairs on the left end
-    m.box(400, 1560, 400, W - T, D - T, 420, "Rust")
-    for i in range(12):
-        m.box(400 - (12 - i) * 30, 1700, max(0, i * 35 - 5), 400 - (11 - i) * 30, 1850, (i + 1) * 35, "Rust")
+    # gallery at 420 along the back, a steep stair by the left wall
+    m.box(T, 1560, 400, W - T, D - T, 420, "Rust")
+    flight(m, (36, 1160, 0), (0, 1, 0), (106, 0, 0), 20, 21, 20, "Rust", 1, "Rust")
     for dz in (50, 100):
-        m.tube([(400, 1566, 420 + dz), (W - T, 1566, 420 + dz)], 2.5, "Metal")
-    m.box(620, 1560, 420, W - T, 1566, 520, "Metal", True, False)
-    for x in range(400, int(W), 200):
+        [m.tube([(p, 1566, 420 + dz), (q, 1566, 420 + dz)], 2.5, "Metal") for p, q in ((145, 1560), (1680, W - T))]
+    m.box(145, 1560, 420, 1560, 1566, 520, "Metal", True, False); m.box(1680, 1560, 420, W - T, 1566, 520, "Metal", True, False)
+    for x in (145, *range(400, 1600, 200), 1680, *range(1800, int(W), 200)):
         m.box(x, 1560, 420, x + 4, 1566, 520, "Metal", False)
-    for (x, y, sx, sy, h) in ((520, 420, 300, 160, 150), (1100, 400, 260, 200, 210), (1700, 460, 340, 150, 120), (2300, 420, 260, 220, 190), (1000, 1000, 420, 150, 110), (1800, 980, 300, 170, 230)):
-        m.box(x - sx / 2, y - sy / 2, 0, x + sx / 2, y + sy / 2, h * 0.45, "Rust")
-        m.box(x - sx * 0.42, y - sy * 0.42, h * 0.45, x + sx * 0.42, y + sy * 0.42, h, "Metal")
-        m.cyl(x + sx * 0.2, y - sy * 0.44, h * 0.3, h * 0.75, 12, "Paint", 10)
-        m.tube([(x - sx * 0.3, y, h), (x - sx * 0.3, y, 520), (x - sx * 0.3, 1000, 620)], 9, "Rust", 7)
+    flight(m, (1564, 936, 0), (0, 1, 0), (112, 0, 0), 24, 17.5, 26, "Rust", 1, "Rust"); rail(m, (1564, 936, 17.5), (1564, 1560, 420), 92, "Metal")
+    crane(m, 1180, 660, 1340, 700, 200, W - 200)
+    # the sawmill: head saw line along the front, logs on the left, sawn boards, a bench
+    a["props"] += [("SawLine", 280, 390, 0, 0), ("CrateB", 2700, 420, 0, 12), ("Barrel", 2820, 360, 0, 0), ("Barrel", 2856, 420, 0, 40), ("HandTruck", 1330, 700, 0, 70), ("Jerrycan", 2660, 1700, 0, 30), ("Jerrycan", 2690, 1690, 0, 80), ("Table", 880, 1480, 0, 0),
+                   ("CeilingLamp", 1800, 1700, 398, 0), ("CeilingLamp", 2400, 1700, 398, 0)]
+    log_pile(m, 420, 1190)
+    for (x, y, n, k) in ((1000, 760, 6, 1), (1900, 700, 9, 2), (2330, 700, 5, 3), (1900, 860, 4, 4), (2330, 1080, 8, 5)): board_stack(m, x, y, 0, n, k)
+    m.poly([(x, y, 3) for x, y in ((1040, 480), (1420, 500), (1400, 640), (1060, 650))], "FloorWood")
+    # the power house: a big set on the ground, switchgear beside it, the exhaust goes out through the back wall
+    set_down(a, 2300, 1770, 0, 0)
+    m.tube([(2202, 1810, 250), (2202, 1810, 350), (2202, 1840, 368), (2202, 2030, 368), (2202, 2044, 390), (2202, 2044, 900)], 7.5, "Rust", 12)
+    switchboard(m, 2560, D - T, 0, 240, -1)
+    m.tube([(2140, 1740, 24), (2120, 1900, 4), (2500, 1940, 4), (2570, 1940, 30)], 3, "Dark", 6)
     m.cyl(W + 260, D - 350, 0, 2600, 150, "Brick", 20, True, 92)
     m.box(W + 60, D - 550, 0, W + 460, D - 150, 160, "Brick")
     for z in (900, 1700, 2560):
         r = 150 - 58 * z / 2600 + 5
         m.cyl(W + 260, D - 350, z, z + 22, r, "Rust", 20, r2=r - 1)
-    generator(m, *a["generator"])
     return m, a
 
 
 def church():
-    """S: brick church, 13 x 26 m, half its roof has fallen in; the generator was dragged to the altar. Tower with a ladder."""
+    """S: brick church, 13 x 26 m, half its roof has fallen in; a diesel set on a trailer was rolled into the nave. A stone newel stair climbs to the bells."""
     rnd = random.Random(15)
     m = Mesh()
     W, D, H, R = 2600.0, 1300.0, 620.0, 640.0
-    a = {"ladders": [], "generator": (2330, 650, 40, 90)}
+    a = {"ladders": [], "props": []}
     for s in "fblr":
         S = Side(m, s, W, D)
         ops = {"f": [(500, 130, 0, 240)] + [(c, 90, 190, 470) for c in (900, 1300, 1700, 2100)], "b": [(2200, 120, 0, 230)] + [(c, 90, 190, 470) for c in (500, 900, 1300, 1700)],
@@ -388,7 +334,7 @@ def church():
     for i in range(7):                                        # pews, some thrown over
         for y in (330, 970):
             x = 640 + i * 190
-            if rnd.random() < 0.25 or 1150 < x < 1500 and rnd.random() < 0.6:
+            if i == 6 or rnd.random() < 0.25 or 1150 < x < 1500 and rnd.random() < 0.6:
                 continue
             m.box(x - 22, y - 170, 40, x + 22, y + 170, 46, "Wood")
             m.box(x + 20, y - 170, 40, x + 25, y + 170, 92, "Wood")
@@ -404,16 +350,23 @@ def church():
     g = Mesh()
     for s in "fblr":
         S = Side(g, s, TW, TW)
-        ops = [(TW / 2, 190, 0, 290)] if s in "lr" else []
+        ops = [(TW / 2, 190, 0, 290)] if s in "lr" else [(TW / 2, 112, 0, 225)] if s == "f" else []
         wall_run(S, 0, 620, ops, "Brick", True, True)
-        wall_run(S, 620, TH, [(TW / 2, 60, 800, 960)], "Brick", True, True)
+        wall_run(S, 620, TH, [] if s == "f" else [(TW / 2, 60, 800, 960)], "Brick", True, True)
         for z in (620, 1120):
             S.box(-8, 0, z - 20, TW + 8, 14, z, "Trim", False)
         S.box(-16, 0, TH - 20, TW + 16, 22, TH, "Trim", True)
         for u in (0, TW - 70):
             S.box(u, -70, TH, u + 70, 0, TH + 260, "Brick")
-        S.box(70, -20, TH, TW - 70, 0, TH + 85, "Brick")
-    slab_holes(g, T, T, TW - T, TW - T, TH - 22, TH, [(50, 60, 180, 200)], "Wood")
+        for (u0, u1) in ((70, TW / 2 - 56), (TW / 2 + 56, TW - 70)) if s == "f" else ((70, TW - 70),): S.box(u0, -20, TH, u1, 0, TH + 85, "Brick"); S.box(u0, -26, TH + 85, u1, 5, TH + 94, "Trim", False)
+    g.box(T, T, TH - 22, TW - T, TW - T, TH, "Wood")
+    for k in range(3): g.box(90 + k * 125, T, TH - 46, 112 + k * 125, TW - T, TH - 22, "Wood", False)
+    lathe(g, 230, 262, [(52, TH + 92), (50, TH + 96), (42, TH + 110), (35, TH + 134), (31, TH + 160), (24, TH + 172), (0, TH + 178)], "Copper", 26); lathe(g, 230, 262, [(0, TH + 164), (28, TH + 158), (38, TH + 112), (48, TH + 93), (52, TH + 92)], "Dark", 26)
+    g.box(130, 248, TH + 178, 330, 276, TH + 206, "Wood"); wheel(g, (340, 262, TH + 190), "x", 60, 3, "Wood", 8, .1); g.box(180, 212, TH + 92, 280, 312, TH + 178, "Rust", True, False)
+    for ex in (124, 336):
+        for e in (-1, 1): g.beam((ex, 262 + e * 56, TH), (ex, 262 + e * 6, TH + 184), 12, 12, "Wood")
+    for (x, y) in ((214, 262), (340, 322)): g.tube([(x, y, TH - 20), (x, y, 150)], 1.3, "Fabric", 5)       # bell ropes
+    t = stair_turret(TH, TH, 90); g.merge(t, TW / 2, -178, 0)
     g.box(0, 0, TH + 260, TW, TW, TH + 282, "Trim")
     c = [(-20, -20, TH + 282), (TW + 20, -20, TH + 282), (TW + 20, TW + 20, TH + 282), (-20, TW + 20, TH + 282)]
     for i in range(4):
@@ -421,17 +374,18 @@ def church():
     g.box(TW / 2 - 4, TW / 2 - 4, TH + 960, TW / 2 + 4, TW / 2 + 4, TH + 1130, "Rust", False)
     g.box(TW / 2 - 4, TW / 2 - 36, TH + 1060, TW / 2 + 4, TW / 2 + 36, TH + 1068, "Rust", False)
     m.merge(g, X0, Y0, 0)
-    a["ladders"].append((X0 + 115, Y0 + 198, 0, 90, TH))
-    generator(m, *a["generator"])
+    set_down(a, 1905, 640, 0, 90, trailer=True)
+    a["props"] += [("Jerrycan", 1780, 520, 0, 20), ("Jerrycan", 1806, 500, 0, 65), ("Propane", 1770, 860, 0, 0), ("CrateC", 2250, 300, 40, 10), ("Bed", 2300, 980, 40, 90)]
+    m.tube([(1870, 480, 80), (1850, 420, 6), (1950, 200, 4), (2060, 120, 24), (2200, 90, 44)], 2.4, "Dark", 6)
     return m, a
 
 
 def bazaar():
-    """W: covered market street, 36 x 13 m: stalls on both sides, vaulted glass roof with holes, gallery with the generator."""
+    """W: covered market street, 36 x 13 m: stalls on both sides, vaulted glass roof with holes, gallery; the diesel set stands in the plant room."""
     rnd = random.Random(31)
     m = Mesh()
     W, D, H = 3600.0, 1300.0, 640.0
-    a = {"ladders": [(1830, 282, 0, -90, 345)], "generator": (2150, 160, 345, 0)}
+    a = {"ladders": [], "props": []}
     for s in "fblr":
         S = Side(m, s, W, D)
         ops = [(D / 2, 300, 0, 380)] if s in "lr" else [(1800, 130, 0, 240)] if s == "b" else [(900, 130, 0, 240)]
@@ -451,6 +405,7 @@ def bazaar():
         front = y1 if side == 0 else y0
         x = 120
         while x < W - 330:
+            if side == 0 and x > 2600: break
             if not (side == 0 and 640 < x < 960) and not (side == 1 and 1500 < x < 1860):
                 m.box(x, y0, 0, x + 12, y1, 330, "InteriorWall")
                 k = rnd.random()
@@ -471,11 +426,21 @@ def bazaar():
             x += 312
         m.box(T, y0, 330, W - T, y1, 345, "Wood")
     m.box(W - T - 12, T, 0, W - T, 290, 330, "InteriorWall")
-    # ladder hatch: the gallery is reached at x 1830 on the front side
+    # iron stair up to the gallery
+    flight(m, (1310, 296, 0), (1, 0, 0), (0, 112, 0), 20, 17.25, 26, "Rust", 1, "Rust"); rail(m, (1310, 296, 17.25), (1830, 296, 345), 92, "Metal")
+    m.box(1830, 290, 333, 1960, 408, 345, "Rust"); rail(m, (1830, 406, 345), (1960, 406, 345), 100, "Metal"); rail(m, (1958, 296, 345), (1958, 406, 345), 100, "Metal")
+    for x in (1836, 1948): m.box(x, 398, 0, x + 8, 406, 333, "Rust")
+    # plant room in the last stalls: the market's own power
+    m.box(2620, T, 0, 2632, 290, 330, "InteriorWall"); m.box(2632, 284, 0, 2800, 296, 330, "Metal"); m.box(2632, 280, 286, W - T - 12, 300, 330, "Metal")
+    for i in range(16): m.box(2634 + i * 10.4, 281, 2, 2639 + i * 10.4, 299, 286, "Metal", False)
+    set_down(a, 3060, 160, 0, 180)
+    m.tube([(3158, 120, 250), (3158, 120, 296), (3158, 100, 310), (3158, -20, 310), (3158, -34, 330), (3158, -34, 760)], 7, "Rust", 12)
+    switchboard(m, 3370, T, 0, 180, 1)
+    a["props"] += [("Jerrycan", 2850, 60, 0, 12), ("Jerrycan", 2880, 66, 0, 70), ("Barrel", 2690, 90, 0, 0), ("Barrel", 2700, 160, 0, 30), ("CeilingLamp", 3200, 200, 328, 0), ("CrateC", 2250, 150, 345, 5), ("Carton", 2400, 120, 345, 40)]
     for dz in (45, 95):
         for y in (292, D - 292):
-            m.tube([(T, y, 345 + dz), (W - T, y, 345 + dz)], 2.4, "Metal")
-    m.box(T, 290, 345, 1700, 294, 445, "Metal", True, False)
+            for (p, q) in ((T, 1830), (1960, W - T)) if y == 292 else ((T, W - T),): m.tube([(p, y, 345 + dz), (q, y, 345 + dz)], 2.4, "Metal")
+    m.box(T, 290, 345, 1830, 294, 445, "Metal", True, False)
     m.box(1960, 290, 345, W - T, 294, 445, "Metal", True, False)
     m.box(T, D - 294, 345, W - T, D - 290, 445, "Metal", True, False)
     # plank bridge between the galleries
@@ -500,7 +465,6 @@ def bazaar():
         fan = [(x, *pt(j * math.pi / n)) for j in range(n + 1)]
         m.poly(fan if x else fan[::-1], "Brick", None, True)
         m.poly(fan[::-1] if x else fan, "InteriorWall")
-    generator(m, *a["generator"])
     return m, a
 
 
@@ -659,34 +623,6 @@ def compound_wall(w):
         m.tube(pts, 0.8, "Metal", 3)
     m.box(-w / 2, -8, 420, w / 2, 8, 520, "Metal", True, False)
     return m
-
-
-def scaffold(levels, w=600):
-    """Facade scaffold; ladders are separate actors at alternating ends. Origin on the wall line, extends along -Y."""
-    m = Mesh()
-    H = levels * FLOOR_H
-    for x in (-w / 2, 0, w / 2):
-        for y in (-15, -135):
-            m.cyl(x, y, 0, H + 110, 2.6, "Metal", 6)
-    for l in range(1, levels + 1):
-        z = l * FLOOR_H
-        hole = (-w / 2 + 20, -130, -w / 2 + 130, -20) if l % 2 else (w / 2 - 130, -130, w / 2 - 20, -20)
-        slab_holes(m, -w / 2, -140, w / 2, -4, z - 6, z, [hole], "Wood")
-        for dz in (50, 100):
-            m.tube([(-w / 2, -138, z + dz), (w / 2, -138, z + dz)], 2, "Metal", 5)
-        m.box(-w / 2, -140, z, w / 2, -136, z + 100, "Metal", True, False)
-        for x in (-w / 2, w / 2):
-            m.tube([(x, -138, z + 100), (x, -10, z + 100)], 2, "Metal", 5)
-            m.box(x - 2, -138, z, x + 2, -10, z + 100, "Metal", True, False)
-    for l in range(levels):
-        m.tube([(-w / 2, -137, l * FLOOR_H), (0, -137, (l + 1) * FLOOR_H)], 2, "Metal", 5)
-        m.tube([(w / 2, -137, l * FLOOR_H), (0, -137, (l + 1) * FLOOR_H)], 2, "Metal", 5)
-    ladders = []
-    for l in range(levels):
-        left = (l + 1) % 2
-        # on the inner edge of the hatch, climbed along the facade: the climber steps onto the planks behind the ladder
-        ladders.append((-w / 2 + 128 if left else w / 2 - 128, -75, l * FLOOR_H, 0 if left else 180, FLOOR_H))
-    return m, ladders
 
 
 def street_cables(span, seed):

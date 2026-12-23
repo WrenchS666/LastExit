@@ -18,6 +18,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kit  # noqa: E402
+import landmarks  # noqa: E402
 import sites  # noqa: E402
 
 FLOOR_H, DEPTH, PAVE, HALF = kit.FLOOR_H, 1100, 12.0, 14000.0
@@ -66,11 +67,12 @@ def catalogue():
 
 
 catalogue()
-SITE_BUILDERS = [("SM_FC_ClockTower", sites.clock_tower, (7, 7)), ("SM_FC_Factory", sites.factory, (30, 20)), ("SM_FC_Church", sites.church, (26, 13)), ("SM_FC_MarketHall", sites.bazaar, (36, 13))]
+SITE_BUILDERS = [("SM_FC_ClockTower", landmarks.clock_tower, (7, 7)), ("SM_FC_Factory", sites.factory, (30, 20)), ("SM_FC_Church", sites.church, (26, 13)), ("SM_FC_MarketHall", sites.bazaar, (36, 13))]
 KIT_PROPS = {
     "SM_FC_LampWall": sites.lamp_wall, "SM_FC_Dumpster": sites.dumpster, "SM_FC_Container": sites.container, "SM_FC_FireBarrel": sites.fire_barrel, "SM_FC_RubblePile": lambda: sites.rubble_pile(1),
     "SM_FC_YardWall3": lambda: sites.gate_wall(300), "SM_FC_YardGate3": lambda: sites.gate_wall(300, 320, 170), "SM_FC_BlastWall10": lambda: sites.compound_wall(1000), "SM_FC_BlastWall7": lambda: sites.compound_wall(700),
-    "SM_FC_Scaffold3": lambda: sites.scaffold(3)[0], "SM_FC_Scaffold4": lambda: sites.scaffold(4)[0], "SM_FC_Cables5": lambda: sites.street_cables(500, 1), "SM_FC_Cables6": lambda: sites.street_cables(600, 2),
+    "SM_FC_FireEscape3": lambda: landmarks.fire_escape(3), "SM_FC_FireEscape4": lambda: landmarks.fire_escape(4), "SM_FC_Genset": landmarks.genset, "SM_FC_GensetTrailer": lambda: landmarks.genset(True),
+    "SM_FC_ClockMovement": landmarks.clock_movement, "SM_FC_Repeater": landmarks.repeater, "SM_FC_SawLine": landmarks.sawmill_line, "SM_FC_Cables5": lambda: sites.street_cables(500, 1), "SM_FC_Cables6": lambda: sites.street_cables(600, 2),
     "SM_FC_Plank4": lambda: sites.plank_bridge(400), "SM_FC_Plank3": lambda: sites.plank_bridge(300)}
 
 
@@ -144,9 +146,6 @@ def place_building(L, name, x, y, yaw, rnd, folder, z=PAVE):
     L.buildings.append(b)
     L.put(name, x, y, z, yaw, tint=rnd.randrange(8), tags=("Climbable",), folder="Buildings/" + folder)
     if b["kind"] == "house":
-        hx0, hy0, hx1, hy1 = kit.roof_hatch(w)
-        lx, ly = local_to_world(b, (hx0 + hx1) / 2, hy1)
-        L.ladders.append((lx, ly, z + (F - 1) * FLOOR_H, yaw + 90, FLOOR_H))
         for s, ops in spec["openings"].items():
             for o in ops:
                 if o.get("glass") and o["kind"] == "window" and rnd.random() < 0.16:   # the other panes are long gone
@@ -233,9 +232,12 @@ def quarter(L, k):
     a = fn()[1]
     for (lx, ly, lz, lyaw, h) in a["ladders"]:
         L.ladders.append((*local_to_world(b, lx, ly), PAVE + lz, b["yaw"] + lyaw, h))
-    gx, gy, gz, gyaw = a["generator"]
+    for (mesh, lx, ly, lz, lyaw) in a["props"]:             # machines and clutter inside: seen only from nearby
+        L.put(mesh, *local_to_world(b, lx, ly), PAVE + lz, b["yaw"] + lyaw, folder="Landmarks", tint=k)
+        L.items[-1]["cull"] = 7500
+    gx, gy, gz, gyaw, gh = a["generator"]
     wx, wy = local_to_world(b, gx, gy)
-    L.stations.append(dict(x=wx, y=wy, z=PAVE + gz, yaw=b["yaw"] + gyaw, name=name[6:]))
+    L.stations.append(dict(x=wx, y=wy, z=PAVE + gz, yaw=(b["yaw"] + gyaw) % 360, h=gh, name=name[6:]))
     L.zones.append(zone(Q, "Guard", ox + dims[0] / 2, oy + dims[1] / 2, max(2.5, dims[0] / 2 - 2), max(2.5, dims[1] / 2 - 2), 5, 7))
     L.zones.append(zone(Q, "Plaza", (x0 + x1) / 2, (y0 + y1) / 2, 17, 16, 4, 7))
     for (m, X, Y, yaw) in (("StreetLamp", x0 + 3, y0 + 3, 0), ("StreetLamp", x1 - 3, y1 - 3, 90), ("Bench", x0 + 6, y0 + 2.4, 180), ("Bench", x1 - 7, y0 + 2.4, 180), ("Payphone", x0 + 1.2, y0 + 9, 90), ("Hydrant", x1 - 2, y0 + 1, 0),
@@ -249,6 +251,17 @@ def quarter(L, k):
         L.clear.append((x, y, 330))
     for (X, Y, ex, ey, pop) in ((30, 88, 12, 9, 2), (40, 64, 11, 8, 2), (14, 50, 9, 14, 2), (66, 98, 14, 7, 2), (116, 97, 14, 7, 2), (156, 97, 13, 7, 2), (38, 16, 9, 12, 2), (10, 14, 8, 12, 2), (62, 62, 14, 8, 2), (148, 69, 14, 4, 1)):
         L.zones.append(zone(Q, "Yard", X, Y, ex, ey, pop, pop + 2))
+
+
+_plain = {}
+
+
+def plain(name):
+    """Nothing (balcony, bay) sticks out where the fire escape hangs."""
+    if name not in _plain:
+        s = SHELLS[name]
+        _plain[name] = not any(v[1] < -55 and v[2] > FLOOR_H and abs(v[0] - s["w"] / 2) < 330 for p in kit.shell(s).polys for v in p[0])
+    return _plain[name]
 
 
 def dressing(Q, rows, rnd, same):
@@ -301,19 +314,15 @@ def dressing(Q, rows, rnd, same):
         Q.put(m, x, y, 130 if m == "Payphone" else 0, yaw + rnd.uniform(-4, 4), tint=rnd.randrange(8), folder="Street", ground=True, tags=("Climbable",) if m == "Container" else ())
     for (X, Y, ex, ey, p) in ((30, 32.5, 18, 2.6, 2), (68, 32.5, 14, 2.6, 3), (106, 32.5, 13, 2.6, 3), (150, 32.5, 18, 2.6, 3), (88, 15, 2, 12, 2), (88, 88, 2, 12, 1), (123.5, 54, 1.8, 14, 2), (30, 76, 14, 2.4, 1), (70, 76, 14, 2.4, 2), (110, 76, 14, 2.4, 2), (150, 76, 16, 2.4, 2)):
         L.zones.append(zone(Q, "Street", X, Y, ex, ey, p, p + 2))
-    # ways up: scaffolds with ladders on flat roofs, planks over the narrow gap between two blocks
+    # ways up: steel fire escapes to flat roofs where the facade is plain, planks over the narrow gap between two blocks
     done = 0
     for i, rs in rows.items():
         for r in reversed(rs):
-            c = [b for b in r if b["kind"] == "shell" and b["roof"] == "flat" and b["floors"] in (3, 4)]
+            c = [b for b in r if b["kind"] == "shell" and b["roof"] == "flat" and b["floors"] in (3, 4) and plain(b["mesh"])]
             if not c or done > 3:
                 continue
-            b = c[0]; X, Y = (b["X0"] + b["X1"]) / 2, b["Y"] + (-.95 if b["facing"] == "S" else .95)
-            yaw = 0 if b["facing"] == "S" else 180
-            Q.put("Scaffold%d" % b["floors"], X, Y, 0, yaw, folder="Scaffolds")
-            sc = dict(zip("xy", Q.w(X, Y)), yaw=yaw + 90 * Q.k)
-            for (lx, ly, lz, lyaw, h) in sites.scaffold(b["floors"])[1]:
-                L.ladders.append((*local_to_world(sc, lx, ly), lz, sc["yaw"] + lyaw, h))
+            b = c[0]
+            Q.put("FireEscape%d" % b["floors"], (b["X0"] + b["X1"]) / 2, b["Y"], PAVE, 0 if b["facing"] == "S" else 180, folder="FireEscapes", tags=("Climbable",))
             done += 1
             break
     for r in (0, 1):

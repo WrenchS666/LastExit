@@ -176,6 +176,11 @@ void ALEHordeDirector::InitZones()
 		}
 		const float* Density = AreaDensity.Find(Zone->Area);
 		Zone->InitPopulation(bNearSpawn ? 0.f : PopulationScale * (Density ? *Density : 1.f), Rng.RandHelper(INT32_MAX));
+		Zone->RespawnDelay *= RespawnDelayScale;
+		if (Zone->MaxRespawns > 0)
+		{
+			Zone->MaxRespawns = FMath::FloorToInt(Zone->MaxRespawns * RespawnCountScale);
+		}
 		Zones.Add(Zone);
 		Total += Zone->GetPopulationAtStart();
 		ByArea.FindOrAdd(Zone->Area) += Zone->GetPopulationAtStart();
@@ -200,7 +205,7 @@ void ALEHordeDirector::SetExtractionActive(bool bActive, const FVector& ZoneLoca
 int32 ALEHordeDirector::GetBudget() const
 {
 	const int32 MaxOverride = CVarZombiesMax.GetValueOnGameThread();
-	const int32 Base = MaxOverride >= 0 ? MaxOverride : MaxActive;
+	const int32 Base = MaxOverride >= 0 ? MaxOverride : FMath::Min(MaxActive, BaseActive + ActivePerPlayer * LivingPlayers);
 	return FMath::RoundToInt(Base * (bExtraction ? ExtractionPressure : 1.f));
 }
 
@@ -615,6 +620,7 @@ void ALEHordeDirector::Update()
 
 	TArray<FPlayerView> Players;
 	GetPlayers(Players);
+	LivingPlayers = Players.Num();
 	UpdateLODAndDespawn(Players);
 	if (Players.Num() == 0 || bScenario || CVarZombiesEnable.GetValueOnGameThread() == 0)
 	{

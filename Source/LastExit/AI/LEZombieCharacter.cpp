@@ -1235,11 +1235,14 @@ bool ALEZombieCharacter::Stun(const FVector& Travel, float StunTime, AActor* Sho
 	{
 		Flat = -GetActorForwardVector();
 	}
-	if (ALEZombieAIController* AI = Cast<ALEZombieAIController>(GetController()))
-	{
-		AI->NotifyDamaged(Shooter);
-	}
 	Knockdown(Flat, StunTime);
+	if (IsKnockedDown())
+	{
+		if (ALEZombieAIController* AI = Cast<ALEZombieAIController>(GetController()))
+		{
+			AI->NotifyStunned(static_cast<float>(KnockdownEndTime - GetWorld()->GetTimeSeconds()));
+		}
+	}
 	return IsKnockedDown();
 }
 

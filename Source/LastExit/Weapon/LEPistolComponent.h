@@ -82,7 +82,7 @@ public:
 	// ---------- Role ----------
 	/** Seconds a hit zombie lies stunned on the ground (the fall and the get-up come on top). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Role")
-	float ZombieStunTime = 3.f;
+	float ZombieStunTime = 9.f;
 
 	/** Seconds a hit enemy player lies on the ground (plus fall and get-up). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Role")
@@ -93,7 +93,7 @@ public:
 
 	/** Zombies hear a shot this far away (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Role")
-	float NoiseRange = 5500.f;
+	float NoiseRange = 3200.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Role")
 	float MaxRange = 12000.f;

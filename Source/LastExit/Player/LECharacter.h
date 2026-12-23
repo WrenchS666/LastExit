@@ -23,6 +23,7 @@ class UMotionWarpingComponent;
 class ULEVitalsComponent;
 class ULEPistolComponent;
 class ULEFlashlightComponent;
+class ULEAbilityComponent;
 class UAnimMontage;
 class UAnimSequenceBase;
 struct FInputActionValue;
@@ -86,6 +87,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "LastExit|Character")
 	ULEPistolComponent* GetPistol() const { return Pistol; }
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Character")
+	ULEAbilityComponent* GetAbilities() const { return Abilities; }
 
 	UFUNCTION(BlueprintPure, Category = "LastExit|Character")
 	ULEFlashlightComponent* GetFlashlight() const { return Flashlight; }
@@ -224,6 +228,10 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<ULEFlashlightComponent> Flashlight;
 
+	/** Kick and grapple hook. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+	TObjectPtr<ULEAbilityComponent> Abilities;
+
 	/** Registers the player as a sight stimulus for zombie perception. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<class UAIPerceptionStimuliSourceComponent> PerceptionSource;
@@ -317,6 +325,12 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "LastExit|Input")
 	TObjectPtr<UInputAction> HolsterAction;
 
+	UPROPERTY(EditAnywhere, Category = "LastExit|Input")
+	TObjectPtr<UInputAction> KickAction;
+
+	UPROPERTY(EditAnywhere, Category = "LastExit|Input")
+	TObjectPtr<UInputAction> GrappleAction;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> FlashlightAction;
 
@@ -390,6 +404,8 @@ protected:
 	void HandleReload();
 	void HandleHolster();
 	void HandleFlashlight();
+	void HandleKick();
+	void HandleGrapple();
 
 	UFUNCTION()
 	void OnRep_Knockdown();

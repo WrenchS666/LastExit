@@ -1,22 +1,23 @@
 """LAST EXIT - turns kit meshes into Blender objects / FBX files, and renders previews."""
+import json
 import math
 import os
 
 import bpy
 
-# slot: (texture, tile metres, tint, emission)
-LOOK = {
-    "Siding": ("Siding", 2.0, (1, 1, 1), 0), "Panel": ("Concrete", 3.0, (1, 1, 1), 0), "FloorWood": ("FloorWood", 2.0, (1, 1, 1), 0),
-    "Wall": ("Plaster", 3.0, (0.78, 0.62, 0.42), 0), "Brick": ("Brick", 2.1, (1, 1, 1), 0), "Stone": ("Stone", 2.0, (0.9, 0.9, 0.9), 0),
-    "Concrete": ("Concrete", 3.0, (0.9, 0.9, 0.9), 0), "Trim": ("Concrete", 2.0, (1.15, 1.1, 1.0), 0), "RoofTile": ("RoofTile", 2.0, (1, 1, 1), 0),
-    "Metal": ("PaintedMetal", 2.0, (0.32, 0.4, 0.42), 0), "Rust": ("Rust", 1.5, (1, 1, 1), 0), "Wood": ("Wood", 1.6, (1, 1, 1), 0),
-    "Paint": ("PaintedMetal", 2.4, (0.62, 0.62, 0.58), 0), "FloorTile": ("FloorTile", 1.6, (1, 1, 1), 0), "InteriorWall": ("InteriorWall", 3.0, (1, 1, 1), 0),
-    "Pavement": ("Pavement", 2.4, (1, 1, 1), 0), "Cobble": ("Cobble", 2.0, (1, 1, 1), 0), "Asphalt": ("Asphalt", 4.0, (1, 1, 1), 0),
-    "Glass": (None, 1, (0.02, 0.025, 0.03), 0), "GlassLit": (None, 1, (1.0, 0.55, 0.2), 3.0), "Dark": (None, 1, (0.02, 0.02, 0.02), 0),
-    "Fabric": (None, 1, (0.35, 0.1, 0.08), 0), "Lamp": (None, 1, (1.0, 0.62, 0.3), 12), "Sign": ("SignAtlas", 0, (1, 1, 1), 0), "SignLit": ("SignAtlas", 0, (1, 1, 1), 2.0)}
+DL = os.environ.get("LE_SCANS", "/home/claude/work/dl")
+PLAIN = {"Dial": (0.62, 0.59, 0.48), "Glass": (0.02, 0.025, 0.03), "Dark": (0.012, 0.012, 0.012), "Fabric": (0.16, 0.045, 0.035), "Lamp": (1.0, 0.6, 0.27)}
+
+
+def surfaces():
+    """The table of build_map.py, so a preview shows the same materials as the game."""
+    import ast
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "build_map.py")).read()
+    return ast.literal_eval(src[src.index("SURFACES = {") + 11:src.index("NO_MOSS")])
 
 
 def material(slot, tex=None):
+    """tex: folder with surfaces.json (previews only). Faces seen from behind show up magenta."""
     m = bpy.data.materials.get(slot)
     if m:
         return m
@@ -26,42 +27,37 @@ def material(slot, tex=None):
     m.use_nodes = True
     nt = m.node_tree
     b = nt.nodes["Principled BSDF"]
-    name, tile, tint, em = LOOK[slot]
-    b.inputs["Base Color"].default_value = (*tint, 1)
-    b.inputs["Roughness"].default_value = 0.08 if slot.startswith("Glass") else 0.8
-    if name:
-        uv = nt.nodes.new("ShaderNodeUVMap")
-        mp = nt.nodes.new("ShaderNodeMapping")
-        k = 1 / tile if tile else 1
-        mp.inputs["Scale"].default_value = (k, k, 1)
+    s = surfaces().get(slot)
+    if s:
+        name, tile, tint = s[:3]
+        files = json.load(open(os.path.join(tex, "surfaces.json"))).get(name) or {k: os.path.join(tex, "T_FC_%s_%s.png" % (name, k)) for k in ("BC", "ARM")}
+        uv, mp = nt.nodes.new("ShaderNodeUVMap"), nt.nodes.new("ShaderNodeMapping")
+        mp.inputs["Scale"].default_value = (1 / tile, 1 / tile, 1)
         nt.links.new(uv.outputs[0], mp.inputs[0])
 
-        def img(s, cs):
+        def img(k, cs):
             n = nt.nodes.new("ShaderNodeTexImage")
-            n.image = bpy.data.images.load(os.path.join(tex, "T_FC_%s_%s.png" % (name, s)), check_existing=True)
+            n.image = bpy.data.images.load(os.path.join(DL, files[k]), check_existing=True)
             n.image.colorspace_settings.name = cs
             nt.links.new(mp.outputs[0], n.inputs[0])
             return n
-        c = img("BC", "sRGB")
         mul = nt.nodes.new("ShaderNodeVectorMath")
-        mul.operation = "MULTIPLY"
-        mul.inputs[1].default_value = tint
-        nt.links.new(c.outputs[0], mul.inputs[0])
+        mul.operation, mul.inputs[1].default_value = "MULTIPLY", tint
+        nt.links.new(img("BC", "sRGB").outputs[0], mul.inputs[0])
         nt.links.new(mul.outputs[0], b.inputs["Base Color"])
-        if em:
-            nt.links.new(mul.outputs[0], b.inputs["Emission Color"])
-        if tile:
-            nm = nt.nodes.new("ShaderNodeNormalMap")
-            sep = nt.nodes.new("ShaderNodeSeparateColor")
-            o = img("ORH", "Non-Color")
-            nt.links.new(o.outputs[0], sep.inputs[0])
-            nt.links.new(sep.outputs[1], b.inputs["Roughness"])
-            nm.inputs[0].default_value = 0.8
-            nt.links.new(img("N", "Non-Color").outputs[0], nm.inputs[1])
-            nt.links.new(nm.outputs[0], b.inputs["Normal"])
-    elif em:
-        b.inputs["Emission Color"].default_value = (*tint, 1)
-    b.inputs["Emission Strength"].default_value = em
+        sep = nt.nodes.new("ShaderNodeSeparateColor")
+        nt.links.new(img("ARM", "Non-Color").outputs[0], sep.inputs[0])
+        nt.links.new(sep.outputs[1], b.inputs["Roughness"])
+        b.inputs["Metallic"].default_value = s[5]
+    else:
+        b.inputs["Base Color"].default_value = (*PLAIN.get(slot, (0.4, 0.4, 0.4)), 1)
+        b.inputs["Roughness"].default_value = 0.08 if slot == "Glass" else 0.7
+        if slot == "Lamp":
+            b.inputs["Emission Color"].default_value, b.inputs["Emission Strength"].default_value = (*PLAIN[slot], 1), 12
+    g, mix, em = nt.nodes.new("ShaderNodeNewGeometry"), nt.nodes.new("ShaderNodeMixShader"), nt.nodes.new("ShaderNodeEmission")
+    em.inputs[0].default_value = (1, 0, 1, 1)
+    nt.links.new(g.outputs["Backfacing"], mix.inputs[0]); nt.links.new(b.outputs[0], mix.inputs[1]); nt.links.new(em.outputs[0], mix.inputs[2])
+    nt.links.new(mix.outputs[0], nt.nodes["Material Output"].inputs[0])
     return m
 
 
@@ -92,6 +88,7 @@ def to_object(name, polys, tex=None):
     lay = me.uv_layers.new(name="UVMap")
     lay.data.foreach_set("uv", [c for u in uvs for c in u])
     me.update()
+    me.polygons.foreach_set("use_smooth", [True] * len(me.polygons)); me.set_sharp_from_angle(angle=math.radians(41))
     o = bpy.data.objects.new(name, me)
     bpy.context.scene.collection.objects.link(o)
     return o
@@ -102,7 +99,7 @@ def export(o, path):
     o.select_set(True)
     bpy.context.view_layer.objects.active = o
     bpy.ops.export_scene.fbx(filepath=path, use_selection=True, apply_unit_scale=True, apply_scale_options="FBX_SCALE_UNITS",
-                             mesh_smooth_type="FACE", add_leaf_bones=False, bake_space_transform=False)
+                             mesh_smooth_type="OFF", add_leaf_bones=False, bake_space_transform=False)
 
 
 def camera_render(path, eye, target, fov=75, res=(960, 540), samples=16, sun=2.0, sky=(0.35, 0.42, 0.52), sky_power=0.6):

@@ -75,6 +75,10 @@ struct FLEWeaponBodyPose
 	float Climb = 0.f;
 	FVector Foot[2] = { FVector::ZeroVector, FVector::ZeroVector };
 	FVector FootForward = FVector::RightVector;
+
+	/** A front kick with the right leg: weight, and where the ankle is. */
+	float Kick = 0.f;
+	FVector KickFoot = FVector::ZeroVector;
 };
 
 /** Blends a full-body clip (knock-down, get-up) over the retargeted pose. The clip's proportions are not copied. */
@@ -131,6 +135,7 @@ private:
 	TArray<FCompactPoseBoneIndex> Torso; // spine, neck and head
 
 	void SolveClimb(FCompactPose& P) const;
+	void SolveKick(FCompactPose& P) const;
 
 	void SolveArm(FCompactPose& P, const FArm& Arm, ELEHand Hand, const FLEGripPose& Grip, const FTransform& Weapon, float ArmWeight, float FingerWeight) const;
 };

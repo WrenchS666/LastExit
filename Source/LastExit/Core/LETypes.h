@@ -36,7 +36,9 @@ enum class ELECustomMovementMode : uint8
 	Slide = 1,
 	Traversal = 2,
 	/** Climbing an ALELadder. */
-	Ladder = 3
+	Ladder = 3,
+	/** Pulled along by the grapple hook. */
+	Grapple = 4
 };
 
 /** Which traversal action an obstacle supports. Chosen from obstacle height, depth and the space around it. */

@@ -22,6 +22,7 @@
 #include "Movement/LEParkourComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/LEBodycamComponent.h"
+#include "Player/LEAbilityComponent.h"
 #include "Player/LECharacter.h"
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
@@ -1240,6 +1241,10 @@ void ULEPistolComponent::UpdateHandling(float Dt)
 			{
 				Pose.Foot[i] = ToBody.InverseTransformPosition(FootContacts[i].Surface.GetLocation());
 			}
+		}
+		if (const ULEAbilityComponent* Abilities = Character->GetAbilities())
+		{
+			Abilities->AddToPose(Pose);
 		}
 		Anim->WeaponPose = Pose;
 	}

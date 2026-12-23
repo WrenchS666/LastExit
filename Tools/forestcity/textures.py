@@ -20,6 +20,31 @@ SURF = {"Plaster": "painted_plaster_wall", "PlasterWorn": "worn_mossy_plasterwal
         "Forest": "forest_ground_04", "ForestB": "leaves_forest_ground", "Mud": "brown_mud_leaves_01", "Trail": "rocky_trail", "Rubble": "rubble", "MossRock": "mossy_rock", "Bark": "pine_bark"}
 json.dump({k: {"BC": v + "/Diffuse.jpg", "N": v + "/nor_dx.jpg", "ARM": v + "/arm.jpg"} for k, v in SURF.items()}, open(os.path.join(OUT, "surfaces.json"), "w"), indent=1)
 
+# ------------------------------------------------------------------------------------------------ old machine paint: pale, tinted per material, chipped down to the rust scan
+def machine_paint(n=1024):
+    g = np.random.default_rng(21)
+
+    def cloud(cell, sx=1.0):                             # noise that tiles
+        k = n // cell; kx = max(2, int(k * sx)); a = np.pad(g.random((k, kx)).astype(np.float32), 3, mode="wrap")
+        b = cv2.resize(a, (int((kx + 6) * n / kx), int((k + 6) * n / k)), interpolation=cv2.INTER_CUBIC); o, q = int(3 * n / k), int(3 * n / kx)
+        return b[o:o + n, q:q + n]
+    rust, rn, ra = (cv2.resize(cv2.imread(os.path.join(SRC, "rust_coarse_01", f)), (n, n), interpolation=cv2.INTER_AREA).astype(np.float32) for f in ("Diffuse.jpg", "nor_dx.jpg", "arm.jpg"))
+    chips = cloud(256) * .38 + cloud(64) * .30 + cloud(16) * .20 + cloud(8) * .12
+    m = np.clip((chips - np.quantile(chips, .925)) / .018, 0, 1); near = cv2.GaussianBlur(m, (0, 0), 7, borderType=cv2.BORDER_WRAP if False else cv2.BORDER_REFLECT)
+    dirt = np.clip(cloud(128) * .5 + cloud(32) * .3 + cloud(8) * .2 - .42, 0, 1) * .55 + np.clip(cloud(256, 14) - .62, 0, 1) * .5
+    c = np.dstack([196 - 0 * m, 200 - 0 * m, 202 - 0 * m]) * (1 - dirt * .55)[..., None] * (1 + (cloud(4) - .5) * .05)[..., None]
+    c = c * (1 - near[..., None] * np.array([.75, .50, .28]) * .8)
+    bc = c * (1 - m[..., None]) + rust * .8 * m[..., None]
+    h = cv2.GaussianBlur((1 - m) * 1.6 + cloud(8) * .10, (0, 0), .8); gy, gx = np.gradient(h); f = np.dstack([gx * 0, gx, gx]) * 0
+    nx, ny = -gx * 1.2, -gy * 1.2; nz = np.ones_like(nx); l = np.sqrt(nx * nx + ny * ny + 1)
+    flat = np.dstack([nz / l, ny / l, nx / l]) * 127.5 + 127.5; w = (m * .8)[..., None]; nr = flat * (1 - w) + rn * w
+    arm = np.dstack([np.zeros((n, n)), np.clip(.40 + dirt * .45 + cloud(16) * .08, 0, 1) * 255, np.full((n, n), 255.0)]); arm = arm * (1 - m[..., None]) + ra * m[..., None]
+    for k, im in (("BC", bc), ("N", nr), ("ARM", arm)): cv2.imwrite(os.path.join(OUT, "T_FC_MachinePaint_%s.png" % k), np.clip(im, 0, 255).astype(np.uint8))
+
+
+machine_paint()
+if "--paint" in sys.argv: sys.exit()
+
 # ------------------------------------------------------------------------------------------------ fir branches
 d = os.path.join(SRC, "fir_sapling_medium", "textures", "fir_sapling_medium_twigs_")
 rgb, nor = cv2.imread(d + "diff_1k.jpg").astype(np.float32), cv2.imread(d + "nor_gl_1k.jpg").astype(np.float32)

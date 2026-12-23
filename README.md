@@ -21,7 +21,7 @@ Movement beats firepower.
 | Match phases + helicopter extraction + victory | implemented (graybox helicopter) |
 | Main map `L_Grayhollow` (4 teams, night storm) + movement gym generators | implemented (`Tools/forestcity/`, `Tools/build_traversal_gym.py`) |
 | Sound: zombie voices, footsteps by surface, forest, storm, pistol | implemented (`Docs/Sound.md`) |
-| Pistol with weapon light | implemented (`Docs/Weapons.md`) |
+| Pistol with weapon light (stuns zombies, never kills them), kick, grapple hook | implemented, tested (`Docs/Weapons.md`) |
 | Revive | not started — see `Docs/DevelopmentRoadmap.md` |
 
 ## Requirements
@@ -43,7 +43,7 @@ Movement beats firepower.
 
 ## Controls
 WASD move · Mouse look · **Space** jump / vault / mantle (also catches ledges mid-air) · **Left Shift** sprint ·
-**Left mouse** fire · **Right mouse** aim · **R** reload · **H** put the pistol away / draw · **Left Ctrl / C** crouch (slide when running) · sprinting into a low obstacle vaults it automatically ·
+**Left mouse** fire · **Right mouse** aim · **R** reload · **H** put the pistol away / draw · **V** kick · **Q** grapple hook · **E** interact · **Left Ctrl / C** crouch (slide when running) · sprinting never vaults by itself ·
 `~` then `TeamSay <text>` for team chat · `le.ParkourDebug 1` shows parkour scans · `le.GASPDebug 1` logs the GASP
 inputs · `le.NetDebug 1` logs network corrections · zombies `le.Zombies.*` (`le.Zombies.Stats`, `le.Zombies.PerfLog 1`,
 Docs/AI_Design.md) · test commands `le.Test.*` (Docs/MovementSystem.md).
@@ -52,7 +52,7 @@ Docs/AI_Design.md) · test commands `le.Test.*` (Docs/MovementSystem.md).
 ```
 Source/LastExit/   C++ (Core, Animation, Player, Movement, AI, Match, UI); Source/LastExitEditor/ editor tools
 Config/            Engine/game/input settings (match rules in DefaultGame.ini)
-Content/           Epic template mannequins + prototyping materials, generated map
+Content/           GASP player animation, generated map, zombies, pistol, sounds
 Tools/             Editor Python (forest city, gyms, zombies and their animations, parkour animation setup,
                    Mixamo import, sounds, scripted PIE tests, standalone performance capture)
 Docs/              GDD, architecture, multiplayer, movement, AI design, roadmap, asset licences

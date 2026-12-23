@@ -30,6 +30,7 @@ public:
 	uint8 bSavedWantsToSprint : 1;
 	uint8 bSavedWantsToSlide : 1;
 	uint8 bSavedTraversing : 1;
+	uint8 bSavedWantsToGrapple : 1;
 
 	// Timers and the air speed cap as they were when the move started: a replay after a correction must see the same
 	// values, or it simulates something else than the first time (and the next correction follows).
@@ -39,8 +40,12 @@ public:
 	float SavedCoyoteTime = 0.f;
 	float SavedTakeoffSpeed = 0.f;
 	float SavedRecentSpeed = 0.f;
+	float SavedGrappleCooldown = 0.f;
+	float SavedGrappleTime = 0.f;
+	float SavedGrappleBlocked = 0.f;
+	FVector SavedGrapplePoint = FVector::ZeroVector;
 
-	FLESavedMove() : bSavedWantsToSprint(0), bSavedWantsToSlide(0), bSavedTraversing(0) {}
+	FLESavedMove() : bSavedWantsToSprint(0), bSavedWantsToSlide(0), bSavedTraversing(0), bSavedWantsToGrapple(0) {}
 
 	virtual void Clear() override
 	{
@@ -48,6 +53,9 @@ public:
 		bSavedWantsToSprint = 0;
 		bSavedWantsToSlide = 0;
 		bSavedTraversing = 0;
+		bSavedWantsToGrapple = 0;
+		SavedGrappleCooldown = SavedGrappleTime = SavedGrappleBlocked = 0.f;
+		SavedGrapplePoint = FVector::ZeroVector;
 		SavedSlideBoost = SavedSlideCooldown = SavedLandingRecovery = SavedCoyoteTime = SavedTakeoffSpeed = SavedRecentSpeed = 0.f;
 	}
 
@@ -62,13 +70,18 @@ public:
 		{
 			Result |= FLAG_Custom_1;
 		}
+		if (bSavedWantsToGrapple)
+		{
+			Result |= FLAG_Custom_2;
+		}
 		return Result;
 	}
 
 	virtual bool CanCombineWith(const FSavedMovePtr& NewMove, ACharacter* InCharacter, float MaxDelta) const override
 	{
 		const FLESavedMove* Other = static_cast<const FLESavedMove*>(NewMove.Get());
-		if (bSavedWantsToSprint != Other->bSavedWantsToSprint || bSavedWantsToSlide != Other->bSavedWantsToSlide)
+		if (bSavedWantsToSprint != Other->bSavedWantsToSprint || bSavedWantsToSlide != Other->bSavedWantsToSlide
+			|| bSavedWantsToGrapple || Other->bSavedWantsToGrapple)
 		{
 			return false;
 		}
@@ -83,12 +96,28 @@ public:
 			bSavedWantsToSprint = Move->bWantsToSprint;
 			bSavedWantsToSlide = Move->bWantsToSlide;
 			bSavedTraversing = Move->bMontageTraversal;
+			bSavedWantsToGrapple = Move->bWantsToGrapple;
+			SavedGrappleCooldown = Move->GrappleCooldownRemaining;
+			SavedGrappleTime = Move->GrappleTime;
+			SavedGrappleBlocked = Move->GrappleBlockedTime;
 			SavedSlideCooldown = Move->SlideCooldownRemaining;
 			SavedSlideBoost = Move->SlideBoostRemaining;
 			SavedLandingRecovery = Move->LandingRecoveryRemaining;
 			SavedCoyoteTime = Move->CoyoteTimeRemaining;
 			SavedTakeoffSpeed = Move->TakeoffSpeed;
 			SavedRecentSpeed = Move->RecentSpeed;
+		}
+	}
+
+	virtual void PostUpdate(ACharacter* C, EPostUpdateMode PostUpdateMode) override
+	{
+		Super::PostUpdate(C, PostUpdateMode);
+		if (PostUpdateMode == PostUpdate_Record)
+		{
+			if (const ULECharacterMovementComponent* Move = Cast<ULECharacterMovementComponent>(C->GetCharacterMovement()))
+			{
+				SavedGrapplePoint = Move->GrapplePoint; // found during this move: a replay takes it from here
+			}
 		}
 	}
 
@@ -103,6 +132,9 @@ public:
 		SavedCoyoteTime = Old->SavedCoyoteTime;
 		SavedTakeoffSpeed = Old->SavedTakeoffSpeed;
 		SavedRecentSpeed = Old->SavedRecentSpeed;
+		SavedGrappleCooldown = Old->SavedGrappleCooldown;
+		SavedGrappleTime = Old->SavedGrappleTime;
+		SavedGrappleBlocked = Old->SavedGrappleBlocked;
 		RestoreTimers(InCharacter);
 	}
 
@@ -116,6 +148,9 @@ public:
 			Move->CoyoteTimeRemaining = SavedCoyoteTime;
 			Move->TakeoffSpeed = SavedTakeoffSpeed;
 			Move->RecentSpeed = SavedRecentSpeed;
+			Move->GrappleCooldownRemaining = SavedGrappleCooldown;
+			Move->GrappleTime = SavedGrappleTime;
+			Move->GrappleBlockedTime = SavedGrappleBlocked;
 		}
 	}
 
@@ -126,6 +161,8 @@ public:
 		{
 			Move->bWantsToSprint = bSavedWantsToSprint;
 			Move->bWantsToSlide = bSavedWantsToSlide;
+			Move->bWantsToGrapple = bSavedWantsToGrapple;
+			Move->GrapplePoint = SavedGrapplePoint;
 			// A correction for a move from just before the traversal puts the client back into falling / walking: the moves of
 			// the traversal are replayed as what they were (otherwise the client reports "not flying" and the server ends it).
 			if (bSavedTraversing && Move->bMontageTraversal && Move->MovementMode != MOVE_Flying)
@@ -270,7 +307,7 @@ bool ULECharacterMovementComponent::CanAttemptJump() const
 	{
 		return false;
 	}
-	return Super::CanAttemptJump() || ((IsSliding() || IsOnLadder()) && IsJumpAllowed());
+	return Super::CanAttemptJump() || ((IsSliding() || IsOnLadder() || IsGrappling()) && IsJumpAllowed());
 }
 
 bool ULECharacterMovementComponent::DoJump(bool bReplayingMoves, float DeltaTime)
@@ -283,6 +320,11 @@ bool ULECharacterMovementComponent::DoJump(bool bReplayingMoves, float DeltaTime
 		CurrentLadder = nullptr;
 		Velocity = -Inward * LadderJumpOffSpeed + FVector(0.f, 0.f, JumpZVelocity * 0.7f);
 		SetMovementMode(MOVE_Falling);
+		return true;
+	}
+	if (IsGrappling())
+	{
+		EndGrapple(false); // lets go and keeps the swing
 		return true;
 	}
 	const bool bJumped = Super::DoJump(bReplayingMoves, DeltaTime);
@@ -440,6 +482,7 @@ void ULECharacterMovementComponent::UpdateFromCompressedFlags(uint8 Flags)
 	Super::UpdateFromCompressedFlags(Flags);
 	bWantsToSprint = (Flags & FSavedMove_Character::FLAG_Custom_0) != 0;
 	bWantsToSlide = (Flags & FSavedMove_Character::FLAG_Custom_1) != 0;
+	bWantsToGrapple = (Flags & FSavedMove_Character::FLAG_Custom_2) != 0;
 }
 
 FNetworkPredictionData_Client* ULECharacterMovementComponent::GetPredictionData_Client() const
@@ -463,6 +506,7 @@ void ULECharacterMovementComponent::UpdateCharacterStateBeforeMovement(float Del
 		EnterSlide();
 	}
 	TryEnterLadder();
+	TryEnterGrapple();
 	TryAirStep(DeltaSeconds);
 	EndStrayFlying();
 }
@@ -551,6 +595,7 @@ void ULECharacterMovementComponent::OnMovementUpdated(float DeltaSeconds, const 
 	Super::OnMovementUpdated(DeltaSeconds, OldLocation, OldVelocity);
 
 	SlideCooldownRemaining = FMath::Max(0.f, SlideCooldownRemaining - DeltaSeconds);
+	GrappleCooldownRemaining = FMath::Max(0.f, GrappleCooldownRemaining - DeltaSeconds);
 	LandingRecoveryRemaining = FMath::Max(0.f, LandingRecoveryRemaining - DeltaSeconds);
 	CoyoteTimeRemaining = FMath::Max(0.f, CoyoteTimeRemaining - DeltaSeconds);
 	// Only while the player keeps pushing on; braking on purpose forgets it at once.
@@ -679,6 +724,111 @@ void ULECharacterMovementComponent::PhysCustom(float DeltaTime, int32 Iterations
 	else if (IsOnLadder())
 	{
 		PhysLadder(DeltaTime, Iterations);
+	}
+	else if (IsGrappling())
+	{
+		PhysGrapple(DeltaTime, Iterations);
+	}
+}
+
+// ------------------------------------------------------------------------------------------------
+// Grapple hook
+// ------------------------------------------------------------------------------------------------
+
+bool ULECharacterMovementComponent::FindGrapplePoint(FVector& OutPoint) const
+{
+	if (!CharacterOwner || !UpdatedComponent || !GetWorld())
+	{
+		return false;
+	}
+	const FVector Start = UpdatedComponent->GetComponentLocation() + FVector(0.f, 0.f, CharacterOwner->BaseEyeHeight);
+	const FVector Direction = CharacterOwner->GetControlRotation().Vector();
+	FCollisionObjectQueryParams Solid;
+	Solid.AddObjectTypesToQuery(ECC_WorldStatic);
+	Solid.AddObjectTypesToQuery(ECC_WorldDynamic);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(LEGrapple), false, CharacterOwner);
+	FHitResult Hit;
+	if (!GetWorld()->LineTraceSingleByObjectType(Hit, Start, Start + Direction * GrappleRange, Solid, Params) || Hit.Distance < GrappleMinRange
+		|| Hit.ImpactPoint.Z < UpdatedComponent->GetComponentLocation().Z)
+	{
+		return false;
+	}
+	OutPoint = Hit.ImpactPoint;
+	return true;
+}
+
+void ULECharacterMovementComponent::TryEnterGrapple()
+{
+	if (!bWantsToGrapple || !CharacterOwner)
+	{
+		return;
+	}
+	const bool bReplay = CharacterOwner->bClientUpdating;
+	const bool bRemoteOnServer = CharacterOwner->HasAuthority() && !CharacterOwner->IsLocallyControlled();
+	if (!bReplay)
+	{
+		bWantsToGrapple = false; // one press, one pull (the move being made has recorded it already)
+	}
+	const ALECharacter* Character = Cast<ALECharacter>(CharacterOwner);
+	if (IsGrappling() || IsTraversing() || IsOnLadder() || GrappleCooldownRemaining > (bRemoteOnServer ? 0.3f : 0.f) || !Character || Character->IsIncapacitated())
+	{
+		return;
+	}
+	if (!bReplay && !FindGrapplePoint(GrapplePoint))
+	{
+		return;
+	}
+	GrappleTime = GrappleBlockedTime = 0.f;
+	Velocity.Z = FMath::Max(Velocity.Z, 220.0); // off the ground
+	SetMovementMode(MOVE_Custom, static_cast<uint8>(ELECustomMovementMode::Grapple));
+}
+
+void ULECharacterMovementComponent::EndGrapple(bool bAtHook)
+{
+	GrappleCooldownRemaining = GrappleCooldown;
+	Velocity *= bAtHook ? 0.45 : 0.8;
+	Velocity.Z = FMath::Max(Velocity.Z, static_cast<double>(bAtHook ? GrappleExitLift : JumpZVelocity * 0.5f));
+	SetMovementMode(MOVE_Falling);
+}
+
+void ULECharacterMovementComponent::PhysGrapple(float DeltaTime, int32 Iterations)
+{
+	if (DeltaTime < MIN_TICK_TIME)
+	{
+		return;
+	}
+	const FVector OldLocation = UpdatedComponent->GetComponentLocation();
+	const FVector To = GrapplePoint - OldLocation;
+	const double Dist = To.Size();
+	if (Dist < 130.0 || GrappleBlockedTime > 0.12f || GrappleTime > 0.5f + GrappleRange / FMath::Max(GrappleSpeed, 100.f))
+	{
+		EndGrapple(true);
+		StartNewPhysics(DeltaTime, Iterations);
+		return;
+	}
+	GrappleTime += DeltaTime;
+	// The rope winds in; the stick bends the path a little (round a corner, past a branch).
+	const FVector Want = To / Dist * GrappleSpeed + Acceleration.GetSafeNormal2D() * 260.0;
+	Velocity += (Want - Velocity).GetClampedToMaxSize(GrappleAcceleration * DeltaTime);
+
+	Iterations++;
+	bJustTeleported = false;
+	const FVector Delta = Velocity * DeltaTime;
+	FHitResult Hit(1.f);
+	SafeMoveUpdatedComponent(Delta, UpdatedComponent->GetComponentQuat(), true, Hit);
+	if (Hit.Time < 1.f)
+	{
+		HandleImpact(Hit, DeltaTime, Delta);
+		SlideAlongSurface(Delta, 1.f - Hit.Time, Hit.Normal, Hit, true);
+	}
+	if (!bJustTeleported)
+	{
+		const FVector Moved = (UpdatedComponent->GetComponentLocation() - OldLocation) / DeltaTime;
+		GrappleBlockedTime = Hit.bBlockingHit && Moved.Size() < 300.0 ? GrappleBlockedTime + DeltaTime : 0.f;
+		if (Hit.bBlockingHit)
+		{
+			Velocity = Moved;
+		}
 	}
 }
 
@@ -875,6 +1025,10 @@ void ULECharacterMovementComponent::ClearPendingServerTraversal()
 void ULECharacterMovementComponent::OnMovementModeChanged(EMovementMode PreviousMovementMode, uint8 PreviousCustomMode)
 {
 	Super::OnMovementModeChanged(PreviousMovementMode, PreviousCustomMode);
+	if (PreviousMovementMode == MOVE_Custom && PreviousCustomMode == static_cast<uint8>(ELECustomMovementMode::Grapple))
+	{
+		GrappleCooldownRemaining = FMath::Max(GrappleCooldownRemaining, GrappleCooldown); // also when a ledge was caught on the way
+	}
 	if (MovementMode == MOVE_Falling && PreviousMovementMode != MOVE_Falling)
 	{
 		// Quantised so the client's and the server's simulations agree on the air speed cap.

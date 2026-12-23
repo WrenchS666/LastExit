@@ -66,6 +66,9 @@ public:
 	/** Heavy hit: path following pauses for Duration, then resumes where it was (state unchanged). */
 	void NotifyStaggered(float Duration);
 
+	/** Shot down: drops its target (no alarm for the others) and is dazed when it gets up. */
+	void NotifyStunned(float Duration);
+
 	/** Director: behaviour and home were set on the pawn (after possession). */
 	void ApplyBehavior(uint8 InFeedingVariant);
 
@@ -79,10 +82,10 @@ public:
 	bool IsInCombat() const { return State == ELEZombieState::Chase || State == ELEZombieState::Attack || State == ELEZombieState::Search; }
 
 	UPROPERTY(EditAnywhere, Category = "LastExit|Zombie AI")
-	float SightRadius = 2600.f;
+	float SightRadius = 2100.f;
 
 	UPROPERTY(EditAnywhere, Category = "LastExit|Zombie AI")
-	float LoseSightRadius = 3200.f;
+	float LoseSightRadius = 2700.f;
 
 	UPROPERTY(EditAnywhere, Category = "LastExit|Zombie AI")
 	float SightHalfAngle = 60.f;
@@ -92,7 +95,7 @@ public:
 
 	/** Seconds without seeing the target before the chase turns into a search. */
 	UPROPERTY(EditAnywhere, Category = "LastExit|Zombie AI")
-	float LoseSightTime = 4.f;
+	float LoseSightTime = 3.f;
 
 	UPROPERTY(EditAnywhere, Category = "LastExit|Zombie AI")
 	float SearchDuration = 8.f;
@@ -102,15 +105,23 @@ public:
 
 	/** Zombies within this distance of one that spots a player join the chase. */
 	UPROPERTY(EditAnywhere, Category = "LastExit|Zombie AI")
-	float AlertRadius = 1500.f;
+	float AlertRadius = 800.f;
 
 	/** A gunshot / explosion closer than this makes the zombie chase the shooter instead of investigating the spot. */
 	UPROPERTY(EditAnywhere, Category = "LastExit|Zombie AI")
-	float CloseShotRadius = 2000.f;
+	float CloseShotRadius = 1000.f;
 
 	/** Seconds a zombie waits below a player it cannot reach (roof, container) before it gives up and searches. */
 	UPROPERTY(EditAnywhere, Category = "LastExit|Zombie AI")
-	float UnreachableGiveUpTime = 7.f;
+	float UnreachableGiveUpTime = 5.f;
+
+	/** After giving up on a player it cannot reach, the zombie ignores that player for this long unless they come down close by. */
+	UPROPERTY(EditAnywhere, Category = "LastExit|Zombie AI")
+	float UnreachableIgnoreTime = 20.f;
+
+	/** A zombie that got up after a stun only goes on at a player closer than this; otherwise it has lost them. */
+	UPROPERTY(EditAnywhere, Category = "LastExit|Zombie AI")
+	float DazedSightRange = 700.f;
 
 protected:
 	virtual void OnPossess(APawn* InPawn) override;
@@ -125,6 +136,8 @@ protected:
 	void SetState(ELEZombieState NewState);
 	bool IsValidTarget(const AActor* Actor) const;
 	bool CanSeeTarget() const;
+	/** False when the player already has le.Zombies.MaxChasers zombies after them (and this one is not right next to them) or is being ignored. */
+	bool MayChase(const AActor* Player) const;
 	void StartChase(AActor* NewTarget, bool bAlertOthers);
 	void MoveToRandomPoint(const FVector& Center, float Radius);
 	void RestartThinkTimer();
@@ -166,6 +179,9 @@ protected:
 	bool bHasSlot = false;
 	TWeakObjectPtr<AActor> SlotTarget;
 	double UnreachableSince = -1.0;
+	TWeakObjectPtr<AActor> IgnoredPlayer;
+	double IgnoreUntil = -1.0;
+	double DazedUntil = -1.0;
 	FName LastNoiseTag;
 	ECrowdSimulationState AppliedCrowdState = ECrowdSimulationState::Enabled;
 

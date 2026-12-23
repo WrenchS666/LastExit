@@ -53,3 +53,6 @@ Content/JustBStudios/
 
 # Downloaded CC0 scans (Poly Haven); the imported .uasset files are tracked
 SourceArt/Downloaded/
+
+# Made again by Tools/forestcity/layout.py
+SourceArt/Generated/ForestCity/terrain.npz

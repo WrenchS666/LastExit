@@ -45,3 +45,12 @@ the effect and multicasts the shot. Hit-scan, no bullet drop.
 
 **Assets:** `Tools/blender/build_pistol.py` (own model, no brand; bakes the textures), `Tools/make_recorded_sounds.py`
 (recordings of a real 9 mm pistol), `Tools/import_pistol.py`. Test: `Tools/run_pistol_test.py` -> `Saved/LE_PistolTest.txt`, `Saved/PistolShots`.
+
+## Abilities (`Player/LEAbilityComponent`)
+| Key | |
+| --- | --- |
+| V | front kick: up to 3 zombies (or players of another team) in front within 2.1 m go down; 4 s cooldown |
+| Q / LB | grapple hook: 4 to 28 m, pulls to the point in view (small `o` when it would hold), Space lets go; 6 s cooldown |
+
+The kick is decided on the server (0.21 s after the press); the leg is moved by `FLEAnimNode_WeaponArms::SolveKick`. The hook is a predicted custom
+movement mode (`PhysGrapple`, FLAG_Custom_2): client and server find the point from the view sent with the move. Test: `Tools/run_abilities_test.py`.

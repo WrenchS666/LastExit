@@ -60,9 +60,9 @@ The first squad on board wins. **Movement and route choice matter more than kill
 An abandoned mill town in a fir forest, at night in a storm, 310 × 310 m. Four equal quarters turn around a walled hospital in the centre.
 * **Teams**: four, one per corner; every team has the same streets, distances and choices.
 * **Way in**: woods with trails, cabins on the old logging road, then the town: brick and concrete blocks, overgrown asphalt, fallen
-  trees, yards, scaffolds and plank bridges to the roofs.
+  trees, yards, fire escapes and plank bridges to the roofs.
 * **Objective**: start 3 of the 4 generators (clock tower, sawmill, church, market hall). Cranking takes 12 s and is heard 60 m away.
-* **Then** the two steel gates of the hospital open. No stair goes all the way up: stairs, scaffold ladders, lift shaft, beams
+* **Then** the two steel gates of the hospital open. No stair goes all the way up: stairs, scaffold stairs, lift shaft, beams
   over a collapsed floor, crates through a ceiling, outside ladder, roof.
 * **Extraction**: helipad on the roof (30 m up), 45 s hold, all living teammates.
 * **Dark**: torch on F; everybody sees it.
