@@ -4,6 +4,11 @@
 #include "Core/LEGameMode.h"
 #include "Core/LEGameState.h"
 #include "Core/LEPlayerState.h"
+#include "Core/LESessionSubsystem.h"
+#include "Core/LEUserSettings.h"
+#include "Components/InputComponent.h"
+#include "Engine/GameInstance.h"
+#include "UI/LEHUD.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "Player/LECharacter.h"
@@ -19,6 +24,112 @@ void ALEPlayerController::BeginPlay()
 	{
 		SetInputMode(FInputModeGameOnly());
 		bShowMouseCursor = false;
+		if (const ULEUserSettings* Settings = ULEUserSettings::Get())
+		{
+			Settings->ApplyVolume(GetWorld());
+		}
+	}
+}
+
+void ALEPlayerController::SetupInputComponent()
+{
+	Super::SetupInputComponent();
+	// Interface keys. In the editor Esc ends the session, so P opens the menu there too.
+	for (const FKey& Key : { EKeys::Escape, EKeys::P, EKeys::Gamepad_Special_Right })
+	{
+		InputComponent->BindKey(Key, IE_Pressed, this, &ALEPlayerController::OnMenuKey);
+	}
+	InputComponent->BindKey(EKeys::Enter, IE_Pressed, this, &ALEPlayerController::OnChatKey);
+	for (const FKey& Key : { EKeys::Tab, EKeys::Gamepad_Special_Left })
+	{
+		InputComponent->BindKey(Key, IE_Pressed, this, &ALEPlayerController::OnScoreDown);
+		InputComponent->BindKey(Key, IE_Released, this, &ALEPlayerController::OnScoreUp);
+	}
+}
+
+ALEHUD* ALEPlayerController::GetLEHUD() const
+{
+	return Cast<ALEHUD>(GetHUD());
+}
+
+void ALEPlayerController::OnMenuKey()
+{
+	if (ALEHUD* H = GetLEHUD())
+	{
+		H->OpenPauseMenu();
+	}
+}
+
+void ALEPlayerController::OnChatKey()
+{
+	if (ALEHUD* H = GetLEHUD())
+	{
+		H->OpenChat();
+	}
+}
+
+void ALEPlayerController::OnScoreDown()
+{
+	if (ALEHUD* H = GetLEHUD())
+	{
+		H->ShowScores(true);
+	}
+}
+
+void ALEPlayerController::OnScoreUp()
+{
+	if (ALEHUD* H = GetLEHUD())
+	{
+		H->ShowScores(false);
+	}
+}
+
+void ALEPlayerController::AcknowledgePossession(APawn* P)
+{
+	Super::AcknowledgePossession(P);
+	if (const ULEUserSettings* Settings = ULEUserSettings::Get())
+	{
+		Settings->ApplyTo(Cast<ALECharacter>(P));
+	}
+}
+
+void ALEPlayerController::Server_JoinTeam_Implementation(uint8 TeamId)
+{
+	if (ALEGameMode* GM = GetWorld()->GetAuthGameMode<ALEGameMode>())
+	{
+		GM->JoinTeam(GetPlayerState<ALEPlayerState>(), TeamId);
+	}
+}
+
+void ALEPlayerController::Server_SetReady_Implementation(bool bReady)
+{
+	if (ALEPlayerState* PS = GetPlayerState<ALEPlayerState>())
+	{
+		PS->SetReady(bReady);
+	}
+}
+
+void ALEPlayerController::Server_ToggleStart_Implementation()
+{
+	if (ALEGameMode* GM = GetWorld()->GetAuthGameMode<ALEGameMode>())
+	{
+		GM->ToggleStart(this);
+	}
+}
+
+void ALEPlayerController::Server_Kick_Implementation(APlayerState* Target)
+{
+	if (ALEGameMode* GM = GetWorld()->GetAuthGameMode<ALEGameMode>())
+	{
+		GM->Kick(this, Target);
+	}
+}
+
+void ALEPlayerController::ClientWasKicked_Implementation(const FText& KickReason)
+{
+	if (ULESessionSubsystem* Sessions = GetGameInstance() ? GetGameInstance()->GetSubsystem<ULESessionSubsystem>() : nullptr)
+	{
+		Sessions->SetProblem(TEXT("KICKED"));
 	}
 }
 
@@ -71,10 +182,10 @@ void ALEPlayerController::Server_SendTeamMessage_Implementation(const FString& M
 
 void ALEPlayerController::Client_ReceiveTeamMessage_Implementation(const FString& SenderName, const FString& Message)
 {
-	RecentTeamMessages.Add(FString::Printf(TEXT("[TEAM] %s: %s"), *SenderName, *Message));
-	if (RecentTeamMessages.Num() > 5)
+	Chat.Add({ SenderName, Message, FPlatformTime::Seconds() });
+	if (Chat.Num() > 8)
 	{
-		RecentTeamMessages.RemoveAt(0);
+		Chat.RemoveAt(0);
 	}
 	OnTeamMessage.Broadcast(SenderName, Message);
 }

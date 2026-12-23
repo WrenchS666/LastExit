@@ -14,6 +14,8 @@ void ALEPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ALEPlayerState, TeamId);
 	DOREPLIFETIME(ALEPlayerState, LifeState);
+	DOREPLIFETIME(ALEPlayerState, bReady);
+	DOREPLIFETIME(ALEPlayerState, bHost);
 	DOREPLIFETIME(ALEPlayerState, bExtracted);
 	DOREPLIFETIME(ALEPlayerState, ApproxLocation);
 }

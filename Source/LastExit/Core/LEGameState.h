@@ -47,7 +47,19 @@ public:
 	UFUNCTION(BlueprintPure, Category = "LastExit|Power") int32 GetPowerRequired() const { return PowerRequired; }
 	UFUNCTION(BlueprintPure, Category = "LastExit|Power") bool HasPower() const { return PowerRunning >= PowerRequired; }
 
+	/** The match waits in the lobby: nobody has a body yet, squads can be changed. */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Lobby") bool IsInLobby() const { return bInLobby; }
+	UFUNCTION(BlueprintPure, Category = "LastExit|Lobby") const FString& GetMatchName() const { return MatchName; }
+	UFUNCTION(BlueprintPure, Category = "LastExit|Lobby") int32 GetPlayersPerTeam() const { return PlayersPerTeam; }
+	UFUNCTION(BlueprintPure, Category = "LastExit|Lobby") bool HasCompanions() const { return bCompanions; }
+	/** 0 few, 1 normal, 2 many. */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Lobby") int32 GetZombieLevel() const { return ZombieLevel; }
+	/** Seconds since the match began (0 before; stands still once it is over). */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Match") float GetMatchSeconds() const;
+
 	// ---- Server only ----
+	void SetLobby(bool bNew) { bInLobby = bNew; ForceNetUpdate(); }
+	void SetMatchInfo(const FString& Name, int32 InPlayersPerTeam, bool bMates, uint8 Zombies) { MatchName = Name; PlayersPerTeam = InPlayersPerTeam; bCompanions = bMates; ZombieLevel = Zombies; }
 	void SetPower(int32 Running, int32 Required) { PowerRunning = Running; PowerRequired = Required; ForceNetUpdate(); }
 	void SetMatchPhase(ELEMatchPhase NewPhase, float Duration);
 	void SetWinningTeam(uint8 TeamId) { WinningTeam = TeamId; }
@@ -72,6 +84,27 @@ protected:
 
 	UPROPERTY(Replicated)
 	int32 NumTeams = 4;
+
+	UPROPERTY(Replicated)
+	bool bInLobby = false;
+
+	UPROPERTY(Replicated)
+	bool bCompanions = true;
+
+	UPROPERTY(Replicated)
+	uint8 ZombieLevel = 1;
+
+	UPROPERTY(Replicated)
+	FString MatchName;
+
+	UPROPERTY(Replicated)
+	int32 PlayersPerTeam = 3;
+
+	UPROPERTY(Replicated)
+	float MatchStartServerTime = -1.f;
+
+	UPROPERTY(Replicated)
+	float MatchEndServerTime = -1.f;
 
 	UPROPERTY(Replicated)
 	int32 PowerRunning = 0;

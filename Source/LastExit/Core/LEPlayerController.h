@@ -36,6 +36,14 @@ struct FLETeammateInfo
 	bool bExtracted = false;
 };
 
+/** One chat message on the receiving machine. */
+struct FLEChatLine
+{
+	FString Sender;
+	FString Text;
+	double Time = 0.0;
+};
+
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FLEOnTeamMessage, const FString&, SenderName, const FString&, Message);
 
 UCLASS()
@@ -64,8 +72,17 @@ public:
 	UFUNCTION(Exec)
 	void TeamSay(const FString& Message);
 
-	/** Last few team messages for the HUD. */
-	const TArray<FString>& GetRecentTeamMessages() const { return RecentTeamMessages; }
+	/** Last few messages, oldest first. */
+	const TArray<FLEChatLine>& GetChat() const { return Chat; }
+
+	// ---------- Lobby ----------
+	UFUNCTION(Server, Reliable) void Server_JoinTeam(uint8 TeamId);
+	UFUNCTION(Server, Reliable) void Server_SetReady(bool bReady);
+	/** Only the host's machine may do these. */
+	UFUNCTION(Server, Reliable) void Server_ToggleStart();
+	UFUNCTION(Server, Reliable) void Server_Kick(APlayerState* Target);
+
+	virtual void ClientWasKicked_Implementation(const FText& KickReason) override;
 
 	/** AI teammate order (keys 1-4 on the owning machine) with the point the player looked at. */
 	UFUNCTION(Server, Reliable)
@@ -80,7 +97,15 @@ protected:
 	void Server_SendTeamMessage(const FString& Message);
 
 	virtual void BeginPlay() override;
+	virtual void SetupInputComponent() override;
+	virtual void AcknowledgePossession(APawn* P) override;
 
 private:
-	TArray<FString> RecentTeamMessages;
+	class ALEHUD* GetLEHUD() const;
+	void OnMenuKey();
+	void OnChatKey();
+	void OnScoreDown();
+	void OnScoreUp();
+
+	TArray<FLEChatLine> Chat;
 };

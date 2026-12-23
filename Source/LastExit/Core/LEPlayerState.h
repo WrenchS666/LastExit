@@ -40,7 +40,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "LastExit|Team")
 	FVector GetApproxLocation() const { return ApproxLocation; }
 
+	UFUNCTION(BlueprintPure, Category = "LastExit|Lobby") bool IsReady() const { return bReady; }
+	/** The machine this player sits at runs the match. */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Lobby") bool IsHost() const { return bHost; }
+
 	// ---- Server only ----
+	void SetReady(bool bNew) { bReady = bNew; ForceNetUpdate(); }
+	void SetHost(bool bNew) { bHost = bNew; }
 	void SetTeamId(uint8 NewTeamId);
 	void SetLifeState(ELELifeState NewState);
 	void SetExtracted(bool bNewExtracted);
@@ -61,6 +67,12 @@ protected:
 
 	UPROPERTY(Replicated)
 	ELELifeState LifeState = ELELifeState::Alive;
+
+	UPROPERTY(Replicated)
+	bool bReady = false;
+
+	UPROPERTY(Replicated)
+	bool bHost = false;
 
 	UPROPERTY(Replicated)
 	bool bExtracted = false;

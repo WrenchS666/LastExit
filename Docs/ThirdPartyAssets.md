@@ -12,6 +12,8 @@
 | The Free Firearm Sound Library: Walther PPQ 9 mm, shots (near, behind the shooter, far), magazine, slide, dry fire (mirror github.com/buddingmonkey/FreeFirearmsSFXLibrary) | Ben Jaszczak, Brian Nelson, Kevin Heras, Matthew Nanney | CC0 1.0 | Pistol sounds (`Tools/make_recorded_sounds.py`) |
 | "40 CC0 water / splash / slime SFX" (rain), "100 CC0 SFX #2" (thunder), "100 CC0 wood and metal SFX" (squeaks), from the same CC0 collection | rubberduck (OpenGameArt) | CC0 1.0 | Rain, thunder, creaking trees |
 | The FilmCow Royalty Free Sound Effects Library (recorded pack) | filmcow.itch.io/filmcow-sfx | Royalty free, personal and commercial projects, no credit needed. Not for national government or law enforcement projects or hate groups. Redistribution of the raw files is not addressed on the page: only edited sounds are in the project, the originals are not in Git | Steps on leaves, grass and dirt, falling bodies, branches, wind in the trees, part of the zombie voices, generator (idling car), dripping water, bullet hits, casings |
+| Big Shoulders Stencil (Bold, ExtraBold), Barlow Condensed (SemiBold), Share Tech Mono | The Big Shoulders Project Authors; The Barlow Project Authors; Carrois Type Design (npm packages `@expo-google-fonts/*`) | SIL Open Font License 1.1, texts next to the fonts | Interface (`Content/LastExit/UI/Fonts`) |
+| Kenney "Impact Sounds" (metal, plate, bell) | kenney.nl | CC0 1.0 | Interface sounds (`/Game/LastExit/Audio/UI`, `Tools/make_ui_sounds.sh`) |
 | Mixamo "Gas Mask" survivor character (`Ch35_nonPBR`) | mixamo.com (Adobe), same account, 12 Dec 2026 | Mixamo terms (as above) | Player character model (`/Game/LastExit/Characters/Player/Mixamo`, retargeted from GASP at runtime) |
 
 ## Rules

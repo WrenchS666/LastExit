@@ -6,11 +6,14 @@
 
 #include "Core/LEGameState.h"
 #include "Core/LEPlayerController.h"
+#include "Core/LESessionSubsystem.h"
 #include "Core/LEPlayerState.h"
 #include "Core/LETeamSpawnPoint.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/GameSession.h"
 #include "GameFramework/Pawn.h"
+#include "Kismet/GameplayStatics.h"
 #include "Match/LEExtractionZone.h"
 #include "Player/LECharacter.h"
 #include "TimerManager.h"
@@ -47,6 +50,92 @@ void ALEGameMode::InitGameState()
 	if (ALEGameState* GS = GetLEGameState())
 	{
 		GS->SetNumTeams(NumTeams);
+		GS->SetMatchInfo(MatchName, PlayersPerTeam, bSpawnCompanions, static_cast<uint8>(ZombieLevel));
+		GS->SetLobby(bLobby);
+	}
+}
+
+void ALEGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
+{
+	Super::InitGame(MapName, Options, ErrorMessage);
+	bLobby = UGameplayStatics::HasOption(Options, TEXT("Lobby"));
+	MatchName = UGameplayStatics::ParseOption(Options, TEXT("Server")).Left(24);
+	NumTeams = FMath::Clamp(UGameplayStatics::GetIntOption(Options, TEXT("Squads"), NumTeams), 1, 4);
+	ZombieLevel = FMath::Clamp(UGameplayStatics::GetIntOption(Options, TEXT("Zombies"), ZombieLevel), 0, 2);
+	if (UGameplayStatics::HasOption(Options, TEXT("Mates")))
+	{
+		bSpawnCompanions = UGameplayStatics::GetIntOption(Options, TEXT("Mates"), 1) != 0;
+	}
+	if (UGameplayStatics::HasOption(Options, TEXT("Match")))
+	{
+		StartCountdown = 4.f; // alone: nobody to wait for
+	}
+}
+
+bool ALEGameMode::PlayerCanRestart_Implementation(APlayerController* Player)
+{
+	return !bLobby && Super::PlayerCanRestart_Implementation(Player);
+}
+
+int32 ALEGameMode::CountTeam(uint8 TeamId) const
+{
+	const ALEGameState* GS = GetLEGameState();
+	return GS ? GS->GetTeamMembers(TeamId).Num() : 0;
+}
+
+void ALEGameMode::JoinTeam(ALEPlayerState* Player, uint8 TeamId)
+{
+	if (bLobby && Player && TeamId < NumTeams && Player->GetTeamId() != TeamId && CountTeam(TeamId) < PlayersPerTeam)
+	{
+		Player->SetTeamId(TeamId);
+		Player->SetReady(false);
+	}
+}
+
+void ALEGameMode::ToggleStart(APlayerController* By)
+{
+	if (!bLobby || !By || !By->IsLocalController())
+	{
+		return;
+	}
+	if (GetMatchPhase() == ELEMatchPhase::Starting)
+	{
+		SetPhase(ELEMatchPhase::WaitingForPlayers, 0.f);
+	}
+	else if (GetMatchPhase() == ELEMatchPhase::WaitingForPlayers)
+	{
+		SetPhase(ELEMatchPhase::Starting, 5.f);
+	}
+}
+
+void ALEGameMode::Kick(APlayerController* By, APlayerState* Target)
+{
+	APlayerController* PC = Target ? Target->GetPlayerController() : nullptr;
+	if (By && By->IsLocalController() && PC && PC != By && GameSession)
+	{
+		UE_LOG(LogLastExitGame, Display, TEXT("[Server] %s kicked"), *Target->GetPlayerName());
+		GameSession->KickPlayer(PC, FText::FromString(TEXT("kicked")));
+	}
+}
+
+void ALEGameMode::SpawnEverybody()
+{
+	bLobby = false;
+	if (ALEGameState* GS = GetLEGameState())
+	{
+		GS->SetLobby(false);
+	}
+	if (ULESessionSubsystem* Sessions = GetGameInstance() ? GetGameInstance()->GetSubsystem<ULESessionSubsystem>() : nullptr)
+	{
+		Sessions->SetPhase(false);
+	}
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		APlayerController* PC = It->Get();
+		if (PC && !PC->GetPawn())
+		{
+			RestartPlayer(PC);
+		}
 	}
 }
 
@@ -79,6 +168,17 @@ void ALEGameMode::BeginPlay()
 		}
 	}
 
+	if (HordeDirector && ZombieLevel != 1)
+	{
+		const float Scale = ZombieLevel == 0 ? 0.5f : 1.6f;
+		HordeDirector->BaseActive = FMath::RoundToInt(HordeDirector->BaseActive * Scale);
+		HordeDirector->ActivePerPlayer = FMath::RoundToInt(HordeDirector->ActivePerPlayer * Scale);
+	}
+	if (ULESessionSubsystem* Sessions = bLobby && GetGameInstance() ? GetGameInstance()->GetSubsystem<ULESessionSubsystem>() : nullptr)
+	{
+		Sessions->SetPhase(true);
+	}
+
 	SetPhase(ELEMatchPhase::WaitingForPlayers, 0.f);
 	GetWorldTimerManager().SetTimer(MatchTimer, this, &ALEGameMode::UpdateMatch, 0.5f, true);
 }
@@ -96,6 +196,10 @@ void ALEGameMode::PostLogin(APlayerController* NewPlayer)
 {
 	// Team must be known before the player is spawned (spawn point is chosen per team).
 	AssignTeam(NewPlayer);
+	if (ALEPlayerState* PS = NewPlayer ? NewPlayer->GetPlayerState<ALEPlayerState>() : nullptr)
+	{
+		PS->SetHost(NewPlayer->IsLocalController());
+	}
 	Super::PostLogin(NewPlayer);
 }
 
@@ -212,7 +316,7 @@ void ALEGameMode::UpdateMatch()
 	switch (GetMatchPhase())
 	{
 	case ELEMatchPhase::WaitingForPlayers:
-		if (GetNumPlayers() >= MinPlayersToStart)
+		if (!bLobby && GetNumPlayers() >= MinPlayersToStart) // a lobby waits for its host
 		{
 			SetPhase(ELEMatchPhase::Starting, StartCountdown);
 		}
@@ -225,6 +329,10 @@ void ALEGameMode::UpdateMatch()
 		}
 		else if (bTimeUp || PhaseDuration <= 0.f)
 		{
+			if (bLobby)
+			{
+				SpawnEverybody();
+			}
 			SetPhase(ELEMatchPhase::InProgress, ExtractionUnlockDelay);
 		}
 		break;
@@ -302,7 +410,7 @@ void ALEGameMode::BroadcastTeamMessage(ALEPlayerState* Sender, const FString& Me
 	{
 		ALEPlayerController* PC = Cast<ALEPlayerController>(It->Get());
 		const ALEPlayerState* PS = PC ? PC->GetPlayerState<ALEPlayerState>() : nullptr;
-		if (PS && PS->GetTeamId() == Sender->GetTeamId())
+		if (PS && (bLobby || PS->GetTeamId() == Sender->GetTeamId())) // the lobby talks to everybody
 		{
 			PC->Client_ReceiveTeamMessage(Sender->GetPlayerName(), Clean);
 		}
@@ -350,3 +458,14 @@ void ALEGameMode::SpawnCompanionFor(ALECharacter* Leader)
 	AI->Possess(Mate);
 	UE_LOG(LogLastExitGame, Display, TEXT("[Server] AI teammate %s spawned for %s"), *Mate->GetName(), *Leader->GetName());
 }
+
+#if !UE_BUILD_SHIPPING
+static FAutoConsoleCommandWithWorldAndArgs GLETestFinish(TEXT("le.Test.Finish"), TEXT("Server: ends the match at once; squad 0-3 has won."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		if (ALEGameMode* GM = World ? World->GetAuthGameMode<ALEGameMode>() : nullptr)
+		{
+			GM->NotifyTeamExtracted(nullptr, Args.Num() ? static_cast<uint8>(FMath::Clamp(FCString::Atoi(*Args[0]), 0, 3)) : 0);
+		}
+	}));
+#endif

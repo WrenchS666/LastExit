@@ -13,7 +13,8 @@ Animation Sample set (`PoseSearch`, `Chooser`, `AnimationWarping`, `AnimationLoc
 ```
 Source/LastExit/
   Core/      LETypes (enums, traversal data, log), LEGameMode (spawns the horde director), LEGameState,
-             LEPlayerState, LEPlayerController, LETeamSpawnPoint, LEGameInstance
+             LEPlayerState, LEPlayerController, LETeamSpawnPoint, LEGameInstance,
+             LEMenuGameMode, LESessionSubsystem, LEUserSettings, LELocalPlayer
   Animation/ LEGASPBridge (reflection helpers for GASP's Blueprint structs/enums), LERetargetAnimInstance
              (native runtime retarget onto the visible body), LETraversalWarping (warp windows)
   Player/    LECharacter (GASP driver + visible body, noise, downed), LEBodycamComponent, LEVitalsComponent
@@ -23,7 +24,7 @@ Source/LastExit/
              LEZombieSpawnZone, LEZombieSubsystem (registry, client visual LOD, perf sampling), LEZombieTypes
 Source/LastExitEditor/  LEGraphTools (implement a Blueprint interface with variables, compile, PIE settings)
   Match/     LEExtractionZone
-  UI/        LEHUD (canvas, asset-free)
+  UI/        LEUIStyle, LEWidgets, LERoot, LEHudView, LEHUD (Slate, see Interface.md)
 Tools/forestcity/             main map: textures, Blender kit, city plan, Unreal builder
 Tools/make_lens_material.py   makes the bodycam lens material
 Tools/zombie/                 zombie bodies and animations (rig.py, clips.py), previews without Unreal
@@ -49,7 +50,7 @@ Tools/run_zombie_city_test.py   scripted 2-player PIE test base used by the othe
 | `ULECharacterMovementComponent` | Sprint/crouch/slide simulation, montage-traversal state, client-move synchronisation | predicted + server-validated |
 | `ULEParkourComponent` | Obstacle scan, traversal events, server re-validation | owner + server |
 | `ALEExtractionZone` | Extraction rules, helicopter state | server decides, clients animate |
-| `ALEHUD` | Prototype UI | local |
+| `ALEHUD` / `SLERoot` | Interface: HUD, menus, lobby (Interface.md) | local |
 
 ## Design rules followed
 * **Event-driven over Tick**: game mode uses a 0.5 s timer, the extraction zone a 0.25 s timer; the parkour component

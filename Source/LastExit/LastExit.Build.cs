@@ -8,6 +8,8 @@ public class LastExit : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
+		bUseUnity = false; // the interface files open the LEUI namespace; keep that out of the others
+
 		PublicDependencyModuleNames.AddRange(new string[] {
 			"Core",
 			"CoreUObject",
@@ -26,7 +28,16 @@ public class LastExit : ModuleRules
 			"AnimGraphRuntime"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { });
+		PrivateDependencyModuleNames.AddRange(new string[] {
+			"Slate",
+			"SlateCore",
+			"ApplicationCore",
+			"MoviePlayer",
+			"OnlineSubsystem",
+			"OnlineSubsystemUtils",
+			"Sockets",
+			"RenderCore"
+		});
 
 		// Allows includes such as "Core/LETypes.h" from anywhere in the module.
 		PublicIncludePaths.Add(ModuleDirectory);

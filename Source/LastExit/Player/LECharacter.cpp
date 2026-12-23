@@ -1136,7 +1136,7 @@ void ALECharacter::HandleLook(const FInputActionValue& Value)
 		Axis *= 0.35; // dazed
 	}
 	AddControllerYawInput(Axis.X);
-	AddControllerPitchInput(Axis.Y);
+	AddControllerPitchInput(bInvertLook ? -Axis.Y : Axis.Y);
 }
 
 void ALECharacter::FaceRotation(FRotator NewControlRotation, float DeltaTime)
@@ -1151,6 +1151,17 @@ void ALECharacter::FaceRotation(FRotator NewControlRotation, float DeltaTime)
 		}
 	}
 	Super::FaceRotation(NewControlRotation, DeltaTime);
+}
+
+void ALECharacter::GetHeavyAssets(TArray<FSoftObjectPath>& Out) const
+{
+	for (const FSoftObjectPath& Path : { DriverAnimClass.ToSoftObjectPath(), DriverMesh.ToSoftObjectPath(), PlayerBodyMesh.ToSoftObjectPath(), PlayerBodyRetargeter.ToSoftObjectPath() })
+	{
+		if (Path.IsValid())
+		{
+			Out.Add(Path);
+		}
+	}
 }
 
 ALEButton* ALECharacter::FindInteractTarget() const

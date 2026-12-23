@@ -25,7 +25,7 @@ project = os.path.abspath(unreal.Paths.get_project_file_path())
 saved = os.path.abspath(unreal.Paths.project_saved_dir())
 log_path = os.path.join(saved, "Logs", "LE_PerfTest.log")
 cmds = "stat unit,le.Test.Target 0,le.Test.AutoRun 2,csvprofile frames=%d" % frames
-cmdline = ('"%s" "%s" %s -game -windowed -ResX=1280 -ResY=720 -nosound -csvGpuStats -abslog="%s" '
+cmdline = ('"%s" "%s" %s -game -SkipMenu -windowed -ResX=1280 -ResY=720 -nosound -csvGpuStats -abslog="%s" '
            '-ExecCmds="%s"') % (exe, project, map_path, log_path, cmds)
 unreal.log("LastExit perf test: " + cmdline)
 subprocess.Popen(cmdline)

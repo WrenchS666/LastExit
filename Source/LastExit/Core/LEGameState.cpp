@@ -15,6 +15,13 @@ void ALEGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME(ALEGameState, PhaseEndServerTime);
 	DOREPLIFETIME(ALEGameState, WinningTeam);
 	DOREPLIFETIME(ALEGameState, NumTeams);
+	DOREPLIFETIME(ALEGameState, bInLobby);
+	DOREPLIFETIME(ALEGameState, bCompanions);
+	DOREPLIFETIME(ALEGameState, ZombieLevel);
+	DOREPLIFETIME(ALEGameState, MatchName);
+	DOREPLIFETIME(ALEGameState, PlayersPerTeam);
+	DOREPLIFETIME(ALEGameState, MatchStartServerTime);
+	DOREPLIFETIME(ALEGameState, MatchEndServerTime);
 	DOREPLIFETIME(ALEGameState, PowerRunning);
 	DOREPLIFETIME(ALEGameState, PowerRequired);
 	DOREPLIFETIME(ALEGameState, ExtractionZone);
@@ -27,6 +34,16 @@ float ALEGameState::GetPhaseTimeRemaining() const
 		return -1.f;
 	}
 	return FMath::Max(0.f, PhaseEndServerTime - static_cast<float>(GetServerWorldTimeSeconds()));
+}
+
+float ALEGameState::GetMatchSeconds() const
+{
+	if (MatchStartServerTime < 0.f)
+	{
+		return 0.f;
+	}
+	const float Now = MatchEndServerTime >= 0.f ? MatchEndServerTime : static_cast<float>(GetServerWorldTimeSeconds());
+	return FMath::Max(0.f, Now - MatchStartServerTime);
 }
 
 TArray<ALEPlayerState*> ALEGameState::GetTeamMembers(uint8 TeamId) const
@@ -50,6 +67,15 @@ void ALEGameState::SetMatchPhase(ELEMatchPhase NewPhase, float Duration)
 		return;
 	}
 	MatchPhase = NewPhase;
+	const float Now = static_cast<float>(GetServerWorldTimeSeconds());
+	if (NewPhase == ELEMatchPhase::InProgress)
+	{
+		MatchStartServerTime = Now;
+	}
+	else if (NewPhase == ELEMatchPhase::Completed)
+	{
+		MatchEndServerTime = Now;
+	}
 	PhaseEndServerTime = Duration > 0.f ? static_cast<float>(GetServerWorldTimeSeconds()) + Duration : -1.f;
 	OnRep_MatchPhase();
 }

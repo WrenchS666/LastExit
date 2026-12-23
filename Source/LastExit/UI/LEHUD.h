@@ -1,4 +1,4 @@
-// LAST EXIT - prototype canvas HUD (match phase, teammates, extraction marker, movement readout).
+// LAST EXIT - owner of the in-game interface (heads-up display, lobby, pause menu, chat, scores).
 
 #pragma once
 
@@ -6,28 +6,22 @@
 #include "GameFramework/HUD.h"
 #include "LEHUD.generated.h"
 
-/**
- * Minimal, asset-free HUD drawn on the canvas so the prototype is readable without UMG widgets.
- * Replace with UMG later; all data comes from public Blueprint-callable getters.
- */
+class SLERoot;
+
+/** Puts SLERoot on the player's screen. Everything visible is drawn there; all data comes from public getters. */
 UCLASS()
 class LASTEXIT_API ALEHUD : public AHUD
 {
 	GENERATED_BODY()
 
 public:
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|HUD")
-	TArray<FLinearColor> TeamColors;
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|HUD")
-	bool bShowMovementDebug = true;
-
-	ALEHUD();
-
-	virtual void DrawHUD() override;
-
-	FLinearColor GetTeamColor(uint8 TeamId) const;
+	void OpenPauseMenu();
+	void OpenChat();
+	void ShowScores(bool bShow);
 
 private:
-	void DrawWorldMarker(const FVector& WorldLocation, const FString& Label, const FLinearColor& Colour);
+	TSharedPtr<SLERoot> Root;
 };

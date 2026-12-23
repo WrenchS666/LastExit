@@ -18,6 +18,7 @@ Movement beats firepower.
 | Zombie performance: distance LOD for AI / movement / network, players-only sight, de-duplicated paths, dormancy, 4 mesh LODs, client shadow culling | implemented, measured (Docs/AI_Design.md) |
 | Zombie hit reactions: procedural directional flinch + directional / heavy clips, stagger, replicated state | implemented, tested on a 2-player listen server |
 | Teams (4 × 3, configurable), team spawns, teammate HUD, team messages | implemented |
+| Main menu, host / join (local network or address), lobby with squads, settings, HUD, scores, results | implemented |
 | Match phases + helicopter extraction + victory | implemented (graybox helicopter) |
 | Main map `L_Grayhollow` (4 teams, night storm) + movement gym generators | implemented (`Tools/forestcity/`, `Tools/build_traversal_gym.py`) |
 | Sound: zombie voices, footsteps by surface, forest, storm, pistol | implemented (`Docs/Sound.md`) |
@@ -44,7 +45,7 @@ Movement beats firepower.
 ## Controls
 WASD move · Mouse look · **Space** jump / vault / mantle (also catches ledges mid-air) · **Left Shift** sprint ·
 **Left mouse** fire · **Right mouse** aim · **R** reload · **H** put the pistol away / draw · **V** kick · **Q** grapple hook · **E** interact · **Left Ctrl / C** crouch (slide when running) · sprinting never vaults by itself ·
-`~` then `TeamSay <text>` for team chat · `le.ParkourDebug 1` shows parkour scans · `le.GASPDebug 1` logs the GASP
+**Enter** squad chat · **Tab** scores · **Esc / P** menu (in the editor P) · `le.ParkourDebug 1` shows parkour scans · `le.GASPDebug 1` logs the GASP
 inputs · `le.NetDebug 1` logs network corrections · zombies `le.Zombies.*` (`le.Zombies.Stats`, `le.Zombies.PerfLog 1`,
 Docs/AI_Design.md) · test commands `le.Test.*` (Docs/MovementSystem.md).
 
@@ -61,4 +62,4 @@ Docs/              GDD, architecture, multiplayer, movement, AI design, roadmap,
 ## Documentation
 [GDD](Docs/GDD.md) · [Technical architecture](Docs/TechnicalArchitecture.md) ·
 [Multiplayer](Docs/MultiplayerArchitecture.md) · [Movement](Docs/MovementSystem.md) · [AI design](Docs/AI_Design.md) ·
-[Roadmap](Docs/DevelopmentRoadmap.md) · [Third-party assets](Docs/ThirdPartyAssets.md) · [Forest city](Docs/ForestCity.md) · [Sound](Docs/Sound.md)
+[Roadmap](Docs/DevelopmentRoadmap.md) · [Third-party assets](Docs/ThirdPartyAssets.md) · [Forest city](Docs/ForestCity.md) · [Sound](Docs/Sound.md) · [Interface](Docs/Interface.md)

@@ -85,6 +85,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "LastExit|Character")
 	ULEVitalsComponent* GetVitals() const { return Vitals; }
 
+	/** What a first spawn loads (body, animation system); the menu loads it ahead. */
+	void GetHeavyAssets(TArray<FSoftObjectPath>& Out) const;
+
+	/** The button (generator panel) E would press now. */
+	class ALEButton* FindInteractTarget() const;
+	/** From the player's settings. */
+	void SetLookSettings(float Sensitivity, bool bInvertY) { MouseSensitivity = Sensitivity; bInvertLook = bInvertY; }
+
 	UFUNCTION(BlueprintPure, Category = "LastExit|Character")
 	ULEPistolComponent* GetPistol() const { return Pistol; }
 
@@ -382,6 +390,7 @@ protected:
 
 	UPROPERTY(EditAnywhere, Category = "LastExit|Input", meta = (ClampMin = "0.01"))
 	float MouseSensitivity = 1.f;
+	bool bInvertLook = false;
 
 	// ---------- Input handlers ----------
 	void HandleMove(const FInputActionValue& Value);
@@ -391,7 +400,6 @@ protected:
 	/** The body keeps its heading during a vault/mantle/climb and on a ladder; the view (control rotation) stays free. */
 	virtual void FaceRotation(FRotator NewControlRotation, float DeltaTime = 0.f) override;
 	void HandleInteract();
-	class ALEButton* FindInteractTarget() const;
 	void HandleJumpReleased();
 	void HandleSprintPressed();
 	void HandleSprintReleased();

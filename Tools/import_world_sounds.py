@@ -9,13 +9,13 @@ tasks = []
 for f in sorted(os.listdir(SRC)):
     if f.endswith(".wav"):
         t = unreal.AssetImportTask()
-        for k, v in dict(filename=os.path.join(SRC, f), destination_path=DST, destination_name=f[:-4], replace_existing=True, automated=True, save=False).items():
+        for k, v in dict(filename=os.path.join(SRC, f), destination_path=DST + ("/UI" if f.startswith("S_UI_") else ""), destination_name=f[:-4], replace_existing=True, automated=True, save=False).items():
             t.set_editor_property(k, v)
         tasks.append(t)
 unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks(tasks)
 done = 0
 for t in tasks:
-    w = unreal.EditorAssetLibrary.load_asset(DST + "/" + t.get_editor_property("destination_name"))
+    w = unreal.EditorAssetLibrary.load_asset(t.get_editor_property("destination_path") + "/" + t.get_editor_property("destination_name"))
     if w:
         w.set_editor_property("looping", w.get_name() == "S_Forest_Wind")
         unreal.EditorAssetLibrary.save_loaded_asset(w)

@@ -61,7 +61,18 @@ public:
 	// ---------- Team communication (routed through the server) ----------
 	void BroadcastTeamMessage(ALEPlayerState* Sender, const FString& Message);
 
+	// ---------- Lobby (listen server opened with ?Lobby) ----------
+	/** Moves a player into another squad, if it has a free place. */
+	void JoinTeam(ALEPlayerState* Player, uint8 TeamId);
+	/** Host: starts the countdown, or stops it again. */
+	void ToggleStart(APlayerController* By);
+	/** Host: removes a player from the match. */
+	void Kick(APlayerController* By, APlayerState* Target);
+
 	// ---------- AGameModeBase ----------
+	/** Options: Lobby, Match (solo), Squads=1-4, Mates=0/1, Zombies=0-2, Server=name. */
+	virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
+	virtual bool PlayerCanRestart_Implementation(APlayerController* Player) override;
 	virtual void InitGameState() override;
 	virtual void PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
 	virtual void PostLogin(APlayerController* NewPlayer) override;
@@ -80,6 +91,14 @@ protected:
 	virtual void BeginPlay() override;
 
 	void AssignTeam(AController* Player);
+	int32 CountTeam(uint8 TeamId) const;
+	/** Lobby closed: everybody gets a body. */
+	void SpawnEverybody();
+
+	bool bLobby = false;
+	FString MatchName;
+	/** 0 few, 1 normal, 2 many. */
+	int32 ZombieLevel = 1;
 
 	/** Spawn a horde director (zombies) at match start when the level has none. */
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|AI")

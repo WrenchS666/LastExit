@@ -83,7 +83,7 @@ def walk(r, label, pts, secs):
         cmd("le.Test.AutoRun 0")
         x, y, z = pts[0]
         put(x, y, z, math.degrees(math.atan2(pts[1][1] - y, pts[1][0] - x)))
-        st.update(i=1, t=None)
+        st.update(i=1, t=None); st.pop("since", None)
     r.add(0.3, go)
     r.add(0.7, lambda: (cmd("le.Test.AutoRun 1"), st.update(t0=time.time())))
 
@@ -91,8 +91,9 @@ def walk(r, label, pts, secs):
         if st["i"] >= len(pts):
             return
         p = STATE["client_local"].get_actor_location(); q = pts[st["i"]]
-        if math.hypot(p.x - q[0], p.y - q[1]) < 48 and abs(p.z - HH - q[2]) < 60:
-            st["i"] += 1
+        near = 48 if time.time() - st.setdefault("since", time.time()) < 1.6 else 85  # at a low frame rate the runner circles the point
+        if math.hypot(p.x - q[0], p.y - q[1]) < near and abs(p.z - HH - q[2]) < 60:
+            st["i"] += 1; st["since"] = time.time()
             if st["i"] >= len(pts):
                 st["t"] = time.time() - st["t0"]; cmd("le.Test.AutoRun 0")
                 return

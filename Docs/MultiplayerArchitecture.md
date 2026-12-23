@@ -20,7 +20,9 @@ server needs no gameplay changes.
 | RPC | Direction | Validation |
 |---|---|---|
 | `ULEParkourComponent::Server_RequestTraversal` (scan data, GASP montage, start time) | owner → server | server re-scans (+120 cm reach); same family, front ledge within 60 cm; montage must be a root-motion montage from the GASP traversal folder; else rejected + corrected |
-| `ALEPlayerController::Server_SendTeamMessage` | owner → server | length clamp 200, routed only to same team |
+| `ALEPlayerController::Server_SendTeamMessage` | owner → server | length clamp 200, routed only to same team; in the lobby to everybody |
+| `ALEPlayerController::Server_JoinTeam / Server_SetReady` | owner → server | only in the lobby, squad must have a free place |
+| `ALEPlayerController::Server_ToggleStart / Server_Kick` | owner → server | accepted only from the host's own controller |
 | `ALEPlayerController::Client_ReceiveTeamMessage` | server → teammates | – |
 
 ## Server-only decisions
@@ -37,7 +39,8 @@ traversal request is rejected and corrected. Details: MovementSystem.md.
 ## Testing (listen server)
 * **In editor**: Play ▸ Number of Players = 2, Net Mode = *Play As Listen Server*. Each window is a different
   team (balanced assignment) and spawns at its team corner.
-* **Two machines / packaged**: host runs `open L_Grayhollow?listen`; client runs `open <host-ip>`.
+* **Two machines / packaged**: main menu, HOST MATCH on one, JOIN MATCH on the other (Interface.md).
+* **Whole menu flow with two games in one editor**: `Tools/run_menu_test.py`.
 * Lag: `NetEmulation.PktLag 120` in the console. Repeatable runs: `le.Test.*` commands (MovementSystem.md).
 
 ## Known gaps
