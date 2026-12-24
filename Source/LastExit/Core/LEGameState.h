@@ -52,6 +52,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "LastExit|Horde") int32 GetSurgeWave() const { return SurgeWave; }
 	UFUNCTION(BlueprintPure, Category = "LastExit|Horde") float GetSurgeSeconds() const;
 
+	/** Every second horde comes in a cloud of gas that fills the streets: whoever is below GasTop chokes. */
+	static constexpr float GasTop = 640.f; // feet, cm above the street: over the second floor of a fire escape
+	static bool IsGasWave(int32 Wave) { return Wave > 0 && Wave % 2 == 0; }
+	UFUNCTION(BlueprintPure, Category = "LastExit|Horde") bool IsGasComing() const { return SurgePhase == 1 && IsGasWave(SurgeWave); }
+	UFUNCTION(BlueprintPure, Category = "LastExit|Horde") bool IsGasHere() const { return SurgePhase == 2 && IsGasWave(SurgeWave); }
+	/** True for somebody whose feet are at this place while the gas is here. */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Horde") bool IsInGas(const FVector& Feet) const { return IsGasHere() && Feet.Z < GasTop; }
+
 	/** The match waits in the lobby: nobody has a body yet, squads can be changed. */
 	UFUNCTION(BlueprintPure, Category = "LastExit|Lobby") bool IsInLobby() const { return bInLobby; }
 	UFUNCTION(BlueprintPure, Category = "LastExit|Lobby") const FString& GetMatchName() const { return MatchName; }

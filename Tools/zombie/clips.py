@@ -273,8 +273,8 @@ def fall(name, table, seed, sec=None, **info):
 air = dict(lhw=0, rhw=0)
 # Backwards: hips go over the heels, seat, back, head (which bounces), arms last.
 B1 = pose(S, hip=(0, -.07, -.05), hrot=(-12, 0, 4), spine=(-9, 0, 5), chest=(-10, 0, 8), neck=(16, 0, 0), head=(6, 6, 0), lh=(.42, .52, -.40), rh=(-.42, .56, -.34), lc=8, rc=8, lsh=(10, 0), rsh=(10, 0), lf=(.13, .05, 0), rf=(-.13, -.22, .03))
-B2 = pose(B1, hip=(0, -.30, -.24), hrot=(-34, 3, 6), spine=(6, 0, 0), chest=(8, 0, 0), neck=(22, 0, 0), head=(12, 0, 0), lh=(.66, .34, -.10), rh=(-.70, .28, -.02), rf=(-.15, -.27, 0), lf=(.14, .10, 0), lfr=(-14, 0, 16))
-B3 = pose(B2, hip=(.01, -.58, -.74), hrot=(-58, 2, 6), spine=(22, 0, 0), chest=(16, 0, 0), neck=(26, 0, 0), head=(16, 0, 0), lh=(.72, .10, .16), rh=(-.74, .06, .20), lf=(.18, .06, .02), rf=(-.17, -.16, 0), lfr=(-26, 0, 22))
+B2 = pose(B1, hip=(0, -.30, -.24), hrot=(-34, 3, 6), spine=(6, 0, 0), chest=(8, 0, 0), neck=(22, 0, 0), head=(12, 0, 0), lh=(.36, .64, -.10), rh=(-.46, .54, -.24), rf=(-.15, -.27, 0), lf=(.14, .10, 0), lfr=(-14, 0, 16))
+B3 = pose(B2, hip=(.01, -.58, -.74), hrot=(-58, 2, 6), spine=(22, 0, 0), chest=(16, 0, 0), neck=(26, 0, 0), head=(16, 0, 0), lh=(.46, .50, .34), rh=(-.60, .36, .22), lf=(.18, .06, .02), rf=(-.17, -.16, 0), lfr=(-26, 0, 22))
 B4 = pose(BACK, hip=(.02, -.69, ZG + .005), hrot=(-84, 0, 6), spine=(6, 0, 0), neck=(-4, 0, 3), head=(-14, 6, 10), lf=(.22, .10, .06), rf=(-.19, 0, .04), lh=(.70, -1.10, .34), rh=(-.70, -1.42, .38))
 B5 = pose(BACK, neck=(12, 0, 4), head=(12, 8, 14), hip=(.02, -.71, ZG + .02), lh=(.64, -1.04, .07), rh=(-.62, -1.42, .08), lf=(.24, .12, -.02))
 fall("A_Z_Fall_Back", [(0, S), (.13, B1), (.40, B2), (.66, B3), (.80, B4), (.93, B5), (1.12, BACK), (1.7, BACK)], 1, stun=.06)
@@ -291,15 +291,10 @@ L3 = pose(SIDE, hip=(.46, -.05, -.66), hrot=(7, 64, 0), spine=(14, 0, 0), chest=
 L4 = pose(SIDE, hrot=(8, 85, 0), neck=(4, 20, 0), head=(4, 26, 0), rh=(.96, .50, .22), rf=(.10, -.18, .16))
 fall("A_Z_Fall_Side", [(0, S), (.16, L1), (.44, L2), (.68, L3), (.84, L4), (1.02, pose(SIDE, neck=(4, 4, 0), head=(2, 10, 0))), (1.2, SIDE), (1.75, SIDE)], 3, stun=.07)
 
-# Deaths: slower than a fall, the life goes out of it on the way down.
-K1 = pose(S, hip=(0, .05, -.30), hrot=(8, 0, 0), spine=(18, 4, 0), chest=(16, 3, 0), neck=(16, 0, 0), head=(12, 10, 0), lf=(.13, -.03, .05), rf=(-.12, -.10, .06), lfr=(34, 0, 10), rfr=(36, 0, -14), ltoe=30, rtoe=30, lh=(.14, .10, -.94), rh=(-.13, .14, -.93))
-K2 = pose(KNEEL, hip=(0, .06, -.55), hrot=(4, 0, 0), spine=(20, 6, 0), chest=(18, 4, 0), neck=(20, 0, 0), head=(16, 12, 0), lf=(.13, -.40, -.09), rf=(-.13, -.44, -.09), lhw=0, rhw=0, lh=(.12, .16, -.92), rh=(-.12, .16, -.92), le=(.25, -1, -.35), re=(-.25, -1, -.35), lw=(20, 0, 0), rw=(20, 0, 0))
-shot("A_Z_Death_Front", [(0, S), (.22, pose(S, hip=(0, .0, -.08), spine=(4, 3, 6), chest=(2, 2, 6), neck=(-6, 0, 0), head=(-26, 10, 8))), (.70, K1), (.98, K2), (1.45, pose(K2, hip=(0, .06, -.555), spine=(26, 9, 2), head=(20, 18, 4))),
-                         (1.80, pose(FRONT, hip=(-.01, .42, -.62), hrot=(48, 2, -3), spine=(16, 2, 0), chest=(10, 0, 0), neck=(4, 0, 4), head=(-4, 8, 20), lhw=0, rhw=0, lh=(.14, .30, -.86), rh=(-.16, .24, -.88), lf=(.14, -.30, -.08), rf=(-.17, -.30, -.08), lfr=(130, 0, 10), rfr=(130, 0, -16))),
-                         (2.06, pose(F4, lf=(.15, -.17, -.04), rf=(-.22, -.05, -.04))), (2.22, pose(FRONT, neck=(-2, 0, 8), head=(-4, 6, 48))), (2.4, FRONT), (3.0, FRONT)], 8, shake=.6, hz=2.8, damp=.45)
-shot("A_Z_Death_Back", [(0, S), (.12, pose(B1, hrot=(-6, 0, 4))), (.45, pose(B1, hip=(.02, -.22, -.13), spine=(8, -6, -6), chest=(10, -4, -8), neck=(14, 0, 0), head=(10, -8, 0), lh=(.3, .2, -.78), rh=(-.34, .16, -.74), rf=(-.15, -.34, 0), lf=(.14, .02, .0))),
-                        (.80, pose(B2, hip=(.02, -.44, -.26), rf=(-.15, -.36, 0), lh=(.5, .26, -.4), rh=(-.52, .2, -.36))), (1.08, B3), (1.23, B4), (1.38, B5), (1.6, BACK), (2.4, BACK)], 9, shake=.6, hz=2.8, damp=.45)
-steps(CLIPS["A_Z_Death_Back"][0])
+# --- shot down: every part of the body answers in its own way. Two frames of blow, then weight.
+def mirrored(A):
+    from rig import pack, unpack
+    return np.array([pack(mirror(unpack(a))) for a in A])
 
 
 def shift(c, dx, dy):
@@ -309,6 +304,74 @@ def shift(c, dx, dy):
     for k in ("lh", "rh"):
         if c[k + "w"][0] >= 1: c[k] = (c[k][0] + dx, c[k][1] + dy, c[k][2])
     return c
+
+
+def down(name, table, seed, hz=5.5):
+    A = shot(name, table, seed, shake=.7, hz=hz, damp=.42, travel=True); steps(A); return A
+
+
+F5 = pose(FRONT, neck=(-2, 0, 8), head=(-4, 6, 48), hip=(-.02, .74, ZG + .012))
+# Head from the front: the skull goes first, the body hangs on it and drops like a plank, arms slack.
+down("A_Z_Fall_Head", [(0, S), (.07, pose(S, neck=(-30, 6, 10), head=(-46, 12, 24), chest=(-2, 0, 8), spine=(2, 0, 5), hip=(.01, -.05, -.05), lh=(.22, .16, -.86), rh=(-.22, .24, -.84), lc=6, rc=6, lsh=(8, 0), rsh=(8, 0))),
+                       (.24, pose(S, hip=(0, -.17, -.10), hrot=(-9, 0, 4), spine=(-14, 0, 4), chest=(-16, 0, 8), neck=(-20, 0, 6), head=(-30, 8, 16), lh=(.40, .34, -.62), rh=(-.38, .30, -.66), lc=8, rc=8, rf=(-.14, -.12, .03))),
+                       (.46, pose(B2, hip=(.01, -.36, -.30), hrot=(-42, 2, 6), spine=(-8, 0, 2), chest=(-8, 0, 2), neck=(-8, 0, 0), head=(-12, 0, 8), lh=(.44, .30, -.52), rh=(-.48, .22, -.50))),
+                       (.67, pose(B3, hip=(.02, -.63, -.76), hrot=(-70, 0, 6), spine=(4, 0, 0), chest=(0, 0, 0), neck=(6, 0, 0), head=(0, 0, 0), lh=(.66, .20, -.10), rh=(-.70, .14, -.04))), (.80, B4), (.93, B5), (1.12, BACK), (1.70, BACK)], 21, 7)
+# Head from behind: chin on the chest, then flat on the face; the hands never come.
+down("A_Z_Fall_HeadB", [(0, S), (.07, pose(S, neck=(28, -4, 0), head=(26, -6, -8), chest=(18, 0, -4), spine=(16, 0, -2), hip=(0, .05, -.06), lh=(.20, -.04, -.90), rh=(-.20, 0, -.88), lc=8, rc=8)),
+                        (.28, pose(F1, hip=(0, .20, -.20), hrot=(22, 0, -3), spine=(24, 0, -3), chest=(20, 0, -4), neck=(18, 0, 0), head=(16, -4, 0), lh=(.22, -.34, -.76), rh=(-.24, -.38, -.72), rf=(-.13, .16, .03))),
+                        (.52, pose(F2, hip=(0, .44, -.46), hrot=(46, 0, -4), neck=(4, 0, 0), head=(2, 0, 0), lh=(.26, -.24, -.78), rh=(-.28, -.20, -.78))), (.72, pose(F3, lh=(.24, .20, -.60), rh=(-.30, .10, -.60))), (.87, F4), (1.02, F5), (1.22, FRONT), (1.80, FRONT)], 22, 7)
+# Belly: folds over it, both hands on the hole, knees, then over.
+HOLD = dict(lh=(-.02, .34, -.50), rh=(.03, .30, -.56), le=(.34, -.55, -.8), re=(-.34, -.55, -.8), lsh=(-4, 14), rsh=(-4, 14), lc=52, rc=52)
+KN = pose(pose(KNEEL, hip=(0, .06, -.55), hrot=(4, 0, 0), lf=(.13, -.40, -.09), rf=(-.13, -.44, -.09), lhw=0, rhw=0, lw=(20, 0, 0), rw=(20, 0, 0)), hrot=(12, 0, 0), spine=(34, 4, 0), chest=(26, 2, 0), neck=(14, 0, 0), head=(8, 8, 0), **HOLD)
+down("A_Z_Fall_Gut", [(0, S), (.08, pose(S, hip=(0, -.17, -.12), hrot=(24, 0, 2), spine=(36, 0, 3), chest=(20, 0, 2), neck=(2, 0, 0), head=(-30, 4, 6), lh=(.20, .52, -.56), rh=(-.20, .56, -.52), lc=10, rc=10, lsh=(4, 12), rsh=(4, 12))),
+                      (.32, pose(S, hip=(0, -.22, -.18), hrot=(30, 2, 0), spine=(36, 2, 0), chest=(24, 0, 0), neck=(6, 0, 0), head=(4, 6, 4), lf=(.15, .05, 0), rf=(-.14, -.24, 0), **HOLD)),
+                      (.62, pose(S, hip=(0, -.08, -.34), hrot=(20, 0, 0), spine=(34, 3, 0), chest=(24, 0, 0), neck=(10, 0, 0), head=(8, 8, 0), lf=(.13, -.12, .05), rf=(-.12, -.24, .06), lfr=(34, 0, 10), rfr=(36, 0, -14), ltoe=30, rtoe=30, **HOLD)),
+                      (.88, KN), (1.20, pose(KN, spine=(40, 7, 3), head=(16, 12, 4), hrot=(16, 2, 0))),
+                      (1.48, pose(FRONT, hip=(-.01, .42, -.62), hrot=(50, 2, -3), spine=(18, 2, 0), chest=(12, 0, 0), neck=(2, 0, 4), head=(-6, 8, 20), lhw=0, rhw=0, lh=(.12, .34, -.70), rh=(-.12, .30, -.72), lf=(.14, -.30, -.08), rf=(-.17, -.30, -.08), lfr=(130, 0, 10), rfr=(130, 0, -16))),
+                      (1.68, pose(F4, lf=(.15, -.17, -.04), rf=(-.22, -.05, -.04))), (1.82, F5), (2.0, FRONT), (2.58, FRONT)], 23, 4.5)
+# Chest: the ribs cave in, two steps backwards that come too late, down on its back.
+down("A_Z_Fall_Chest", [(0, S), (.07, pose(S, hip=(0, -.11, -.06), hrot=(-4, 0, 4), spine=(0, 0, 6), chest=(26, 0, 8), neck=(12, 0, 0), head=(-2, 6, 0), lh=(.30, .50, -.56), rh=(-.30, .54, -.52), lsh=(6, 22), rsh=(6, 22), lc=6, rc=6)),
+                        (.26, pose(S, hip=(0, -.36, -.10), hrot=(-10, 0, 6), spine=(-2, 0, 4), chest=(8, 0, 4), neck=(12, 0, 0), head=(4, 6, 0), lh=(.52, .42, -.34), rh=(-.52, .40, -.36), lc=8, rc=8, rf=(-.15, -.54, 0), lf=(.13, .02, .02))),
+                        (.50, pose(S, hip=(.02, -.72, -.16), hrot=(-14, 3, 2), spine=(6, -3, 0), chest=(8, 0, 0), neck=(12, 0, 0), head=(6, -6, 0), lh=(.56, .28, -.30), rh=(-.60, .22, -.28), lc=10, rc=10, rf=(-.15, -.60, 0), lf=(.16, -.70, 0))),
+                        (.74, shift(B2, 0, -.72)), (.97, shift(B3, 0, -.72)), (1.10, shift(B4, 0, -.72)), (1.23, shift(B5, 0, -.72)), (1.42, shift(BACK, 0, -.72)), (2.04, shift(BACK, 0, -.72))], 24)
+# From behind: bent like a bow, stumbles after its own chest, knees, face.
+down("A_Z_Fall_Spine", [(0, S), (.07, pose(S, hip=(0, .13, -.05), hrot=(-4, 0, 0), spine=(-14, 0, 0), chest=(-20, 0, -4), neck=(-14, 0, 0), head=(-26, 6, 4), lh=(.50, -.30, -.44), rh=(-.50, -.26, -.42), lsh=(10, -18), rsh=(10, -18), lc=4, rc=4)),
+                        (.28, pose(S, hip=(0, .36, -.10), hrot=(10, 0, -3), spine=(2, 0, 0), chest=(-10, 0, 0), neck=(-6, 0, 0), head=(-20, 0, 0), lh=(.56, 0, -.36), rh=(-.56, .06, -.34), lc=6, rc=6, rf=(-.13, .44, 0), lfr=(24, 0, 12), ltoe=16)),
+                        (.54, pose(S, hip=(0, .66, -.22), hrot=(26, 0, -3), spine=(20, 0, 0), chest=(8, 0, 0), head=(-18, 0, 0), lh=(.40, .36, -.62), rh=(-.42, .30, -.62), lc=14, rc=14, rf=(-.13, .46, 0), rfr=(20, 0, -14), lf=(.13, .52, .03))),
+                        (.78, shift(F2, 0, .42)), (1.0, shift(F3, 0, .42)), (1.16, shift(F4, 0, .42)), (1.31, shift(F5, 0, .42)), (1.5, shift(FRONT, 0, .42)), (2.08, shift(FRONT, 0, .42))], 25)
+# A boot in the stomach: off its feet, lands on its back a good step further, slides.
+down("A_Z_Fall_Kick", [(0, S), (.08, pose(S, hip=(0, -.24, -.09), hrot=(8, 0, 0), spine=(32, 0, 0), chest=(20, 0, 0), neck=(-2, 0, 0), head=(-4, 0, 0), lh=(.22, .80, -.26), rh=(-.24, .82, -.22), lc=6, rc=6, lsh=(4, 22), rsh=(4, 22), lfr=(-14, 0, 14), rfr=(-14, 0, -18))),
+                       (.24, pose(S, hip=(0, -.74, -.12), hrot=(-24, 0, 3), spine=(28, 0, 0), chest=(16, 0, 0), neck=(8, 0, 0), head=(6, 0, 0), lh=(.30, .74, 0), rh=(-.34, .72, .05), lc=8, rc=8, lf=(.14, -.20, .16), lfr=(-26, 0, 14), rf=(-.14, -.32, .12), rfr=(-20, 0, -18))),
+                       (.42, pose(S, hip=(0, -1.18, -.50), hrot=(-52, 0, 5), spine=(22, 0, 0), chest=(14, 0, 0), neck=(18, 0, 0), head=(12, 0, 0), lh=(.62, .40, .10), rh=(-.64, .34, .14), lc=10, rc=10, lf=(.18, -.54, .22), lfr=(-34, 0, 20), rf=(-.18, -.66, .18), rfr=(-30, 0, -24))),
+                       (.57, pose(shift(B4, 0, -.74), hrot=(-78, 0, 6), lf=(.22, -.62, .24), rf=(-.19, -.72, .20))), (.72, pose(shift(B5, 0, -.88), lf=(.23, -.72, .04), rf=(-.20, -.84, .03))), (.95, shift(BACK, 0, -.95)), (1.52, shift(BACK, 0, -.95))], 26)
+
+
+def shoulder(name, mir, seed):
+    """Left shoulder shot: it is torn round, the feet follow half a turn late, over backwards."""
+    m = mirror if mir else (lambda c: c)
+    down(name, [(0, S), (.07, m(pose(S, hip=(0, -.05, -.05), hrot=(2, 0, 14), spine=(4, -4, 22), chest=(0, -4, 32), neck=(-6, 0, -12), head=(-10, 6, -20), lh=(.50, -.42, -.50), lsh=(6, -22), lc=6, rh=(-.12, .42, -.72), rsh=(4, 12), rc=10))),
+                (.27, m(pose(S, hip=(.02, -.18, -.11), hrot=(-2, 0, 42), spine=(2, -4, 24), chest=(-4, 0, 28), neck=(-4, 0, -14), head=(-8, 0, -18), lh=(.58, -.34, -.34), lsh=(8, -18), lc=8, rh=(-.20, .60, -.50), rc=12, lf=(.17, -.22, 0), lfr=(0, 0, 44), rf=(-.06, .10, .02), rfr=(12, 0, 8)))),
+                (.50, m(pose(S, hip=(.05, -.38, -.28), hrot=(-24, 4, 34), spine=(2, 0, 14), chest=(0, 0, 12), neck=(10, 0, -6), head=(4, 0, -8), lh=(.66, -.10, -.10), lc=10, rh=(-.42, .50, -.28), rc=12, lf=(.20, -.24, 0), lfr=(-6, 0, 36), rf=(-.12, -.02, .03), rfr=(-6, 0, -4)))),
+                (.72, m(pose(B3, hip=(.02, -.60, -.75), hrot=(-60, 3, 20), lf=(.21, -.04, .02), rf=(-.16, -.04, .02)))), (.85, B4), (.98, B5), (1.16, BACK), (1.76, BACK)], seed)
+
+
+shoulder("A_Z_Fall_ShoulderL", False, 27); shoulder("A_Z_Fall_ShoulderR", True, 28)
+# A leg is gone from under it: down on that knee, reaches for the ground, over on that side.
+A = down("A_Z_Fall_LegL", [(0, S), (.07, pose(S, hip=(.03, .02, -.13), hrot=(10, 8, -8), spine=(18, 6, -4), chest=(10, 4, -6), neck=(0, -6, 0), head=(-8, -10, 0), lf=(.15, -.24, .05), lfr=(36, 0, 14), ltoe=20, lh=(.36, .30, -.66), rh=(-.44, .16, -.58), lc=8, rc=8)),
+                           (.28, pose(S, hip=(.10, .02, -.36), hrot=(16, 16, -10), spine=(24, 10, -4), chest=(14, 6, 0), neck=(-4, -8, 0), head=(-14, -10, 0), lf=(.15, -.36, .02), lfr=(80, 0, 14), ltoe=20, rf=(-.12, .12, 0), rfr=(0, 0, -18), lh=(.40, .46, -.60), rh=(-.50, .26, -.42), lc=8, rc=10)),
+                           (.52, pose(S, hip=(.17, .02, -.55), hrot=(14, 24, -6), spine=(22, 8, -2), chest=(14, 4, 0), neck=(4, -8, 0), head=(-6, -12, 0), lf=(.18, -.40, -.07), lfr=(118, 0, 12), rf=(-.10, .16, 0), rfr=(0, 4, -16), lh=(.46, .52, -.62), rh=(-.52, .30, -.30), lc=6, rc=14, lw=(-30, 0, 0))),
+                           (.76, pose(L3, hip=(.40, -.02, -.72), hrot=(9, 58, 0), lf=(.24, -.10, -.02), lfr=(60, 40, 6), rf=(.0, .02, .10))), (.93, L4), (1.10, pose(SIDE, neck=(4, 4, 0), head=(2, 10, 0))), (1.28, SIDE), (1.82, SIDE)], 29)
+clip("A_Z_Fall_LegR", mirrored(A), travel=True); clip("A_Z_Fall_SideR", mirrored(CLIPS["A_Z_Fall_Side"][0]), travel=True)
+
+# Deaths: slower than a fall, the life goes out of it on the way down.
+K1 = pose(S, hip=(0, .05, -.30), hrot=(8, 0, 0), spine=(18, 4, 0), chest=(16, 3, 0), neck=(16, 0, 0), head=(12, 10, 0), lf=(.13, -.03, .05), rf=(-.12, -.10, .06), lfr=(34, 0, 10), rfr=(36, 0, -14), ltoe=30, rtoe=30, lh=(.14, .10, -.94), rh=(-.13, .14, -.93))
+K2 = pose(KNEEL, hip=(0, .06, -.55), hrot=(4, 0, 0), spine=(20, 6, 0), chest=(18, 4, 0), neck=(20, 0, 0), head=(16, 12, 0), lf=(.13, -.40, -.09), rf=(-.13, -.44, -.09), lhw=0, rhw=0, lh=(.12, .16, -.92), rh=(-.12, .16, -.92), le=(.25, -1, -.35), re=(-.25, -1, -.35), lw=(20, 0, 0), rw=(20, 0, 0))
+shot("A_Z_Death_Front", [(0, S), (.22, pose(S, hip=(0, .0, -.08), spine=(4, 3, 6), chest=(2, 2, 6), neck=(-6, 0, 0), head=(-26, 10, 8))), (.70, K1), (.98, K2), (1.45, pose(K2, hip=(0, .06, -.555), spine=(26, 9, 2), head=(20, 18, 4))),
+                         (1.80, pose(FRONT, hip=(-.01, .42, -.62), hrot=(48, 2, -3), spine=(16, 2, 0), chest=(10, 0, 0), neck=(4, 0, 4), head=(-4, 8, 20), lhw=0, rhw=0, lh=(.14, .30, -.86), rh=(-.16, .24, -.88), lf=(.14, -.30, -.08), rf=(-.17, -.30, -.08), lfr=(130, 0, 10), rfr=(130, 0, -16))),
+                         (2.06, pose(F4, lf=(.15, -.17, -.04), rf=(-.22, -.05, -.04))), (2.22, pose(FRONT, neck=(-2, 0, 8), head=(-4, 6, 48))), (2.4, FRONT), (3.0, FRONT)], 8, shake=.6, hz=2.8, damp=.45)
+shot("A_Z_Death_Back", [(0, S), (.12, pose(B1, hrot=(-6, 0, 4))), (.45, pose(B1, hip=(.02, -.22, -.13), spine=(8, -6, -6), chest=(10, -4, -8), neck=(14, 0, 0), head=(10, -8, 0), lh=(.3, .2, -.78), rh=(-.34, .16, -.74), rf=(-.15, -.34, 0), lf=(.14, .02, .0))),
+                        (.80, pose(B2, hip=(.02, -.44, -.26), rf=(-.15, -.36, 0), lh=(.5, .26, -.4), rh=(-.52, .2, -.36))), (1.08, B3), (1.23, B4), (1.38, B5), (1.6, BACK), (2.4, BACK)], 9, shake=.6, hz=2.8, damp=.45)
+steps(CLIPS["A_Z_Death_Back"][0])
 
 
 def up(name, table, seed):
@@ -345,3 +408,5 @@ elbow = pose(hip=(.0, .02, -.83), hrot=(24, 58, 6), spine=(16, -16, 0), chest=(1
 A = up("A_Z_GetUp_Side", [(0, sd), (.4, pose(sd, head=(10, -4, 14), rh=(.34, .60, .06))), (.95, elbow), (1.2, pose(elbow, head=(8, 6, -6))), (1.65, shift(roll, -.14, -.02)), (2.1, shift(knee, -.08, -.05)), (2.3, shift(knee, -.08, -.05)), (2.8, shift(rise, 0, -.05)),
                           (3.1, shift(pose(rise, hip=(.02, .20, -.12), spine=(24, 5, 4), head=(-2, 16, 6), lf=(.13, .24, 0), lfr=(0, 0, 14)), 0, -.05)), (3.6, end(.17))], 13)
 steps(A)
+clip("A_Z_GetUp_SideR", mirrored(CLIPS["A_Z_GetUp_Side"][0]), travel=True)
+clip("A_Z_TurnL", mirrored(CLIPS["A_Z_Turn"][0]), **CLIPS["A_Z_Turn"][1])

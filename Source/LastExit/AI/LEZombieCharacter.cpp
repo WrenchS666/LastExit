@@ -20,6 +20,7 @@
 #include "Movement/LECharacterMovementComponent.h"
 #include "Player/LEVitalsComponent.h"
 #include "TimerManager.h"
+#include "Weapon/LEHitEffects.h"
 
 static TAutoConsoleVariable<int32> CVarZombieHitClips(
 	TEXT("le.Zombies.HitClips"), 1,
@@ -73,13 +74,18 @@ namespace
 		}
 	}
 
-	const TCHAR* PartName(ELEHitPart Part)
+	const TCHAR* RegionName(ELEHitRegion Region)
 	{
-		switch (Part)
+		switch (Region)
 		{
-		case ELEHitPart::Head: return TEXT(" Head");
-		case ELEHitPart::Arm: return TEXT(" Arm");
-		case ELEHitPart::Leg: return TEXT(" Leg");
+		case ELEHitRegion::Head: return TEXT(" Head");
+		case ELEHitRegion::Chest: return TEXT(" Chest");
+		case ELEHitRegion::Belly: return TEXT(" Belly");
+		case ELEHitRegion::ArmLeft: return TEXT(" ArmLeft");
+		case ELEHitRegion::ArmRight: return TEXT(" ArmRight");
+		case ELEHitRegion::LegLeft: return TEXT(" LegLeft");
+		case ELEHitRegion::LegRight: return TEXT(" LegRight");
+		case ELEHitRegion::Boot: return TEXT(" Boot");
 		default: return TEXT("");
 		}
 	}
@@ -99,14 +105,21 @@ namespace
 		return Def;
 	}
 
-	FLEZombieKnockdownDef MakeKnockdown(const TCHAR* Fall, float FallEnd, const TCHAR* GetUp, float GetUpRate, bool bBackwards)
+	enum class ELie : uint8 { Back, Face, Left, Right };
+
+	/** A fall and, by the way it ends up lying, the get-up that starts in that very pose. */
+	FLEZombieKnockdownDef MakeKnockdown(const TCHAR* Fall, ELie Lie, std::initializer_list<ELEHitRegion> Regions, std::initializer_list<ELEHitSide> Sides, float Start = 0.f)
 	{
+		static const TCHAR* GetUps[] = { TEXT("A_Z_GetUp_Back"), TEXT("A_Z_GetUp_Front"), TEXT("A_Z_GetUp_Side"), TEXT("A_Z_GetUp_SideR") };
+		static const float Rates[] = { 1.25f, 1.2f, 1.1f, 1.1f };
 		FLEZombieKnockdownDef Def;
 		Def.Fall = ZombieAnim(Fall);
-		Def.FallEnd = FallEnd;
-		Def.GetUp = ZombieAnim(GetUp);
-		Def.GetUpRate = GetUpRate;
-		Def.bFallsBackwards = bBackwards;
+		Def.GetUp = ZombieAnim(GetUps[static_cast<int32>(Lie)]);
+		Def.GetUpRate = Rates[static_cast<int32>(Lie)];
+		Def.bFallsBackwards = Lie == ELie::Back;
+		Def.StunStart = Start;
+		for (const ELEHitRegion Region : Regions) { Def.Regions |= LEZombie::Bit(Region); }
+		for (const ELEHitSide Side : Sides) { Def.Sides |= LEZombie::Bit(Side); }
 		return Def;
 	}
 
@@ -195,6 +208,7 @@ ALEZombieCharacter::ALEZombieCharacter(const FObjectInitializer& ObjectInitializ
 	JogAnimSpeed = 262.f;
 	RunAnimSpeed = 394.f;
 	TurnAnim = ZombieAnim(TEXT("A_Z_Turn"));
+	TurnLeftAnim = ZombieAnim(TEXT("A_Z_TurnL"));
 	AlertAnims.Add(ZombieAnim(TEXT("A_Z_Alert_A")));
 	AlertAnims.Add(ZombieAnim(TEXT("A_Z_Alert_B")));
 
@@ -219,13 +233,26 @@ ALEZombieCharacter::ALEZombieCharacter(const FObjectInitializer& ObjectInitializ
 	DeathAnims.Add(ZombieAnim(TEXT("A_Z_Death_Front")));
 	ScreamAnim = ZombieAnim(TEXT("A_Z_Scream"));
 
-	// Each get-up starts in exactly the pose its fall ends in. The direction a fall travels picks it.
-	Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Back"), -1.f, TEXT("A_Z_GetUp_Back"), 1.25f, true));
-	Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Front"), -1.f, TEXT("A_Z_GetUp_Front"), 1.2f, false));
-	Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Side"), -1.f, TEXT("A_Z_GetUp_Side"), 1.1f, false));
-	for (FLEZombieKnockdownDef& Def : Knockdowns)
+	// Where it was hit and from which side decides how it goes down. The plain falls also serve pushes without a place
+	// (region None: a player sliding into it), by the direction their body travels.
 	{
-		Def.StunStart = 0.06f; // a bullet: past the first instant, already going
+		using R = ELEHitRegion;
+		using S = ELEHitSide;
+		const auto Round = { S::Front, S::Back, S::Left, S::Right };
+		Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Back"), ELie::Back, { R::None, R::Chest }, { S::Front }, 0.06f));
+		Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Front"), ELie::Face, { R::None, R::Chest, R::ArmLeft, R::ArmRight }, { S::Back }, 0.06f));
+		Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Side"), ELie::Left, { R::None, R::Chest, R::ArmLeft, R::ArmRight, R::Boot }, { S::Right }, 0.06f));
+		Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_SideR"), ELie::Right, { R::None, R::Chest, R::ArmLeft, R::ArmRight, R::Boot }, { S::Left }, 0.06f));
+		Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Head"), ELie::Back, { R::Head }, { S::Front, S::Left, S::Right }));
+		Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_HeadB"), ELie::Face, { R::Head }, { S::Back }));
+		Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Chest"), ELie::Back, { R::Chest }, { S::Front }));
+		Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Spine"), ELie::Face, { R::Chest, R::Belly, R::Boot }, { S::Back }));
+		Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Gut"), ELie::Face, { R::Belly }, { S::Front, S::Left, S::Right }));
+		Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_ShoulderL"), ELie::Back, { R::ArmLeft }, { S::Front }));
+		Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_ShoulderR"), ELie::Back, { R::ArmRight }, { S::Front }));
+		Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_LegL"), ELie::Left, { R::LegLeft }, Round));
+		Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_LegR"), ELie::Right, { R::LegRight }, Round));
+		Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Kick"), ELie::Back, { R::Boot }, { S::Front }));
 	}
 }
 
@@ -396,6 +423,7 @@ void ALEZombieCharacter::ApplyVariant()
 	Anim->RunSequence = OwnRun ? OwnRun : LoadOptional(RunAnim);
 	Anim->RunAnimSpeed = OwnRun ? RunAnimSpeeds[RunPick] : RunAnimSpeed;
 	Anim->TurnSequence = LoadOptional(TurnAnim);
+	Anim->TurnLeftSequence = LoadOptional(TurnLeftAnim);
 	Anim->TurnAnimYawRate = TurnAnimYawRate;
 	Anim->SetPersonality(Look, FMath::Max(WanderSpeed * 1.35f, 60.f));
 	ApplyIdleVariant();
@@ -453,7 +481,7 @@ void ALEZombieCharacter::ApplyIdleVariant()
 	}
 	if (Anim->IdleSequence && Anim->IdleSequence != Sequence)
 	{
-		Anim->FadeFromCurrentPose(0.45f);
+		Anim->SwingInto(0.18f);
 	}
 	Anim->IdleSequence = Sequence;
 }
@@ -953,8 +981,8 @@ void ALEZombieCharacter::OnRep_Attack()
 	{
 		if (ULEZombieAnimInstance* Anim = GetZombieAnim())
 		{
-			// A heavy-hit / knockdown clip replaces it in the same update when one is coming; otherwise blend out.
-			if (Anim->GetOneShotName() == LastActionName)
+			// Only the swing itself: a stagger or fall that arrived with the same packet is playing already.
+			if (Attacks.IsValidIndex(Attack.Index) && Anim->GetOneShotName() == Attacks[Attack.Index].Clip.GetAssetName())
 			{
 				Anim->StopOneShot(0.15f);
 			}
@@ -1060,26 +1088,41 @@ void ALEZombieCharacter::PlayActionLocal(uint8 Action, uint8 Index)
 // Damage and hit reactions (server decides, every machine plays)
 // ---------------------------------------------------------------------------------------------------------------
 
-ELEHitPart ALEZombieCharacter::ClassifyHit(FName Bone, const FVector& ImpactPoint) const
+ELEHitRegion ALEZombieCharacter::ClassifyHit(FName Bone, const FVector& ImpactPoint) const
 {
-	if (!Bone.IsNone())
+	const FVector Local = GetActorTransform().InverseTransformPositionNoScale(ImpactPoint); // forward, right, up from the middle
+	const float Height = static_cast<float>(Local.Z) / FMath::Max(1.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight()); // -1 feet .. +1 top
+	const FString B = Bone.IsNone() ? FString() : Bone.ToString();
+	const bool bRight = B.Contains(TEXT("Right")) || (!B.Contains(TEXT("Left")) && Local.Y > 0.0);
+	if (B.Contains(TEXT("Head")) || B.Contains(TEXT("Neck")))
 	{
-		const FString B = Bone.ToString();
-		if (B.Contains(TEXT("Head")) || B.Contains(TEXT("Neck"))) { return ELEHitPart::Head; }
-		if (B.Contains(TEXT("Arm")) || B.Contains(TEXT("Hand")) || B.Contains(TEXT("Shoulder"))) { return ELEHitPart::Arm; }
-		if (B.Contains(TEXT("Leg")) || B.Contains(TEXT("Foot")) || B.Contains(TEXT("Toe"))) { return ELEHitPart::Leg; }
-		return ELEHitPart::Torso;
+		return ELEHitRegion::Head;
+	}
+	if (B.Contains(TEXT("Arm")) || B.Contains(TEXT("Hand")) || B.Contains(TEXT("Shoulder")))
+	{
+		return bRight ? ELEHitRegion::ArmRight : ELEHitRegion::ArmLeft;
+	}
+	if (B.Contains(TEXT("Leg")) || B.Contains(TEXT("Foot")) || B.Contains(TEXT("Toe")))
+	{
+		return bRight ? ELEHitRegion::LegRight : ELEHitRegion::LegLeft;
+	}
+	if (B.EndsWith(TEXT("Hips")) || B.EndsWith(TEXT("Spine")))
+	{
+		return ELEHitRegion::Belly;
 	}
 	if (ImpactPoint.IsZero())
 	{
-		return ELEHitPart::Torso;
+		return ELEHitRegion::Chest;
 	}
-	// No bone (capsule hit): by height in the capsule.
-	const float HalfHeight = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-	const float Rel = static_cast<float>(ImpactPoint.Z - GetActorLocation().Z) / HalfHeight; // -1 feet .. +1 top
-	if (Rel > 0.62f) { return ELEHitPart::Head; }
-	if (Rel < -0.15f) { return ELEHitPart::Leg; }
-	return ELEHitPart::Torso;
+	if (B.IsEmpty())
+	{
+		// No bone (capsule hit): by height.
+		if (Height > 0.62f) { return ELEHitRegion::Head; }
+		if (Height < -0.15f) { return bRight ? ELEHitRegion::LegRight : ELEHitRegion::LegLeft; }
+		if (Height < 0.18f) { return ELEHitRegion::Belly; }
+	}
+	// High up and well off the middle: the shoulder takes it.
+	return FMath::Abs(Local.Y) > 14.0 ? (bRight ? ELEHitRegion::ArmRight : ELEHitRegion::ArmLeft) : ELEHitRegion::Chest;
 }
 
 float ALEZombieCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
@@ -1094,20 +1137,21 @@ float ALEZombieCharacter::TakeDamage(float DamageAmount, FDamageEvent const& Dam
 	Health = FMath::Max(0.f, Health - Amount);
 
 	FVector Travel = FVector::ZeroVector;
-	ELEHitPart Part = ELEHitPart::Torso;
+	ELEHitRegion Region = ELEHitRegion::Chest;
 	bool bHeavy = Amount >= HeavyHitDamage;
 	bool bRadial = false;
 	if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
 	{
 		const FPointDamageEvent& Point = static_cast<const FPointDamageEvent&>(DamageEvent);
 		Travel = Point.ShotDirection;
-		Part = ClassifyHit(Point.HitInfo.BoneName, Point.HitInfo.ImpactPoint);
+		Region = ClassifyHit(Point.HitInfo.BoneName, Point.HitInfo.ImpactPoint);
 	}
 	else if (DamageEvent.IsOfType(FRadialDamageEvent::ClassID))
 	{
 		const FRadialDamageEvent& Radial = static_cast<const FRadialDamageEvent&>(DamageEvent);
 		Travel = GetActorLocation() - Radial.Origin;
 		bHeavy = bRadial = true;
+		Region = ELEHitRegion::None;
 	}
 	AActor* Source = DamageCauser ? DamageCauser : (EventInstigator ? EventInstigator->GetPawn() : nullptr);
 	if (Travel.IsNearlyZero() && Source)
@@ -1138,24 +1182,24 @@ float ALEZombieCharacter::TakeDamage(float DamageAmount, FDamageEvent const& Dam
 	const bool bScreaming = Now < ScreamEndTime;
 
 	// Leg hits: limp (slower, the walk clip slows down with it).
-	if (Part == ELEHitPart::Leg)
+	if (LEZombie::IsLeg(Region))
 	{
 		LimpEndTime = Now + LimpTime * (bHeavy ? 1.5f : 1.f);
 		ApplyMovementSpeeds();
 	}
 	// Knockdown: heavy explosive hits always, heavy leg / head hits by chance.
 	const bool bKnockdown = bHeavy && Knockdowns.Num() > 0 && (bRadial
-		|| (Part == ELEHitPart::Leg && FMath::FRand() < HeavyLegKnockdownChance)
-		|| (Part == ELEHitPart::Head && FMath::FRand() < HeavyHeadKnockdownChance));
+		|| (LEZombie::IsLeg(Region) && FMath::FRand() < HeavyLegKnockdownChance)
+		|| (Region == ELEHitRegion::Head && FMath::FRand() < HeavyHeadKnockdownChance));
 
 	FLEZombieHitReact React;
 	React.DirectionByte = FLEZombieHitReact::QuantizeYaw(static_cast<float>(Travel.Rotation().Yaw - GetActorRotation().Yaw));
-	React.Flags = (Part == ELEHitPart::Head ? FLEZombieHitReact::FlagHead : 0) | (bHeavy ? FLEZombieHitReact::FlagHeavy : 0)
-		| (Part == ELEHitPart::Leg ? FLEZombieHitReact::FlagLeg : 0) | (Part == ELEHitPart::Arm ? FLEZombieHitReact::FlagArm : 0);
+	React.Region = Region;
+	React.Flags = bHeavy ? FLEZombieHitReact::FlagHeavy : 0;
 
 	if (bKnockdown)
 	{
-		Knockdown(Travel);
+		Knockdown(Travel, 0.f, Region);
 	}
 	else
 	{
@@ -1224,7 +1268,7 @@ void ALEZombieCharacter::PublishHitReact(FLEZombieHitReact React)
 	LastPlayedHitSerial = React.Serial;
 }
 
-bool ALEZombieCharacter::Stun(const FVector& Travel, float StunTime, AActor* Shooter)
+bool ALEZombieCharacter::Stun(const FVector& Travel, float StunTime, AActor* Shooter, ELEHitRegion Region)
 {
 	if (!HasAuthority() || IsDead())
 	{
@@ -1243,7 +1287,7 @@ bool ALEZombieCharacter::Stun(const FVector& Travel, float StunTime, AActor* Sho
 	{
 		Flat = -GetActorForwardVector();
 	}
-	Knockdown(Flat, StunTime);
+	Knockdown(Flat, StunTime, Region);
 	if (IsKnockedDown())
 	{
 		if (ALEZombieAIController* AI = Cast<ALEZombieAIController>(GetController()))
@@ -1254,47 +1298,63 @@ bool ALEZombieCharacter::Stun(const FVector& Travel, float StunTime, AActor* Sho
 	return IsKnockedDown();
 }
 
-void ALEZombieCharacter::Knockdown(const FVector& Travel, float StunTime)
+int32 ALEZombieCharacter::ChooseKnockdown(ELEHitRegion Region, float TravelYaw) const
 {
-	if (!HasAuthority() || IsDead() || IsKnockedDown() || Knockdowns.Num() == 0)
+	// Fitting falls: made for a blow at this place from this side. Several: any of them.
+	const uint8 Side = LEZombie::Bit(LEZombie::SideFromTravelYaw(TravelYaw));
+	auto Usable = [this](int32 i) { return LoadOptional(Knockdowns[i].Fall) && LoadOptional(Knockdowns[i].GetUp); };
+	TArray<int32, TInlineAllocator<8>> Fitting;
+	if (Region != ELEHitRegion::None)
 	{
-		return;
+		for (int32 i = 0; i < Knockdowns.Num(); ++i)
+		{
+			if ((Knockdowns[i].Regions & LEZombie::Bit(Region)) && (Knockdowns[i].Sides & Side) && Usable(i))
+			{
+				Fitting.Add(i);
+			}
+		}
+		if (Fitting.Num() > 0)
+		{
+			return Fitting[FMath::RandRange(0, Fitting.Num() - 1)];
+		}
 	}
-	// The fall whose body travel points most along the push (extracted root paths); without path data: backwards
-	// falls for pushes from the front, forwards otherwise.
-	const float RelYaw = FRotator::NormalizeAxis(static_cast<float>(Travel.Rotation().Yaw - GetActorRotation().Yaw));
-	const FVector2f PushMesh(-FMath::Sin(FMath::DegreesToRadians(RelYaw)), FMath::Cos(FMath::DegreesToRadians(RelYaw))); // (left, forward)
+	// A push without a place: the fall whose body travels most along it (extracted root paths).
+	const float Yaw = FMath::DegreesToRadians(TravelYaw);
+	const FVector2f PushMesh(-FMath::Sin(Yaw), FMath::Cos(Yaw)); // (left, forward)
 	int32 Index = INDEX_NONE;
 	float Best = -2.f;
 	for (int32 i = 0; i < Knockdowns.Num(); ++i)
 	{
-		UAnimSequenceBase* Fall = LoadOptional(Knockdowns[i].Fall);
-		if (!Fall || !LoadOptional(Knockdowns[i].GetUp) || (StunTime > 0.f && Knockdowns[i].StunStart < 0.f))
+		if (!(Knockdowns[i].Regions & LEZombie::Bit(ELEHitRegion::None)) || !Usable(i))
 		{
 			continue;
 		}
-		float Score;
-		if (const LEZombieDrift::FClip* Data = LEZombieDrift::Find(Fall->GetFName()))
-		{
-			Score = FVector2f::DotProduct(Data->Points.Last().GetSafeNormal(), PushMesh);
-		}
-		else
-		{
-			Score = (Knockdowns[i].bFallsBackwards == (FMath::Abs(RelYaw) > 90.f)) ? 0.5f : -0.5f;
-		}
-		Score += FMath::FRandRange(0.f, 0.15f); // close calls vary
+		const LEZombieDrift::FClip* Data = LEZombieDrift::Find(Knockdowns[i].Fall->GetFName());
+		const float Score = (Data ? FVector2f::DotProduct(Data->Points.Last().GetSafeNormal(), PushMesh)
+			: (Knockdowns[i].bFallsBackwards == (FMath::Abs(TravelYaw) > 90.f)) ? 0.5f : -0.5f) + FMath::FRandRange(0.f, 0.15f); // close calls vary
 		if (Score > Best)
 		{
 			Best = Score;
 			Index = i;
 		}
 	}
+	return Index;
+}
+
+void ALEZombieCharacter::Knockdown(const FVector& Travel, float StunTime, ELEHitRegion Region)
+{
+	if (!HasAuthority() || IsDead() || IsKnockedDown() || Knockdowns.Num() == 0)
+	{
+		return;
+	}
+	const float RelYaw = FRotator::NormalizeAxis(static_cast<float>(Travel.Rotation().Yaw - GetActorRotation().Yaw));
+	const int32 Index = ChooseKnockdown(Region, RelYaw);
 	if (Index == INDEX_NONE)
 	{
 		return;
 	}
 	const FLEZombieKnockdownDef& Def = Knockdowns[Index];
-	const float FallStart = StunTime > 0.f ? Def.StunStart : 0.f;
+	const float FallStart = FMath::Max(0.f, Def.StunStart);
 	const float FallLength = (Def.FallEnd > 0.f ? Def.FallEnd : GetPlayLength(Def.Fall, 1.5f)) - FallStart;
 	const float GetUpLength = GetPlayLength(Def.GetUp, 2.5f) / FMath::Max(Def.GetUpRate, 0.1f);
 	const double Now = GetWorld()->GetTimeSeconds();
@@ -1305,6 +1365,10 @@ void ALEZombieCharacter::Knockdown(const FVector& Travel, float StunTime)
 	KnockdownEndTime = Now + DownLength + GetUpLength;
 	KnockdownAgainTime = Now + DownLength + GetUpLength * 0.45;
 	StaggerEndTime = KnockdownEndTime;
+	if (LEZombie::IsLeg(Region))
+	{
+		LimpEndTime = KnockdownEndTime + LimpTime * 4.f; // up again, but that leg is no good
+	}
 	// The capsule follows the fall, then the get-up (root paths of both clips): the body ends where it lies.
 	Drifts.Reset();
 	StartDrift(LoadOptional(Def.Fall), 1.f, -FallStart, Def.FallEnd);
@@ -1317,6 +1381,7 @@ void ALEZombieCharacter::Knockdown(const FVector& Travel, float StunTime)
 
 	FLEZombieHitReact React;
 	React.DirectionByte = FLEZombieHitReact::QuantizeYaw(RelYaw);
+	React.Region = Region;
 	React.Flags = FLEZombieHitReact::FlagKnockdown | FLEZombieHitReact::FlagHeavy;
 	React.Variant = static_cast<uint8>(Index + 1);
 	React.HoldTenths = static_cast<uint8>(FMath::RoundToInt(StunTime * 10.f));
@@ -1327,6 +1392,7 @@ void ALEZombieCharacter::EndKnockdown()
 {
 	KnockdownEndTime = 0.0;
 	StaggerEndTime = 0.0;
+	ApplyMovementSpeeds();
 }
 
 void ALEZombieCharacter::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimitiveComponent* OtherComp, bool bSelfMoved,
@@ -1389,6 +1455,7 @@ bool ALEZombieCharacter::HandlePlayerCollision(ALECharacter* Player)
 		}
 		FLEZombieHitReact React;
 		React.DirectionByte = FLEZombieHitReact::QuantizeYaw(static_cast<float>(Travel.Rotation().Yaw - GetActorRotation().Yaw));
+		React.Region = ELEHitRegion::None;
 		React.Flags = FLEZombieHitReact::FlagHeavy | FLEZombieHitReact::FlagClip;
 		React.Variant = static_cast<uint8>(FMath::RandRange(0, 7));
 		PublishHitReact(React);
@@ -1399,7 +1466,7 @@ bool ALEZombieCharacter::HandlePlayerCollision(ALECharacter* Player)
 
 UAnimSequenceBase* ALEZombieCharacter::ChooseHitClip(const FLEZombieHitReact& React) const
 {
-	const bool bHead = (React.Flags & FLEZombieHitReact::FlagHead) != 0;
+	const bool bHead = React.Region == ELEHitRegion::Head;
 	const bool bHeavy = (React.Flags & FLEZombieHitReact::FlagHeavy) != 0;
 	const bool bUpper = (React.Flags & FLEZombieHitReact::FlagUpperBody) != 0;
 	const ELEHitSide Side = LEZombie::SideFromTravelYaw(React.GetRelativeYaw());
@@ -1454,18 +1521,20 @@ void ALEZombieCharacter::PlayHitReactLocal(const FLEZombieHitReact& React)
 	{
 		return;
 	}
-	const bool bHead = (React.Flags & FLEZombieHitReact::FlagHead) != 0;
+	const bool bHead = React.Region == ELEHitRegion::Head;
 	const bool bHeavy = (React.Flags & FLEZombieHitReact::FlagHeavy) != 0;
 	const bool bClip = (React.Flags & FLEZombieHitReact::FlagClip) != 0;
 	const bool bUpper = (React.Flags & FLEZombieHitReact::FlagUpperBody) != 0;
 	const bool bKnockdown = (React.Flags & FLEZombieHitReact::FlagKnockdown) != 0;
-	const ELEHitPart Part = bHead ? ELEHitPart::Head : (React.Flags & FLEZombieHitReact::FlagLeg) ? ELEHitPart::Leg
-		: (React.Flags & FLEZombieHitReact::FlagArm) ? ELEHitPart::Arm : ELEHitPart::Torso;
 	const float RelYaw = React.GetRelativeYaw();
 	const FVector Travel = FRotator(0.f, GetActorRotation().Yaw + RelYaw, 0.f).Vector();
 	const ELEHitSide Side = LEZombie::SideFromTravelYaw(RelYaw);
 	FString Played;
 
+	if (React.Region == ELEHitRegion::Boot)
+	{
+		LEHitEffects::Boot(this, GetActorLocation() + Travel * -20.0 + FVector(0.0, 0.0, 10.0));
+	}
 	if (bKnockdown)
 	{
 		const int32 Index = React.Variant - 1;
@@ -1476,7 +1545,8 @@ void ALEZombieCharacter::PlayHitReactLocal(const FLEZombieHitReact& React)
 			UAnimSequenceBase* GetUp = LoadOptional(Def.GetUp);
 			if (Fall)
 			{
-				Anim->PlayOneShot(Fall, GetUp == nullptr, 1.f, React.HoldTenths > 0 ? FMath::Max(0.f, Def.StunStart) : 0.f, GetUp, Def.GetUpRate, Def.FallEnd, React.HoldTenths * 0.1f);
+				Anim->PlayOneShot(Fall, GetUp == nullptr, 1.f, FMath::Max(0.f, Def.StunStart), GetUp, Def.GetUpRate, Def.FallEnd, React.HoldTenths * 0.1f, 0.035f);
+				Anim->Wound(React.Region);
 				Played = Fall->GetName() + (GetUp ? TEXT(" > ") + GetUp->GetName() : FString());
 			}
 		}
@@ -1504,7 +1574,7 @@ void ALEZombieCharacter::PlayHitReactLocal(const FLEZombieHitReact& React)
 		}
 	}
 	++HitReactsPlayed;
-	LastHitReactDescription = FString::Printf(TEXT("%s%s%s%s%s%s%s"), SideName(Side), PartName(Part), bHeavy ? TEXT(" Heavy") : TEXT(""),
+	LastHitReactDescription = FString::Printf(TEXT("%s%s%s%s%s%s%s"), SideName(Side), RegionName(React.Region), bHeavy ? TEXT(" Heavy") : TEXT(""),
 		bKnockdown ? TEXT(" Knockdown") : TEXT(" flinch"), bUpper ? TEXT(" + upper ") : (Played.IsEmpty() ? TEXT("") : TEXT(" + clip ")),
 		*Played, TEXT(""));
 	LastActionName = Played;

@@ -127,6 +127,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Surge")
 	float SurgeWarning = 8.f;
 
+	/** The same before a horde that brings gas: time to get onto a roof. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Surge")
+	float GasWarning = 24.f;
+
+	/** Health the gas costs per second in the street. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Surge")
+	float GasDamage = 4.f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Surge")
 	float SurgeDuration = 45.f;
 
@@ -145,7 +153,7 @@ public:
 	float SurgeScale = 1.f;
 
 	/** Server: the next surge starts now (0 warning) or after its warning. */
-	void CallSurge(bool bWarn);
+	void CallSurge(bool bWarn, bool bGas = false);
 
 	// ---------- LOD ----------
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|LOD")
@@ -230,6 +238,8 @@ protected:
 	void SetSurgePhase(uint8 Phase, float Seconds);
 	void SpawnSurgePack(const TArray<FPlayerView>& Players);
 	void EndSurge(const TArray<FPlayerView>& Players);
+	void UpdateGas();
+	double NextGas = -1.0;
 
 	UFUNCTION()
 	void HandleZombieDied(ALEZombieCharacter* Zombie);

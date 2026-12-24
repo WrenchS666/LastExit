@@ -59,10 +59,25 @@ enum class ELEZombieLOD : uint8
 	Dormant
 };
 
+/** Where a hit landed, or what else threw the body. Left and right are the zombie's own. */
+UENUM(BlueprintType)
+enum class ELEHitRegion : uint8
+{
+	None,       // no single place: swept off its feet, an explosion
+	Head,
+	Chest,
+	Belly,
+	ArmLeft,
+	ArmRight,
+	LegLeft,
+	LegRight,
+	Boot        // a player's kick
+};
+
 /**
  * Last hit reaction, replicated as state (not an RPC): Serial changes on every reaction, so every client plays each
  * one it receives, late joiners do not replay old ones (the serial is remembered when it first arrives) and nothing is
- * lost to an unreliable multicast being dropped. 4 bytes.
+ * lost to an unreliable multicast being dropped. 6 bytes.
  */
 USTRUCT(BlueprintType)
 struct FLEZombieHitReact
@@ -77,10 +92,13 @@ struct FLEZombieHitReact
 	UPROPERTY()
 	uint8 DirectionByte = 0;
 
-	/** Bit 0: head, 1: heavy, 2: full-body clip, 3: knockdown (fall + get up), 4: leg, 5: arm, 6: upper-body clip
-	 *  (moving zombie: clip on the spine only, legs keep walking). */
+	/** Bit 0: heavy, 1: full-body clip, 2: knockdown (fall + get up), 3: upper-body clip (moving zombie: clip on the
+	 *  spine only, legs keep walking). */
 	UPROPERTY()
 	uint8 Flags = 0;
+
+	UPROPERTY()
+	ELEHitRegion Region = ELEHitRegion::None;
 
 	/** Knockdown variant (which fall / get-up pair) or 0. */
 	UPROPERTY()
@@ -90,13 +108,10 @@ struct FLEZombieHitReact
 	UPROPERTY()
 	uint8 HoldTenths = 0;
 
-	static constexpr uint8 FlagHead = 1;
-	static constexpr uint8 FlagHeavy = 2;
-	static constexpr uint8 FlagClip = 4;
-	static constexpr uint8 FlagKnockdown = 8;
-	static constexpr uint8 FlagLeg = 16;
-	static constexpr uint8 FlagArm = 32;
-	static constexpr uint8 FlagUpperBody = 64;
+	static constexpr uint8 FlagHeavy = 1;
+	static constexpr uint8 FlagClip = 2;
+	static constexpr uint8 FlagKnockdown = 4;
+	static constexpr uint8 FlagUpperBody = 8;
 
 	float GetRelativeYaw() const { return static_cast<float>(DirectionByte) * (360.f / 256.f); }
 	static uint8 QuantizeYaw(float Yaw) { return static_cast<uint8>(FMath::RoundToInt(FRotator::ClampAxis(Yaw) * (256.f / 360.f)) & 0xFF); }
@@ -123,16 +138,12 @@ namespace LEZombie
 		if (FMath::Abs(Y) <= 45.f) { return ELEHitSide::Back; }
 		return Y > 0.f ? ELEHitSide::Left : ELEHitSide::Right;     // travelling to the right: came from the left
 	}
-}
 
-/** Body part a hit landed on (from the hit bone, or the impact height when there is none). */
-enum class ELEHitPart : uint8
-{
-	Torso,
-	Head,
-	Arm,
-	Leg
-};
+	inline bool IsLeg(ELEHitRegion R) { return R == ELEHitRegion::LegLeft || R == ELEHitRegion::LegRight; }
+	inline bool IsArm(ELEHitRegion R) { return R == ELEHitRegion::ArmLeft || R == ELEHitRegion::ArmRight; }
+	constexpr uint16 Bit(ELEHitRegion R) { return static_cast<uint16>(1u << static_cast<uint8>(R)); }
+	constexpr uint8 Bit(ELEHitSide S) { return static_cast<uint8>(1u << static_cast<uint8>(S)); }
+}
 
 /**
  * Replicated attack state: which attack and when its phases change, so every machine plays the same wind-up /

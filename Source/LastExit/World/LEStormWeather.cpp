@@ -2,6 +2,7 @@
 
 #include "Camera/PlayerCameraManager.h"
 #include "Components/AudioComponent.h"
+#include "Core/LEGameState.h"
 #include "Core/LESessionSubsystem.h"
 #include "Core/LEUserSettings.h"
 #include "Components/DirectionalLightComponent.h"
@@ -15,6 +16,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "HAL/IConsoleManager.h"
 #include "Math/RandomStream.h"
+#include "Player/LECharacter.h"
+#include "Sound/SoundBase.h"
 
 static TAutoConsoleVariable<float> CVarFog(
 	TEXT("le.Fog"), -1.f,
@@ -64,6 +67,7 @@ void ALEStormWeather::BeginPlay()
 			ClearDensity = Fog->FogDensity;
 			ClearFalloff = Fog->FogHeightFalloff;
 			ClearDistance = Fog->VolumetricFogDistance;
+			FogColour = Fog->FogInscatteringLuminance;
 			break;
 		}
 	}
@@ -82,6 +86,7 @@ void ALEStormWeather::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	UpdateFog();
+	UpdateGas(DeltaSeconds);
 	UpdateLightning();
 	UpdateSound(DeltaSeconds);
 }
@@ -101,6 +106,66 @@ void ALEStormWeather::UpdateFog()
 	Fog->SetFogDensity(bThick ? 5000.f / (FMath::Max(3.f, Metres) * 100.f) : ClearDensity);
 	Fog->SetFogHeightFalloff(bThick ? 0.01f : ClearFalloff);
 	Fog->SetVolumetricFogDistance(bThick ? FMath::Clamp(Metres * 250.f, 2000.f, 5500.f) : ClearDistance);
+}
+
+void ALEStormWeather::UpdateGas(float DeltaSeconds)
+{
+	const ALEGameState* GS = GetWorld()->GetGameState<ALEGameState>();
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	if (!GS || !PC || !PC->PlayerCameraManager)
+	{
+		return;
+	}
+	auto Sound = [](const TCHAR* Name)
+	{
+		return LoadObject<USoundBase>(nullptr, *FString::Printf(TEXT("/Game/LastExit/Audio/%s.%s"), Name, Name));
+	};
+	if (GS->IsGasComing() && SirenWave != GS->GetSurgeWave())
+	{
+		SirenWave = GS->GetSurgeWave();
+		UGameplayStatics::PlaySound2D(this, Sound(TEXT("S_Gas_Siren")), 0.55f);
+	}
+	// It creeps in while the last seconds of the warning run out, and takes its time to thin out.
+	const float Want = GS->IsGasHere() ? 1.f : GS->IsGasComing() ? 0.75f * FMath::Clamp(1.f - GS->GetSurgeSeconds() / 11.f, 0.f, 1.f) : 0.f;
+	const bool bWas = Gas > 0.f;
+	Gas = FMath::FInterpConstantTo(Gas, Want, DeltaSeconds, Want > Gas ? 0.16f : 0.09f);
+	if (Gas <= 0.f && !bWas)
+	{
+		return;
+	}
+	const float Eye = static_cast<float>(PC->PlayerCameraManager->GetCameraLocation().Z);
+	InGas = FMath::FInterpTo(InGas, Gas * (1.f - FMath::SmoothStep(ALEGameState::GasTop * 0.75f, ALEGameState::GasTop + 260.f, Eye)), DeltaSeconds, 2.5f);
+	if (Fog)
+	{
+		// Half as thick every 2.4 m: knee-deep murk seen from a gallery, a grey sea seen from a roof.
+		Fog->SetSecondFogHeightFalloff(4.2f);
+		Fog->SetSecondFogHeightOffset(static_cast<float>(-Fog->GetComponentLocation().Z));
+		Fog->SetSecondFogDensity(5.f * Gas);
+		const FLinearColor Sick(FogColour.R * 0.9f + 0.030f, FogColour.G * 1.0f + 0.040f, FogColour.B * 0.45f + 0.004f);
+		Fog->SetFogInscatteringColor(FMath::Lerp(FogColour, Sick, 0.35f * Gas + 0.65f * InGas));
+	}
+	if (!GasLoop && Gas > 0.f)
+	{
+		GasLoop = UGameplayStatics::SpawnSound2D(this, Sound(TEXT("S_Gas_Loop")), 0.01f, 1.f, 0.f, nullptr, false, false);
+	}
+	if (GasLoop)
+	{
+		if (Gas > 0.f && !GasLoop->IsPlaying())
+		{
+			GasLoop->Play();
+		}
+		GasLoop->SetVolumeMultiplier(FMath::Max(0.001f, 0.16f * Gas + 0.5f * InGas));
+		if (Gas <= 0.f)
+		{
+			GasLoop->Stop();
+		}
+	}
+	const ALECharacter* Me = Cast<ALECharacter>(PC->GetPawn());
+	if (Me && !Me->IsDowned() && GS->IsInGas(Me->GetActorLocation() - FVector(0.0, 0.0, Me->GetSimpleCollisionHalfHeight())) && (NextCough -= DeltaSeconds) <= 0.f)
+	{
+		NextCough = FMath::FRandRange(2.6f, 5.f);
+		UGameplayStatics::PlaySound2D(this, Sound(FMath::RandBool() ? TEXT("S_Cough_1") : TEXT("S_Cough_2")), 0.7f, FMath::FRandRange(0.92f, 1.04f));
+	}
 }
 
 void ALEStormWeather::UpdateLightning()

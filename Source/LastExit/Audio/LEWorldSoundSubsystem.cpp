@@ -32,6 +32,18 @@ namespace
 	constexpr float VoiceVolume[] = { 0.55f, 0.8f, 1.f, 0.9f, 0.9f, 1.2f, 0.6f };
 	constexpr float VoiceRange[] = { 1900.f, 3200.f, 3000.f, 3000.f, 2800.f, 7500.f, 1500.f };
 
+	/** When the body meets the ground in a fall (Tools/zombie/clips.py), seconds into the clip; below 0: not a fall. */
+	float LandingTime(const FString& Clip)
+	{
+		static const TMap<FString, float> Times = {
+			{ TEXT("A_Z_Fall_Back"), 0.78f }, { TEXT("A_Z_Fall_Front"), 0.84f }, { TEXT("A_Z_Fall_Side"), 0.82f }, { TEXT("A_Z_Fall_SideR"), 0.82f },
+			{ TEXT("A_Z_Fall_Head"), 0.74f }, { TEXT("A_Z_Fall_HeadB"), 0.84f }, { TEXT("A_Z_Fall_Gut"), 1.62f }, { TEXT("A_Z_Fall_Chest"), 1.04f },
+			{ TEXT("A_Z_Fall_Spine"), 1.12f }, { TEXT("A_Z_Fall_Kick"), 0.54f }, { TEXT("A_Z_Fall_ShoulderL"), 0.80f }, { TEXT("A_Z_Fall_ShoulderR"), 0.80f },
+			{ TEXT("A_Z_Fall_LegL"), 0.90f }, { TEXT("A_Z_Fall_LegR"), 0.90f } };
+		const float* Found = Times.Find(Clip);
+		return Found ? *Found : -100.f;
+	}
+
 	TArray<TObjectPtr<USoundBase>> LoadSet(const FString& Prefix)
 	{
 		TArray<TObjectPtr<USoundBase>> Out;
@@ -104,6 +116,11 @@ void ULEWorldSoundSubsystem::OnWorldBeginPlay(UWorld& World)
 	All.Append(Falls = LoadSet(TEXT("S_Body_Fall")));
 	All.Append(Creaks = LoadSet(TEXT("S_Forest_Creak")));
 	All.Append(Branches = LoadSet(TEXT("S_Forest_Branch")));
+	All.Append(Flesh = LoadSet(TEXT("S_Hit_Flesh")));
+	All.Append(Skull = LoadSet(TEXT("S_Hit_Head")));
+	All.Append(Limb = LoadSet(TEXT("S_Hit_Limb")));
+	All.Append(Boot = LoadSet(TEXT("S_Hit_Kick")));
+	All.Append(Splats = LoadSet(TEXT("S_Blood_Splat")));
 	NumLoaded = All.Num();
 
 	auto Limit = [this](int32 Count)
@@ -266,6 +283,11 @@ void ULEWorldSoundSubsystem::UpdateZombie(ALEZombieCharacter* Zombie, FZombie& S
 		{
 			Speak(Zombie, State, ELEZombieVoice::Attack, Ear);
 		}
+		State.Landing = LandingTime(Clip) - static_cast<float>(Anim->OneShotStart);
+	}
+	if (State.Landing > 0.f && (State.Landing -= DeltaTime) <= 0.f)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, Pick(Falls), Zombie->GetActorLocation(), FRotator::ZeroRotator, 0.75f, FMath::FRandRange(0.88f, 1.08f), 0.f, GetAttenuation(2200.f), StepLimit);
 	}
 	const bool bFeeding = Zombie->GetIdleVariant() != 0 && Speed < 10.f;
 	const bool bHunting = Speed > 160.f;
@@ -311,6 +333,31 @@ void ULEWorldSoundSubsystem::Speak(ALEZombieCharacter* Zombie, FZombie& State, E
 		VoiceVolume[V] * FMath::FRandRange(0.85f, 1.1f), State.Pitch * FMath::FRandRange(0.95f, 1.05f), 0.f, GetAttenuation(VoiceRange[V]), VoiceLimit);
 	State.Priority = VoicePriority[V];
 	++VoicesPlayed;
+}
+
+void ULEWorldSoundSubsystem::PlayHit(ELEHitRegion Region, const FVector& At, bool bOwn)
+{
+	const bool bLimb = LEZombie::IsArm(Region) || LEZombie::IsLeg(Region);
+	USoundBase* Sound = Pick(Region == ELEHitRegion::Boot ? Boot : Region == ELEHitRegion::Head ? Skull : bLimb ? Limb : Flesh);
+	if (!Sound)
+	{
+		return;
+	}
+	const float Pitch = FMath::FRandRange(0.93f, 1.07f);
+	UGameplayStatics::PlaySoundAtLocation(this, Sound, At, FRotator::ZeroRotator, 1.f, Pitch, 0.f, GetAttenuation(Region == ELEHitRegion::Head ? 3600.f : 2800.f));
+	if (bOwn)
+	{
+		// The shot rings in the shooter's ears: the hit is laid over it, dry and close, so that it is never in doubt.
+		UGameplayStatics::PlaySound2D(this, Sound, Region == ELEHitRegion::Head ? 0.5f : 0.36f, Pitch * 0.96f);
+	}
+}
+
+void ULEWorldSoundSubsystem::PlaySplat(const FVector& At)
+{
+	if (USoundBase* Sound = Pick(Splats))
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, Sound, At, FRotator::ZeroRotator, 0.55f, FMath::FRandRange(0.9f, 1.15f), 0.f, GetAttenuation(1300.f), StepLimit);
+	}
 }
 
 void ULEWorldSoundSubsystem::UpdatePlayers(const FVector& Ear)

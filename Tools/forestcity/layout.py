@@ -101,7 +101,7 @@ def steel_gate():
 
 
 KIT_PROPS["SM_FC_SteelGate"] = steel_gate
-MACHINES = {"SM_FC_PowerBox": machines.cabinet, "SM_FC_PowerLever": machines.lever, "SM_FC_Helicopter": machines.helicopter, "SM_FC_HeliRotor": machines.rotor, "SM_FC_HeliTailRotor": lambda: machines.rotor(False)}      # used by the game code
+MACHINES = {"SM_FC_PowerBox": machines.cabinet, "SM_FC_PowerLever": machines.lever, "SM_FC_RoofRack": machines.roof_rack, "SM_FC_Helicopter": machines.helicopter, "SM_FC_HeliRotor": machines.rotor, "SM_FC_HeliTailRotor": lambda: machines.rotor(False)}      # used by the game code
 KIT_PROPS.update(MACHINES)
 KIT_PROPS.update({"SM_FC_TarpFenceA": lambda: porch.tarp_fence(1), "SM_FC_TarpFenceB": lambda: porch.tarp_fence(2), "SM_FC_TarpFenceC": lambda: porch.tarp_fence(3), "SM_FC_Lumber": porch.lumber, "SM_FC_SlabsA": lambda: porch.slabs(1), "SM_FC_SlabsB": lambda: porch.slabs(2)})
 
@@ -439,6 +439,37 @@ def all_meshes(L=None):
     return out
 
 
+def roofs(L, shell):
+    """Reasons to go up: every generator hangs on a breaker on the roof of the nearest house with a fire escape. Every fire
+    escape is a way up (lamp at its foot, HUD marker while the street is full of gas). shell(mesh) -> that house's kit mesh."""
+    out, ways, extra = [], [], []
+    escapes = [it for it in L.items if "FireEscape" in it["mesh"]]
+    for s in L.stations:                         # a generator without one near by gets its own
+        if min(math.dist((it["x"], it["y"]), (s["x"], s["y"])) for it in escapes) < 5500: continue
+        c = [b for b in L.buildings if b["kind"] == "shell" and b["roof"] == "flat" and b["floors"] in (3, 4) and plain(b["mesh"]) and all(math.dist(local_to_world(b, b["w"] / 2, 0), (it["x"], it["y"])) > 300 for it in escapes)]
+        if not c: continue
+        b = min(c, key=lambda b: math.dist(local_to_world(b, b["w"] / 2, 0), (s["x"], s["y"]))); x, y = local_to_world(b, b["w"] / 2, 0)
+        if math.dist((x, y), (s["x"], s["y"])) < min(math.dist((it["x"], it["y"]), (s["x"], s["y"])) for it in escapes) - 1500:
+            extra.append(dict(mesh="SM_FC_FireEscape%d" % b["floors"], x=x, y=y, z=PAVE, yaw=b["yaw"] % 360)); escapes.append(extra[-1])
+    for it in escapes:
+        b = min((b for b in L.buildings if b["kind"] != "passage"), key=lambda b: math.dist(local_to_world(b, b["w"] / 2, 0), (it["x"], it["y"])))
+        x, y = local_to_world(it, -292, -130); tx, ty = local_to_world(it, 66, 170)
+        ways.append(dict(x=x, y=y, z=it["z"], yaw=it["yaw"], top=PAVE + b["floors"] * FLOOR_H, tx=tx, ty=ty, b=b))
+    for s in L.stations:
+        best = None
+        for i, w in sorted(enumerate(ways), key=lambda q: math.dist((q[1]["x"], q[1]["y"]), (s["x"], s["y"]))):
+            b, H = w["b"], w["b"]["floors"] * FLOOR_H; m = shell(b["mesh"])
+            boxes = [(min(v[0] for v in p[0]), min(v[1] for v in p[0]), max(v[0] for v in p[0]), max(v[1] for v in p[0])) for p in m.polys if max(v[2] for v in p[0]) > H + 14 and min(v[2] for v in p[0]) < H + 420]
+            spots = [(u, v) for v in range(300, DEPTH - 150, 20) for u in range(140, int(b["w"]) - 130, 20)
+                     if not any(x0 < u + 85 and x1 > u - 85 and y0 < v + 118 and y1 > v - 150 for x0, y0, x1, y1 in boxes)]
+            if spots: best = (i, w, max(spots, key=lambda q: q[1] - abs(q[0] - b["w"] / 2) * .5)); break
+        assert best, "no roof for " + s["name"]
+        i, w, (u, v) = best; x, y = local_to_world(w["b"], u, v)
+        out.append(dict(x=x, y=y, z=w["top"], yaw=(w["b"]["yaw"] - 90) % 360, station=s["name"], way=i, dist=round(math.dist((x, y), (s["x"], s["y"])) / 100)))
+    for w in ways: del w["b"]
+    return dict(breakers=out, ways=ways, extra=extra)
+
+
 # ------------------------------------------------------------------------------------------------ ground and forest
 def noise(shape, cell, seed, step):
     """Smooth value noise on a grid; cell in the same unit as step."""
@@ -597,7 +628,8 @@ def main(out):
     for s in L.stations: cv2.drawMarker(im, P(s["x"], s["y"]), (0, 255, 255), cv2.MARKER_STAR, 34, 4)
     for q in L.gates: cv2.circle(im, P(q["x"], q["y"]), 9, (0, 140, 255), -1)
     cv2.imwrite(os.path.join(out, "fc_plan.png"), im)
-    json.dump(dict(items=L.items, ladders=L.ladders, glass=L.glass, lamps=L.lamps, spawns=L.spawns, zones=L.zones, stations=L.stations, gates=L.gates, fires=L.fires, room_lights=L.room_lights, extraction=L.extraction, forest=inst, half=E, height_max=4000.0),
+    up = roofs(L, lambda n: cache[n]); print("breakers", [(r["station"], r["dist"]) for r in up["breakers"]], "ways up", len(up["ways"]), "extra", up["extra"])
+    json.dump(dict(roofs=up, items=L.items, ladders=L.ladders, glass=L.glass, lamps=L.lamps, spawns=L.spawns, zones=L.zones, stations=L.stations, gates=L.gates, fires=L.fires, room_lights=L.room_lights, extraction=L.extraction, forest=inst, half=E, height_max=4000.0),
               open(os.path.join(out, "fc_level.json"), "w"))
     print("items %d, buildings %d (houses %d), ladders %d, glass %d, zones %d (population %d), terrain up to %.1f m" % (len(L.items), len(L.buildings), sum(b["kind"] == "house" for b in L.buildings), len(L.ladders), len(L.glass), len(L.zones), sum(z["pop"] for z in L.zones), Z.max() / 100))
     print("forest", {n[6:]: len(r) for n, r in inst.items()}, sum(len(r) for r in inst.values()))

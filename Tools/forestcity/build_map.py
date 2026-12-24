@@ -2,6 +2,7 @@
 LAST EXIT - builds the forest city map (Grayhollow) (Unreal Editor Python).
 
     STAGES = ["textures", "meshes", "materials", "map"]     (set before exec; default: all)
+    STAGES = ["parts", "roofs"], PARTS = ["SM_FC_RoofRack"]  only these meshes, and only the roof breakers of the level as it is
 
 SourceArt/Generated/ForestCity (tex, fbx, snd, fc_level.json, fc_height.png; made by the scripts in this folder) ->
 /Game/LastExit/Environment/ForestCity and /Game/LastExit/Maps/L_Grayhollow. Re-running replaces assets in place and only
@@ -863,6 +864,7 @@ def place_play(D):
         a = spawn(unreal.LEPowerStation, "Generator_" + s["name"], "ForestCity/Exit", V(s["x"], s["y"], s["z"] + s["h"]), R(s["yaw"]))
         put(a, gates=gates, engine_sound=load("Sounds/S_Generator"))
         a.get_editor_property("post").set_relative_scale3d(V(1, 1, 1))        # switch cabinet, the code places its lever and lamp
+    place_roofs(D)
     e = D["extraction"]
     a = spawn(unreal.LEExtractionZone, "Extraction_HospitalRoof", "ForestCity/Exit", V(e["x"], e["y"], e["z"]))
     for c in a.get_components_by_class(unreal.StaticMeshComponent):
@@ -878,6 +880,64 @@ def place_play(D):
     nav = spawn(unreal.NavMeshBoundsVolume, "NavMeshBounds", "ForestCity", V(0, 0, 1700))
     nav.set_actor_scale3d(V(H / 100.0, H / 100.0, 19.0))
     log("ladders %d, glass %d, spawns %s, gates %d, stations %d" % (len(D["ladders"]), len(D["glass"]), k, len(gates), len(D["stations"])))
+
+
+def place_roofs(D):
+    """The generators' breakers on the roofs (layout.py: roofs) and a lamp at the foot of every fire escape."""
+    F, up, ways = "ForestCity/Roofs", D["roofs"], []
+    for it in up["extra"]:
+        finish(actors.spawn_actor_from_object(load("Meshes/" + it["mesh"]), V(it["x"], it["y"], it["z"]), R(it["yaw"])), it["mesh"][6:], F, "Climbable")
+    for i, w in enumerate(up["ways"]):
+        a = spawn(unreal.LEWayUp, "WayUp_%d" % i, F, V(w["x"], w["y"], w["z"] + 235), R(w["yaw"]))
+        put(a, top=V(w["tx"], w["ty"], w["top"]))
+        ways.append(a)
+    stations = {str(a.get_actor_label()): a for a in actors.get_all_level_actors() if isinstance(a, unreal.LEPowerStation)}
+    n = 0
+    for b in up["breakers"]:
+        a = spawn(unreal.LERoofBreaker, "Breaker_" + b["station"], F, V(b["x"], b["y"], b["z"] + 125), R(b["yaw"]))
+        a.get_editor_property("post").set_relative_scale3d(V(1, 1, 1))
+        put(a, way=ways[b["way"]])
+        s = stations.get("Generator_" + b["station"])
+        if s:
+            put(s, breaker=a)
+            n += 1
+    log("roof breakers %d, linked to generators %d, ways up %d" % (len(up["breakers"]), n, len(ways)))
+
+
+def do_roofs():
+    """The level as it is, with the breakers and lamps placed anew."""
+    D = json.load(open(os.path.join(SRC, "fc_level.json")))
+    levels.load_level(MAP_PATH)
+    yield
+    actors.destroy_actors([a for a in actors.get_all_level_actors() if str(a.get_folder_path()).endswith("/Roofs")])
+    place_roofs(D)
+    log("saved: %s" % levels.save_current_level())
+
+
+def do_parts():
+    """Imports the meshes named in PARTS and gives them their materials."""
+    world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+    unreal.SystemLibrary.execute_console_command(world, "Interchange.FeatureFlags.Import.FBX false")
+    d = os.path.join(SRC, "fbx")
+    for n in globals().get("PARTS", []):
+        for q, sub in ((n + "_COL", "Collision"), (n, "Meshes")):
+            if os.path.exists(os.path.join(d, q + ".fbx")):
+                import_files([(os.path.join(d, q + ".fbx"), sub, q)], fbx_options)
+                finish_mesh(q)
+                yield
+        m = load("Meshes/" + n)
+        mats = list(m.get_editor_property("static_materials"))
+        for i, s in enumerate(mats):
+            mat = slot_material(str(s.get_editor_property("material_slot_name")))
+            if mat:
+                s.set_editor_property("material_interface", mat)
+                mats[i] = s
+            else:
+                log("%s: no material for %s" % (n, s.get_editor_property("material_slot_name")))
+        m.set_editor_property("static_materials", mats)
+        EAL.save_loaded_asset(m)
+        b = m.get_bounding_box()
+        log("part %s: %s .. %s, %d slots" % (n, b.min, b.max, len(mats)))
 
 
 def place_lights(D):

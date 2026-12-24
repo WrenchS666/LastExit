@@ -1,7 +1,7 @@
 """
-LAST EXIT - pistol, storm and generator sounds, cut from recordings (nothing here is synthesised).
+LAST EXIT - pistol, storm, generator and hit sounds, cut from recordings (only the town siren is synthesised).
 
-    python Tools/make_recorded_sounds.py <recordings_dir> <pistol_out> <storm_out>
+    python Tools/make_recorded_sounds.py <recordings_dir> <pistol_out> <storm_out> <audio_out>
 
 recordings_dir holds the originals side by side (sources and licences: Docs/ThirdPartyAssets.md):
   X_*.wav                     Walther PPQ 9 mm, The Free Firearm Sound Library (CC0)
@@ -106,8 +106,6 @@ def pistol(out):
     save(out, "S_Pistol_Slide", band(hit("X_17", 0.9, 1.5, 0.03, 0.40), 120, 15000), 0.8)
     rock, dust = speed(load("rock 7"), 1.25), band(load("rock 12"), 1500, 12000)
     save(out, "S_Bullet_Impact", mix((rock[onset(rock):][:int(.35 * SR)], 1, 0), (dust[onset(dust):][:int(.4 * SR)], .5, .012)), 0.6)
-    meat, wet = load("punch flesh 4"), load("stab 2")
-    save(out, "S_Bullet_Body", band(mix((meat[onset(meat):], 1, 0), (wet[onset(wet):][:int(.4 * SR)], .5, .01)), 60, 9000), 0.8)
     case = speed(load("metal hit floor small 2"), 2.1)
     save(out, "S_Casing", band(case[max(onset(case) - 48, 0):][:int(.7 * SR)], 1800, 16000), 0.6)
 
@@ -124,9 +122,49 @@ def storm(out):
     save(out, "S_Generator", weave([idle], 14, 3.5), 0.8)
 
 
+def first(name, length, r=1.0, share=.15):
+    x = speed(load(name), r); x = x[max(onset(x, share) - 24, 0):][:int(length * SR)].copy(); n = min(len(x) // 2, int(.12 * SR)); x[-n:] *= np.linspace(1, 0, n) ** 1.5
+    return x
+
+
+def thud(i, r=1.0, tau=.07):
+    """Only the fall itself out of a recorded one: its heaviest moment, dying away at once."""
+    x = band(speed(load("body fall with lots of bass %d" % i), r), 36, 900); at = max(onset(x, .55) - int(.004 * SR), 0); x = x[at:at + int(.5 * SR)].copy(); x[:48] *= np.linspace(0, 1, 48)
+    return x * np.exp(-np.arange(len(x)) / SR / tau)
+
+
+def hits(out):
+    """What a bullet or a boot does to a body: the slap, the weight behind it, what breaks, what comes out."""
+    for i, (p, w) in enumerate((("punch flesh 4", "stab 2"), ("punch flesh 9", "stab 5"), ("punch flesh 14", "stab 3"), ("punch flesh 18", "stab 7"))):
+        save(out, "S_Hit_Flesh_%d" % (i + 1), limit(band(mix((first(p, .3), 1, 0), (thud(i + 1), .8, .002), (first(w, .3), .4, .012)), 40, 10000), 1.7), .85)
+    for i, (p, c) in enumerate((("punch flesh 12", "branch moved 3"), ("punch flesh 10", "footstep on branch heavy"), ("punch flesh 1", "wood break 1"))):
+        save(out, "S_Hit_Head_%d" % (i + 1), limit(band(mix((first(c, .16, .8, .4), 1, 0), (first(p, .3, 1.1), .9, .002), (thud(i + 2, 1.5, .04), .6, .001), (first("squishy and wet %d" % (i + 1), .4, 1.15), .4, .03)), 60, 13000), 2.2), .9)
+    for i, (p, c) in enumerate((("punch flesh 16", "footstep on branch light"), ("punch flesh 6", "branch moved 6"), ("punch flesh 20", "footstep on branch heavy"))):
+        save(out, "S_Hit_Limb_%d" % (i + 1), limit(band(mix((first(p, .3, 1.12), 1, 0), (first(c, .14, 1.05, .4), .7, .004), (thud(i + 3, 1.4, .04), .5, .001)), 60, 11000), 1.9), .8)
+    for i in range(3):
+        save(out, "S_Hit_Kick_%d" % (i + 1), limit(band(mix((thud(i + 3, .85, .12), 1, 0), (first("punch flesh %d" % (i + 11), .4, .85), .9, .002), (first("bushes %d" % (i + 3), .3), .2, .02)), 32, 9000), 2.0), .95)
+    for i in range(3):
+        save(out, "S_Blood_Splat_%d" % (i + 1), band(first("squishy and wet %d" % (3 - i), .45, 1.3, .5), 300, 12000), .5)
+
+
+def gas(out):
+    # The town's siren a few streets away: a rotor chopping air, winding up and down, thrown back by the houses.
+    n = int(9.5 * SR); t = np.arange(n) / SR; up = np.minimum(t / 2.6, 1) ** .6 * np.clip((9.2 - t) / 3.4, 0, 1) ** .5; f = 150 + 330 * up; ph = 2 * np.pi * np.cumsum(f) / SR
+    y = sum(np.sin(ph * k + k) / k ** 1.15 for k in range(1, 9)) + .55 * sum(np.sin(ph * 1.2 * k) / k ** 1.3 for k in range(1, 7)); y = np.tanh(y * .9) * up * (1 + .04 * rng.normal(size=n))
+    wet = y * .5
+    for d, g in ((.09, .5), (.17, .4), (.31, .34), (.52, .26), (.83, .18), (1.21, .12)): m = int(d * SR); wet[m:] += band(y, 80, 1800)[:-m] * g
+    save(out, "S_Gas_Siren", band(wet, 110, 2600) * np.minimum(np.linspace(40, 0, n), 1), .8)
+    air, low = band(load("shower")[SR:-SR], 900, 7000), band(load("rumbling 3"), 30, 260)
+    save(out, "S_Gas_Loop", mix((weave([air], 12, 3), 1, 0), (weave([low if len(low) > 4 * SR else np.tile(low, 1 + int(4 * SR / len(low)))], 12, 3), .5, 0)), .5)
+    for i, c in enumerate(("cough 1", "cough 2")): save(out, "S_Cough_%d" % (i + 1), band(first(c, 1.4, 1, .1), 120, 6000), .6)
+    # Roof breaker thrown over: the lever, the contacts, the transformer comes up.
+    hum = band(speed(load("ventilation hum"), .8)[SR:], 60, 2400); hum = hum[:int(2.2 * SR)] * np.interp(np.arange(int(2.2 * SR)) / SR, [0, .25, 1.2, 2.2], [0, 1, .6, 0])
+    save(out, "S_Relay_On", mix((first("metal clang 2", .8, .8), 1, 0), (first("gun hit 5", .3, .7), .7, .07), (hum, .6, .1)), .8)
+
+
 if __name__ == "__main__":
     REC = sys.argv[1]
-    for d in sys.argv[2:4]:
+    for d in sys.argv[2:5]:
         os.makedirs(d, exist_ok=True)
-    pistol(sys.argv[2]); storm(sys.argv[3])
-    print(sorted(os.listdir(sys.argv[2])), sorted(os.listdir(sys.argv[3])))
+    pistol(sys.argv[2]); storm(sys.argv[3]); hits(sys.argv[4]); gas(sys.argv[4])
+    print(sorted(os.listdir(sys.argv[2])), sorted(os.listdir(sys.argv[3])), sorted(os.listdir(sys.argv[4])))

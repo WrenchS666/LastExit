@@ -15,6 +15,7 @@
 #include "NavigationData.h"
 #include "NavigationSystem.h"
 #include "Player/LECharacter.h"
+#include "Player/LEVitalsComponent.h"
 #include "TimerManager.h"
 
 static TAutoConsoleVariable<int32> CVarZombiesEnable(
@@ -117,15 +118,60 @@ static FAutoConsoleCommand CmdZombiesStats(
 
 static FAutoConsoleCommand CmdZombiesSurge(
 	TEXT("le.Zombies.Surge"),
-	TEXT("Server: starts the next surge of the horde at once."),
-	FConsoleCommandDelegate::CreateLambda([]()
+	TEXT("Server: starts the next surge of the horde at once. le.Zombies.Surge gas: one that brings gas, with its warning."),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
 	{
 		if (UWorld* World = FindServerWorld())
 		{
-			if (ALEHordeDirector* Director = FindDirector(World)) { Director->CallSurge(false); }
+			if (ALEHordeDirector* Director = FindDirector(World)) { Director->CallSurge(false, Args.Num() > 0); }
 		}
 	}),
 	ECVF_Cheat);
+
+#if !UE_BUILD_SHIPPING
+static FAutoConsoleCommand CmdZombiesPlace(
+	TEXT("le.Zombies.Place"),
+	TEXT("Server: one zombie in front of the first player, facing them: le.Zombies.Place <cm ahead> [cm to the right] [1: runner]."),
+	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
+	{
+		UWorld* World = FindServerWorld();
+		ALEHordeDirector* Director = World ? FindDirector(World) : nullptr;
+		const APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+		if (const APawn* Me = PC ? PC->GetPawn() : nullptr; Me && Director)
+		{
+			const FRotator Flat(0.0, PC->GetControlRotation().Yaw, 0.0);
+			const FVector Spot = Me->GetActorLocation() + Flat.RotateVector(FVector(Args.Num() > 0 ? FCString::Atof(*Args[0]) : 300.f, Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.f, 0.f));
+			if (ALEZombieCharacter* Zombie = Director->SpawnZombieAt(Spot, Args.Num() > 2 && FCString::Atoi(*Args[2]) != 0))
+			{
+				Zombie->SetActorRotation(FRotator(0.0, Flat.Yaw + 180.0, 0.0));
+			}
+		}
+	}), ECVF_Cheat);
+
+static FAutoConsoleCommandWithWorldAndArgs CmdZombiesHit(
+	TEXT("le.Zombies.Hit"),
+	TEXT("Server: the zombie nearest to the player is shot: le.Zombies.Hit <region 1-8, see ELEHitRegion> [degrees the shot travels, 180 = from its front] [seconds on the ground]."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		const APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+		const APawn* Me = PC ? PC->GetPawn() : nullptr;
+		ALEZombieCharacter* Best = nullptr;
+		for (TActorIterator<ALEZombieCharacter> It(World); Me && It; ++It)
+		{
+			if (!It->IsDead() && (!Best || Me->GetSquaredDistanceTo(*It) < Me->GetSquaredDistanceTo(Best)))
+			{
+				Best = *It;
+			}
+		}
+		if (Best)
+		{
+			const ELEHitRegion Region = static_cast<ELEHitRegion>(FMath::Clamp(Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 2, 0, 8));
+			const FVector Travel = FRotator(0.0, Best->GetActorRotation().Yaw + (Args.Num() > 1 ? FCString::Atof(*Args[1]) : 180.f), 0.0).Vector();
+			const bool bDown = Best->Stun(Travel, Args.Num() > 2 ? FCString::Atof(*Args[2]) : 1.f, nullptr, Region);
+			UE_LOG(LogLastExitGame, Display, TEXT("[Server] test hit on %s: %s %s"), *Best->GetName(), bDown ? TEXT("down") : TEXT("no"), *Best->GetLastHitReactDescription());
+		}
+	}), ECVF_Cheat);
+#endif
 
 ALEHordeDirector::ALEHordeDirector()
 {
@@ -686,15 +732,15 @@ void ALEHordeDirector::SetSurgePhase(uint8 Phase, float Seconds)
 	UE_LOG(LogLastExitGame, Display, TEXT("[Server] Horde: %s, wave %d, %.0f s"), Phase == 0 ? TEXT("calm") : Phase == 1 ? TEXT("warning") : TEXT("surge"), SurgeWave, Seconds);
 }
 
-void ALEHordeDirector::CallSurge(bool bWarn)
+void ALEHordeDirector::CallSurge(bool bWarn, bool bGas)
 {
 	if (SurgePhase == 0)
 	{
 		SurgePhaseEnd = GetWorld()->GetTimeSeconds();
 		if (!bWarn)
 		{
-			++SurgeWave;
-			SetSurgePhase(1, 0.f);
+			SurgeWave += bGas && !ALEGameState::IsGasWave(SurgeWave + 1) ? 2 : 1;
+			SetSurgePhase(1, bGas ? GasWarning : 0.f);
 		}
 	}
 }
@@ -722,7 +768,7 @@ void ALEHordeDirector::UpdateSurge(const TArray<FPlayerView>& Players)
 	if (SurgePhase == 0 && Now >= SurgePhaseEnd)
 	{
 		++SurgeWave;
-		SetSurgePhase(1, SurgeWarning);
+		SetSurgePhase(1, ALEGameState::IsGasWave(SurgeWave) ? GasWarning : SurgeWarning);
 	}
 	else if (SurgePhase == 1 && Now >= SurgePhaseEnd)
 	{
@@ -738,6 +784,7 @@ void ALEHordeDirector::UpdateSurge(const TArray<FPlayerView>& Players)
 	{
 		return;
 	}
+	UpdateGas();
 	SpawnSurgePack(Players);
 	// The horde knows where the living are: whoever of it has nothing to do is sent after the nearest one.
 	if (Now >= NextDrive)
@@ -762,6 +809,27 @@ void ALEHordeDirector::UpdateSurge(const TArray<FPlayerView>& Players)
 			{
 				AI->NotifyAlerted(const_cast<AActor*>(Best->Pawn), Best->Location);
 			}
+		}
+	}
+}
+
+void ALEHordeDirector::UpdateGas()
+{
+	const ALEGameState* GS = GetWorld()->GetGameState<ALEGameState>();
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (!GS || !GS->IsGasHere() || Now < NextGas)
+	{
+		return;
+	}
+	NextGas = Now + 1.0;
+	for (TActorIterator<ALECharacter> It(GetWorld()); It; ++It)
+	{
+		// Players only: the AI teammate cannot decide to climb. Whoever is down already is not killed by it.
+		ALECharacter* Player = *It;
+		ULEVitalsComponent* Vitals = Player->IsPlayerControlled() && !Player->IsIncapacitated() ? Player->GetVitals() : nullptr;
+		if (Vitals && GS->IsInGas(Player->GetActorLocation() - FVector(0.0, 0.0, Player->GetSimpleCollisionHalfHeight())))
+		{
+			Vitals->ApplyDamage(GasDamage);
 		}
 	}
 }

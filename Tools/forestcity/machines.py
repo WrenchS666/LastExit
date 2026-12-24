@@ -36,6 +36,36 @@ def lever():
     m.box(-2, -4, -4, 12, 4, 10, "Steel", True, False); return m
 
 
+def roof_rack():
+    """Where a quarter of the town hangs on the grid, on a roof: transformer on sleepers, insulators, a radio mast with the
+    beacon one sees from the street. The switch cabinet hangs on its front (back at x = 0, middle at z = 0); roof at z = -125."""
+    m = Mesh(); G = -125
+    for y in (-46, 46): bevel(m, -122, y - 7, G, 22, y + 7, G + 13, "Rust", 1, False, True)
+    for y in (-34, 34): bevel(m, -8, y - 3, G + 13, -2, y + 3, 72, "Galva", .6, False, True); m.beam((-5, y, 30), (-96, y, G + 14), 4, 4, "Galva", False)
+    for z in (-50, 48, 68): bevel(m, -7, -34, z - 3, -3, 34, z + 3, "Galva", .5, False, True)
+    bevel(m, -3, -30, -46, 0, 30, 46, "Steel", .4, False, True)
+    bevel(m, -108, -36, G + 13, -32, 36, -8, "Machine", 3, False, True); bevel(m, -112, -40, -8, -28, 40, -3, "Machine", 1, False, True)          # tank, lid
+    for e in (-1, 1):
+        for i in range(9): x = -102 + i * 8; bevel(m, x, min(e * 36, e * 54), G + 22, x + 2.4, max(e * 36, e * 54), -20, "Machine", .5, False, True)      # cooling fins
+        for z in (G + 26, -26): rod(m, (-104, e * 50, z), (-34, e * 50, z), 2.6, "Machine", 8)
+    rod(m, (-104, 0, 26), (-36, 0, 26), 12, "Machine", 18); [bevel(m, x - 2, -5, -4, x + 2, 5, 16, "Galva", .4, False, True) for x in (-92, -48)]          # oil conservator
+    for i, y in enumerate((-26, 0, 26)):                       # bushings and the leads up to the arm
+        x = -98 if i == 1 else -80
+        for k in range(5): m.cyl(x, y, -3 + k * 6, 1 + k * 6, 6.2 - .5 * k, "WhitePlastic", 14); m.cyl(x, y, 1 + k * 6, 3 + k * 6, 3.4, "WhitePlastic", 10)
+        rod(m, (x, y, 27), (x, y, 34), 1.4, "Steel", 8); m.tube([(x, y, 33), (x + 14, y * 1.15, 58), (-10, y * 1.2, 74)], 1.1, "Dark", 6); m.cyl(-5, y * 1.2, 71, 80, 3, "WhitePlastic", 10)
+    X, Y = -70, -66; rod(m, (X, Y, G), (X, Y, 210), 4.2, "Galva", 12); rod(m, (X, Y, 210), (X, Y, 318), 2.8, "Galva", 10); bevel(m, X - 16, Y - 16, G, X + 16, Y + 16, G + 3, "Rust", .6, False, True)      # mast
+    for z in (-60, 20): m.beam((X, Y, z), (X, -36, z), 4, 4, "Galva", False)
+    for dx, dy in ((95, -30), (-95, -40), (-20, 128)): rod(m, (X, Y, 205), (X + dx * .9, Y + dy, G + 2), .45, "Steel", 5)
+    for i in range(12): e = 1 if i % 2 else -1; rod(m, (X, Y, G + 60 + i * 24), (X + 14 * e, Y, G + 60 + i * 24), .9, "Steel", 6)                             # climbing pegs
+    rod(m, (X - 6, Y, 196), (X + 92, Y, 196), 1.3, "Steel", 6)                                                                                             # directional antenna and two whips
+    for i in range(7): w = 30 - i * 2.6; rod(m, (X + 6 + i * 14, Y - w, 196), (X + 6 + i * 14, Y + w, 196), .6, "Steel", 5)
+    m.beam((X, Y - 34, 262), (X, Y + 34, 262), 3, 3, "Galva", False); [rod(m, (X, Y + e * 33, 262), (X, Y + e * 33, 400), .7, "WhitePlastic", 6) for e in (-1, 1)]
+    m.cyl(X, Y, 318, 322, 8, "Steel", 14); m.cyl(X, Y, 322, 338, 6, "HeliRed", 14); m.cyl(X, Y, 338, 341, 7, "Steel", 14)                                 # beacon
+    bevel(m, -2.6, 34, 14, -2, 56, 40, "Paper", .1, False, True)
+    m.box(-122, -54, G, -20, 54, 2, "Machine", True, False); m.box(-20, -40, G, 0, 40, 80, "Machine", True, False); m.box(X - 5, Y - 5, G, X + 5, Y + 5, 320, "Machine", True, False)
+    return m
+
+
 # station x, half width, z bottom, z top, squareness
 HULL = [(560, 4, 96, 104, 2), (548, 38, 72, 132, 2.3), (505, 74, 50, 168, 2.6), (440, 98, 40, 214, 3), (360, 110, 36, 252, 3.4), (250, 114, 36, 268, 3.8), (60, 114, 36, 270, 3.8), (-60, 110, 40, 268, 3.4), (-150, 88, 62, 262, 3), (-230, 58, 104, 250, 2.6), (-320, 38, 142, 236, 2.4), (-520, 27, 170, 228, 2.2), (-700, 19, 192, 222, 2.2), (-760, 12, 198, 218, 2)]
 

@@ -222,7 +222,7 @@ private:
 	void UpdateParts(float Dt);
 	void EmitSound(USoundBase* Sound, const FVector& At, float Volume, float Range, float PitchSpread = 0.04f) const;
 	void ThrowPart(UStaticMesh* Mesh, const FTransform& From, const FVector& Velocity, const FVector& Spin, float Life) const;
-	void SpawnImpact(const FLEPistolShot& Shot) const;
+	void SpawnImpact(const FLEPistolShot& Shot, bool bOwner) const;
 	bool ValidateShot(const FLEPistolShot& Shot, FString& Why) const;
 	void ApplyShotEffect(const FLEPistolShot& Shot);
 
@@ -243,7 +243,6 @@ private:
 	UPROPERTY(Transient) TObjectPtr<USoundBase> MagInSound;
 	UPROPERTY(Transient) TObjectPtr<USoundBase> SlideSound;
 	UPROPERTY(Transient) TObjectPtr<USoundBase> ImpactSound;
-	UPROPERTY(Transient) TObjectPtr<USoundBase> BodySound;
 	UPROPERTY(Transient) TObjectPtr<USoundBase> CasingSound;
 	UPROPERTY(Transient) TMap<int32, TObjectPtr<USoundAttenuation>> Attenuations;
 

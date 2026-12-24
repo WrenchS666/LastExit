@@ -76,6 +76,9 @@ private:
 	ALECharacter* GetLECharacter() const;
 	bool CanAct() const;
 	void ApplyKickHit();
+	void FeelKick();
+	/** Who stands before the boot, nearest first. */
+	bool FindKickTargets(TArray<APawn*>& Targets) const;
 	void UpdateRope(const FVector& Point);
 	void PlayAt(USoundBase* Sound, const FVector& At, float Volume, float Pitch) const;
 
@@ -84,11 +87,10 @@ private:
 	int32 KickHits = 0;
 	bool bRopeOut = false;
 	FTimerHandle KickTimer;
+	FTimerHandle FeelTimer;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMeshComponent> Rope;
-	UPROPERTY(Transient)
-	TObjectPtr<USoundBase> ThudSound;
 	UPROPERTY(Transient)
 	TObjectPtr<USoundBase> LatchSound;
 };

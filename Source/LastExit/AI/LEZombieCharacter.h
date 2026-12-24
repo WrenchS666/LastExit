@@ -80,9 +80,16 @@ struct FLEZombieKnockdownDef
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	float FallEnd = -1.f;
 
-	/** Where a pistol hit (Stun) enters the fall clip: past the swaying, as the knees give way. < 0: not used for it. */
+	/** Where a blow enters the fall clip (the plain falls: past the first swaying; the ones made for a hit start with it). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	float StunStart = 0.f;
+
+	/** What this fall answers: bits of ELEHitRegion, and of ELEHitSide (the side the blow came from). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	int32 Regions = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	uint8 Sides = 0;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	TSoftObjectPtr<UAnimSequenceBase> GetUp;
@@ -105,10 +112,10 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FLEOnZombieDied, class ALEZombieChar
  *   unreliable multicast for the scream / alert one-shots.
  * Visuals: a Mixamo zombie mesh and Mixamo animations driven by ULEZombieAnimInstance (no Anim Blueprint).
  *
- * Hit reactions (see TakeDamage): every hit plays a small procedural flinch; a standing zombie plays a full-body
- * directional clip, a moving one the clip on its upper body only (legs keep walking); a heavy hit staggers it (attack
- * cancelled, pushed back, path following paused); leg hits make it limp, heavy leg / head hits and players sliding
- * into it can knock it down (fall + get up). The AI state is never changed by the reaction itself.
+ * Hit reactions: a pistol shot or a kick throws it down (Stun), and how it goes down depends on where it was hit and from
+ * which side (Knockdowns): the head snaps back and the body drops after it, a belly folds, a shoulder is torn round, a leg
+ * goes from under it. A shot leg limps and a shot arm hangs afterwards. Standard UE damage (TakeDamage) plays a flinch, a
+ * directional clip (upper body only while it walks) and, when heavy, a stagger.
  */
 UCLASS()
 class LASTEXIT_API ALEZombieCharacter : public ACharacter, public IGenericTeamAgentInterface
@@ -161,13 +168,16 @@ public:
 	bool IsKnockedDown() const;
 
 	/** Server: knocks the zombie down (fall, StunTime on the ground, get up for everyone). Travel = direction the push went. */
-	void Knockdown(const FVector& Travel, float StunTime = 0.f);
+	void Knockdown(const FVector& Travel, float StunTime = 0.f, ELEHitRegion Region = ELEHitRegion::None);
 
 	/**
-	 * Server: a pistol hit. No health damage: the zombie goes down and lies stunned for StunTime, then gets up and turns
-	 * on the shooter. False if it is already on the ground (a zombie halfway up goes down again).
+	 * Server: a pistol hit or a kick. No health damage: the zombie goes down and lies stunned for StunTime, then gets up,
+	 * dazed. False if it is already on the ground (a zombie halfway up goes down again).
 	 */
-	bool Stun(const FVector& Travel, float StunTime, AActor* Shooter);
+	bool Stun(const FVector& Travel, float StunTime, AActor* Shooter, ELEHitRegion Region);
+
+	/** Where on the body a hit is: from the bone, for the trunk also from how far off the middle, without a bone from the height. */
+	ELEHitRegion ClassifyHit(FName Bone, const FVector& ImpactPoint) const;
 
 	/** Server: a player ran / slid into the zombie (AI checks nearby players): knockdown or shove. */
 	bool HandlePlayerCollision(class ALECharacter* Player);
@@ -356,9 +366,13 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
 	float JogAnimSpeed = 260.f;
 
-	/** Turning in place (right; left turns shuffle) and its turn rate (deg/s). */
+	/** Turning in place to the right, and its turn rate (deg/s). */
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
 	TSoftObjectPtr<UAnimSequenceBase> TurnAnim;
+
+	/** The same to the left. */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
+	TSoftObjectPtr<UAnimSequenceBase> TurnLeftAnim;
 
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
 	float TurnAnimYawRate = 90.f;
@@ -479,7 +493,8 @@ protected:
 	void AttackLunge();
 	void EndKnockdown();
 	void PublishHitReact(FLEZombieHitReact React);
-	ELEHitPart ClassifyHit(FName Bone, const FVector& ImpactPoint) const;
+	/** The falls that answer a blow at this place from this side; INDEX_NONE without assets. */
+	int32 ChooseKnockdown(ELEHitRegion Region, float TravelYaw) const;
 	/** Full-body / upper-body clip for a reaction (same choice on every machine: side + Variant). */
 	UAnimSequenceBase* ChooseHitClip(const FLEZombieHitReact& React) const;
 	/** Server: moves the capsule along a clip's extracted root path (Tools/zombie/export_anims.py) so the body never pops

@@ -20,6 +20,7 @@
 #include "Weapon/LEPistolComponent.h"
 #include "World/LEMechanism.h"
 #include "World/LEPowerStation.h"
+#include "World/LERoofBreaker.h"
 
 using namespace LEUI;
 
@@ -76,7 +77,7 @@ void SLEHudView::Tick(const FGeometry& G, const double Now, const float DeltaTim
 		const bool bOurs = Self && Caller == Self->GetTeamId();
 		if (Phase == ELEMatchPhase::InProgress)
 		{
-			Say(FString(TEXT("GET OUT OF ")) + LEMaps::Of(GS->GetWorld()).Title, GS->GetPowerRequired() > 0 ? FString::Printf(TEXT("Start the generators. Then the %s roof."), *FString(LEMaps::Of(GS->GetWorld()).ExitBuilding).ToLower()) : FString(), Bone, 5.f);
+			Say(FString(TEXT("GET OUT OF ")) + LEMaps::Of(GS->GetWorld()).Title, GS->GetPowerRequired() > 0 ? FString::Printf(TEXT("Roof breakers first, then the generators, then the %s roof."), *FString(LEMaps::Of(GS->GetWorld()).ExitBuilding).ToLower()) : FString(), Bone, 5.f);
 			LEPlayInterfaceSound(TEXT("Start"));
 		}
 		else if (Phase == ELEMatchPhase::ExtractionAvailable && LastPhase == ELEMatchPhase::InProgress)
@@ -103,17 +104,38 @@ void SLEHudView::Tick(const FGeometry& G, const double Now, const float DeltaTim
 		LEPlayInterfaceSound(TEXT("Start"));
 	}
 	LastPower = GS->GetPowerRunning();
+	int32 Breakers = 0;
+	for (TActorIterator<ALERoofBreaker> It(World); It; ++It)
+	{
+		Breakers += It->IsOn() ? 1 : 0;
+	}
+	if (LastBreakers >= 0 && Breakers > LastBreakers && Phase == ELEMatchPhase::InProgress && !GS->HasPower())
+	{
+		Say(FString(TEXT("BREAKER ON")), FString(TEXT("Its generator can be started now.")), Amber);
+		LEPlayInterfaceSound(TEXT("Start"));
+	}
+	LastBreakers = Breakers;
 	const int32 Surge = GS->GetSurgePhase();
 	if (LastSurge >= 0 && Surge != LastSurge)
 	{
-		if (Surge == 1)
+		if (GS->IsGasComing())
+		{
+			Say(FString(TEXT("GAS IS COMING")), FString(TEXT("Up a fire escape, onto a roof. The street will choke you.")), Red, 8.f);
+			LEPlayInterfaceSound(TEXT("Alert"));
+		}
+		else if (GS->IsGasHere())
+		{
+			Say(FString(TEXT("GAS IN THE STREETS")), FString(TEXT("Stay on the roofs. They cannot follow you up.")), Red, 5.f);
+			LEPlayInterfaceSound(TEXT("Alert"));
+		}
+		else if (Surge == 1)
 		{
 			Say(FString(TEXT("THEY ARE COMING")), FString::Printf(TEXT("Horde %d. Get off the street or keep moving."), GS->GetSurgeWave()), Red, 5.f);
 			LEPlayInterfaceSound(TEXT("Alert"));
 		}
 		else if (Surge == 0)
 		{
-			Say(FString(TEXT("IT IS QUIET AGAIN")), FString(TEXT("Not for long.")), Bone, 4.f);
+			Say(FString(TEXT("IT IS QUIET AGAIN")), ALEGameState::IsGasWave(GS->GetSurgeWave()) ? FString(TEXT("The air is clearing.")) : FString(TEXT("Not for long.")), Bone, 4.f);
 		}
 	}
 	LastSurge = Surge;
@@ -166,9 +188,18 @@ void SLEHudView::Tick(const FGeometry& G, const double Now, const float DeltaTim
 	else if (const ALEButton* Button = Me->FindInteractTarget())
 	{
 		const ALEPowerStation* Station = Cast<ALEPowerStation>(Button);
-		if (!Station)
+		if (const ALERoofBreaker* Breaker = Cast<ALERoofBreaker>(Button))
+		{
+			Prompt = Breaker->IsOn() ? FString() : FString(TEXT("THROW BREAKER"));
+		}
+		else if (!Station)
 		{
 			Prompt = FString(TEXT("USE"));
+		}
+		else if (Station->IsLocked())
+		{
+			Prompt = FString(TEXT("NO POWER  -  ITS BREAKER IS ON THE ROOF"));
+			PromptKey.Reset();
 		}
 		else if (Station->GetPowerState() == ELEPowerState::Off)
 		{
@@ -289,7 +320,13 @@ void SLEHudView::PaintObjective(const FFrame& F) const
 	case ELEMatchPhase::InProgress:
 		if (!F.GS->HasPower())
 		{
-			Line = FString(TEXT("START THE GENERATORS"));
+			// What can be done next: as long as every generator that is left is dead, a breaker.
+			bool bReady = false;
+			for (TActorIterator<ALEPowerStation> It(F.GS->GetWorld()); It && !bReady; ++It)
+			{
+				bReady = It->GetPowerState() != ELEPowerState::On && !It->IsLocked();
+			}
+			Line = bReady ? FString(TEXT("START THE GENERATOR")) : FString(TEXT("THROW A ROOF BREAKER"));
 		}
 		else
 		{
@@ -318,7 +355,10 @@ void SLEHudView::PaintObjective(const FFrame& F) const
 	{
 		const bool bHere = F.GS->GetSurgePhase() == 2;
 		const float Pulse = 0.82f + 0.18f * FMath::Sin(static_cast<float>(FPlatformTime::Seconds()) * (bHere ? 5.f : 9.f));
-		F.P.Text(bHere ? FString::Printf(TEXT("HORDE %d   %s"), F.GS->GetSurgeWave(), *Clock(F.GS->GetSurgeSeconds())) : FString(TEXT("HORDE INCOMING")), X, Y + 64.f, Font(EFace::Bold, 22.f, 40), A(FLinearColor(1.f, 0.16f, 0.09f), Pulse), 0.5f, true);
+		const FString Horde = F.GS->IsGasComing() ? FString(TEXT("GAS IN  ")) + Clock(F.GS->GetSurgeSeconds()) + TEXT("   GET ONTO A ROOF")
+			: F.GS->IsGasHere() ? FString(TEXT("GAS IN THE STREETS   ")) + Clock(F.GS->GetSurgeSeconds())
+			: bHere ? FString::Printf(TEXT("HORDE %d   %s"), F.GS->GetSurgeWave(), *Clock(F.GS->GetSurgeSeconds())) : FString(TEXT("HORDE INCOMING"));
+		F.P.Text(Horde, X, Y + 64.f, Font(EFace::Bold, 22.f, 40), A(FLinearColor(1.f, 0.16f, 0.09f), Pulse), 0.5f, true);
 	}
 	F.P.Text(Line, X, Y, Font(EFace::Bold, 26.f, 20), C, 0.5f, true);
 	Y += 44.f;
@@ -502,7 +542,8 @@ void SLEHudView::Marker(const FFrame& F, const FVector& Place, const FString& Na
 	{
 		P.Text(Name, S.X, S.Y + 12.f, Font(EFace::Semi, 14.5f, 20), Color, 0.5f, true);
 	}
-	P.Text(Metres(Distance), S.X, S.Y + (bInside && !Name.IsEmpty() ? 34.f : 12.f), Font(EFace::Mono, 11.5f), Bone, 0.5f, true);
+	const double Higher = (Place.Z - Camera->GetCameraLocation().Z) / 100.0;
+	P.Text(Higher > 3.5 && bInside ? FString::Printf(TEXT("%s   %.0f UP"), *Metres(Distance), Higher) : Metres(Distance), S.X, S.Y + (bInside && !Name.IsEmpty() ? 34.f : 12.f), Font(EFace::Mono, 11.5f), Bone, 0.5f, true);
 }
 
 void SLEHudView::PaintMarkers(const FFrame& F) const
@@ -522,10 +563,43 @@ void SLEHudView::PaintMarkers(const FFrame& F) const
 	{
 		Marker(F, Mate->GetActorLocation() + FVector(0.0, 0.0, 115.0), FString(), A(Bone, 0.8f), false);
 	}
+	const FVector Mine = F.Me->GetActorLocation(), Feet = Mine - FVector(0.0, 0.0, F.Me->GetSimpleCollisionHalfHeight());
+	const ALEWayUp* Way = nullptr;
+	if ((F.GS->IsGasComing() || F.GS->IsGasHere()) && Feet.Z < ALEGameState::GasTop)
+	{
+		Way = ALEWayUp::Nearest(F.PC->GetWorld(), Mine);
+	}
 	if (!F.GS->HasPower())
 	{
+		double Nearest = 4500.0, Closest = TNumericLimits<double>::Max();
+		const ALERoofBreaker* Next = nullptr; // only the nearest one is named, the others are a dot and a distance
+		for (TActorIterator<ALERoofBreaker> It(F.PC->GetWorld()); It; ++It)
+		{
+			const double D = FVector::DistSquared2D(It->GetActorLocation(), Mine);
+			if (!It->IsOn() && D < Closest)
+			{
+				Closest = D;
+				Next = *It;
+			}
+		}
 		for (TActorIterator<ALEPowerStation> It(F.PC->GetWorld()); It; ++It)
 		{
+			if (It->IsLocked())
+			{
+				// Its breaker first; from close below, the fire escape that leads there.
+				const FVector There = It->Breaker->GetActorLocation();
+				const double Flat = FVector::Dist2D(There, Mine);
+				if (FVector::Dist(There, Mine) > 350.0)
+				{
+					Marker(F, There + FVector(0.0, 0.0, 110.0), It->Breaker == Next ? FString(TEXT("ROOF BREAKER")) : FString(), Amber, true);
+				}
+				if (Flat < Nearest && There.Z - Mine.Z > 400.0 && !(F.GS->IsGasComing() || F.GS->IsGasHere()))
+				{
+					Nearest = Flat;
+					Way = It->Breaker->Way;
+				}
+				continue;
+			}
 			if (It->GetPowerState() != ELEPowerState::On && FVector::Dist(It->GetActorLocation(), F.Me->GetActorLocation()) > 350.0)
 			{
 				Marker(F, It->GetActorLocation() + FVector(0.0, 0.0, 150.0), It->GetPowerState() == ELEPowerState::Starting ? FString(TEXT("STARTING")) : FString(TEXT("GENERATOR")), Amber, true);
@@ -535,6 +609,10 @@ void SLEHudView::PaintMarkers(const FFrame& F) const
 	else if (const ALEExtractionZone* Zone = F.GS->GetExtractionZone())
 	{
 		Marker(F, Zone->GetActorLocation() + FVector(0.0, 0.0, 250.0), FString(TEXT("EXTRACTION")), Lit, true);
+	}
+	if (Way && (FVector::Dist2D(Way->GetActorLocation(), Mine) > 420.0 || Mine.Z < 160.0))
+	{
+		Marker(F, Way->GetActorLocation() + FVector(0.0, 0.0, 40.0), FString(TEXT("WAY UP")), FLinearColor(0.42f, 0.95f, 0.36f), true);
 	}
 }
 
@@ -563,12 +641,16 @@ void SLEHudView::PaintCentre(const FFrame& F) const
 	if (!Prompt.IsEmpty())
 	{
 		const FSlateFontInfo Big = Font(EFace::Bold, 19.f, 30);
-		const float TW = Measure(Prompt, Big).X, Total = 38.f + 12.f + TW, X0 = X - Total * 0.5f, Y0 = Y + 92.f;
-		F.P.Slab(X0, Y0, 38.f, 38.f, Bone);
-		FPainter On = F.P;
-		On.Layer++;
-		On.Text(PromptKey, X0 + 19.f, Y0 + (38.f - Measure(PromptKey, Big).Y) * 0.5f, Big, Ink, 0.5f);
-		F.P.Text(Prompt, X0 + 50.f, Y0 + (38.f - Measure(Prompt, Big).Y) * 0.5f, Big, Bone, 0.f, true);
+		const bool bKey = !PromptKey.IsEmpty(); // without: nothing to press, only something to know
+		const float TW = Measure(Prompt, Big).X, Lead = bKey ? 50.f : 0.f, X0 = X - (Lead + TW) * 0.5f, Y0 = Y + 92.f;
+		if (bKey)
+		{
+			F.P.Slab(X0, Y0, 38.f, 38.f, Bone);
+			FPainter On = F.P;
+			On.Layer++;
+			On.Text(PromptKey, X0 + 19.f, Y0 + (38.f - Measure(PromptKey, Big).Y) * 0.5f, Big, Ink, 0.5f);
+		}
+		F.P.Text(Prompt, X0 + Lead, Y0 + (38.f - Measure(Prompt, Big).Y) * 0.5f, Big, bKey ? Bone : Amber, 0.f, true);
 	}
 	if (F.GS->GetMatchPhase() == ELEMatchPhase::Starting)
 	{

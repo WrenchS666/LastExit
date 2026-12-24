@@ -10,6 +10,7 @@
 #include "AnimNodes/AnimNode_TwoWayBlend.h"
 #include "AI/LEAnimNode_HitFlinch.h"
 #include "AI/LEAnimNode_ZombieLife.h"
+#include "AI/LEZombieTypes.h"
 #include "LEZombieAnimInstance.generated.h"
 
 class UAnimSequenceBase;
@@ -28,10 +29,11 @@ class UAnimSequenceBase;
  *   Upper     = layered blend from the spine up: a hit clip on a moving zombie plays on the upper body while the
  *               legs keep walking / running
  *   Action    = full-body one-shots (attack wind-up / strike / recovery, standing hit clips, scream, knockdown fall +
- *               get-up chain, death) with blend in / out
+ *               get-up chain, death), in and out at full weight: Life swings the body from one into the other. Placed by
+ *               the world clock, so a zombie that comes into view is where the server has it
  *   Lean      = procedural lean into turns and accelerations
  *   Flinch    = procedural directional flinch on every hit (secondary detail on top of the clips)
- *   Life      = this zombie's own posture, twitches, looking and reaching at its prey; fades between unrelated poses
+ *   Life      = inertialization, then this zombie's own posture, twitches, looking and reaching at its prey
  */
 struct FLEZombieAnimInstanceProxy : public FAnimInstanceProxy
 {
@@ -72,7 +74,8 @@ class LASTEXIT_API ULEZombieAnimInstance : public UAnimInstance
 
 public:
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> IdleSequence;
-	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> TurnSequence;   // turning right in place (left turns shuffle)
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> TurnSequence;   // turning right in place
+	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> TurnLeftSequence;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> WalkSequence;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> JogSequence;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequenceBase> RunSequence;
@@ -91,8 +94,12 @@ public:
 	/** Posture and habits of this zombie, the same on every machine (seeded stream). */
 	void SetPersonality(FRandomStream& Rng, float InHuntSpeed);
 
-	/** Freezes the pose on screen and fades it into whatever plays next. */
-	void FadeFromCurrentPose(float Time) { PoseBlendTime = Time; ++PoseBlendSerial; }
+	/** The next pose takes over from the one on screen with its momentum (FLEAnimNode_ZombieLife). HalfLife in seconds: a blow
+	 *  0.035, an attack 0.08, back to walking 0.12. */
+	void SwingInto(float HalfLife) { PoseHalfLife = HalfLife; ++PoseSwingSerial; }
+
+	/** What a shot leaves behind for as long as it stands: a leg that limps, an arm that hangs, a head on one side. */
+	void Wound(ELEHitRegion Region);
 
 	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie") float GetLookAlpha() const { return LookAlpha; }
 	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie") float GetReachAlpha() const { return ReachAlpha; }
@@ -102,7 +109,7 @@ public:
 
 	/** Full-body one-shot. StartTime skips into the clip; Next (optional) plays right after it (fall -> get up). */
 	void PlayOneShot(UAnimSequenceBase* Sequence, bool bHoldLastFrame, float PlayRate = 1.f, float StartTime = 0.f,
-		UAnimSequenceBase* Next = nullptr, float NextRate = 1.f, float EndTime = -1.f, float NextDelay = 0.f);
+		UAnimSequenceBase* Next = nullptr, float NextRate = 1.f, float EndTime = -1.f, float NextDelay = 0.f, float HalfLife = 0.08f);
 
 	/** Ends the current one-shot early with a blend out (cancelled attack). */
 	void StopOneShot(float BlendOut = 0.2f);
@@ -170,8 +177,8 @@ public:
 	float LeanAngle = 0.f;
 	double StrideClock = 0.0; // strides since it began to move
 	FLEGaitClip WalkGait, JogGait, RunGait;
-	uint32 PoseBlendSerial = 0;
-	float PoseBlendTime = 0.25f;
+	uint32 PoseSwingSerial = 0;
+	float PoseHalfLife = 0.1f;
 	float LifeWeight = 1.f;
 	float Hunch = 0.f, Slant = 0.f;
 	FVector HeadTurn = FVector::ZeroVector;
@@ -180,11 +187,13 @@ public:
 	float LookAlpha = 0.f;
 	float ReachAlpha = 0.f;
 	float ReachArms[2] = { 1.f, 1.f };
+	float DeadArms[2] = { 0.f, 0.f }; // 1: hangs, never reaches
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimSequenceBase> OneShotSequence;
 	float OneShotRate = 1.f;
 	float OneShotStart = 0.f;
+	float OneShotTime = 0.f; // where in the clip it is
 	uint32 OneShotSerial = 0;
 
 	UPROPERTY(Transient)
@@ -204,6 +213,7 @@ protected:
 
 	float HuntSpeed = 120.f;      // faster than its stroll: it is after somebody
 	float BaseHunch = 0.f, BaseSlant = 0.f, Limp = 0.f, TwitchEvery = 5.f;
+	float LimpSide = 1.f;
 	FVector BaseHead = FVector::ZeroVector;
 	FVector Twitch = FVector::ZeroVector, TwitchAim = FVector::ZeroVector;
 	float TwitchTimer = 3.f, TwitchHold = 0.f, LifeTime = 0.f, SearchTimer = 0.f;
@@ -211,16 +221,15 @@ protected:
 
 	float OneShotElapsed = 0.f;
 	float OneShotLength = 0.f;
-	float OneShotBlendOutTime = 0.25f;
+	float OneShotEnd = 0.f; // where in the clip it stops
 	bool bOneShotHold = false;
-	bool bOneShotStopping = false;
-	float StopElapsed = 0.f;
-	float StopDuration = 0.2f;
+	double OneShotBegan = 0.0; // world time
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimSequenceBase> QueuedSequence;
 	float QueuedRate = 1.f;
 
 	float UpperElapsed = 0.f;
+	double UpperBegan = 0.0;
 	float UpperLength = 0.f;
 
 	float LastYaw = 0.f;

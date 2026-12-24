@@ -64,6 +64,7 @@ private:
 	float LastHealth = -1.f;
 	float Hurt = 0.f;
 	int32 LastPower = -1;
+	int32 LastBreakers = -1;
 	int32 LastSurge = -1;
 	ELEMatchPhase LastPhase = ELEMatchPhase::WaitingForPlayers;
 	bool bPhaseKnown = false;

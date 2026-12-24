@@ -17,6 +17,7 @@
 #include "Sound/SoundBase.h"
 #include "TimerManager.h"
 #include "Weapon/LEAnimNodesWeapon.h"
+#include "Weapon/LEHitEffects.h"
 
 namespace LEKick
 {
@@ -50,7 +51,6 @@ void ULEAbilityComponent::BeginPlay()
 	{
 		return;
 	}
-	ThudSound = LoadObject<USoundBase>(nullptr, TEXT("/Game/LastExit/Audio/S_Body_Fall_1.S_Body_Fall_1"));
 	LatchSound = LoadObject<USoundBase>(nullptr, TEXT("/Game/LastExit/Audio/S_Step_Metal_1.S_Step_Metal_1"));
 	Rope = NewObject<UStaticMeshComponent>(GetOwner(), TEXT("GrappleRope"));
 	Rope->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder")));
@@ -74,6 +74,7 @@ void ULEAbilityComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (GetWorld())
 	{
 		GetWorld()->GetTimerManager().ClearTimer(KickTimer);
+		GetWorld()->GetTimerManager().ClearTimer(FeelTimer);
 	}
 	Super::EndPlay(EndPlayReason);
 }
@@ -114,6 +115,24 @@ void ULEAbilityComponent::Kick()
 		Bodycam->AddTraversalJolt(-1.6f);
 	}
 	Server_Kick();
+	GetWorld()->GetTimerManager().SetTimer(FeelTimer, this, &ULEAbilityComponent::FeelKick, LEKick::Impact, false);
+}
+
+void ULEAbilityComponent::FeelKick()
+{
+	// The kicker's own machine does not wait for the server to feel the boot land.
+	TArray<APawn*> Targets;
+	if (!CanAct() || !FindKickTargets(Targets))
+	{
+		return;
+	}
+	ALECharacter* Character = GetLECharacter();
+	LEHitEffects::Boot(this, FMath::Lerp(Character->GetActorLocation(), Targets[0]->GetActorLocation(), 0.6), true);
+	if (ULEBodycamComponent* Bodycam = Character->FindComponentByClass<ULEBodycamComponent>())
+	{
+		Bodycam->AddTraversalJolt(2.9f);
+		Bodycam->AddWeaponJolt(1.4f);
+	}
 }
 
 void ULEAbilityComponent::Server_Kick_Implementation()
@@ -134,20 +153,15 @@ void ULEAbilityComponent::OnRep_KickSerial()
 	KickStart = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 }
 
-void ULEAbilityComponent::ApplyKickHit()
+bool ULEAbilityComponent::FindKickTargets(TArray<APawn*>& Targets) const
 {
-	ALECharacter* Character = GetLECharacter();
-	if (!CanAct())
-	{
-		return;
-	}
+	const ALECharacter* Character = GetLECharacter();
 	const FVector From = Character->GetActorLocation();
 	const FVector Forward = FRotator(0.0, Character->GetBaseAimRotation().Yaw, 0.0).Vector();
 	TArray<FOverlapResult> Overlaps;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(LEKick), false, Character);
 	GetWorld()->OverlapMultiByObjectType(Overlaps, From + Forward * (KickReach * 0.55f), FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn),
 		FCollisionShape::MakeSphere(KickReach * 0.7f), Params);
-	TArray<APawn*> Targets;
 	for (const FOverlapResult& O : Overlaps)
 	{
 		APawn* Pawn = Cast<APawn>(O.GetActor());
@@ -169,6 +183,20 @@ void ULEAbilityComponent::ApplyKickHit()
 		Targets.Add(Pawn);
 	}
 	Targets.Sort([&From](const APawn& A, const APawn& B) { return FVector::DistSquared(A.GetActorLocation(), From) < FVector::DistSquared(B.GetActorLocation(), From); });
+	return Targets.Num() > 0;
+}
+
+void ULEAbilityComponent::ApplyKickHit()
+{
+	ALECharacter* Character = GetLECharacter();
+	if (!CanAct())
+	{
+		return;
+	}
+	const FVector From = Character->GetActorLocation();
+	const FVector Forward = FRotator(0.0, Character->GetBaseAimRotation().Yaw, 0.0).Vector();
+	TArray<APawn*> Targets;
+	FindKickTargets(Targets);
 	int32 Down = 0;
 	for (APawn* Pawn : Targets)
 	{
@@ -179,7 +207,7 @@ void ULEAbilityComponent::ApplyKickHit()
 		const FVector Push = (Forward + (Pawn->GetActorLocation() - From).GetSafeNormal2D()).GetSafeNormal2D();
 		if (ALEZombieCharacter* Zombie = Cast<ALEZombieCharacter>(Pawn))
 		{
-			Down += Zombie->Stun(Push, KickStunTime, Character) ? 1 : 0;
+			Down += Zombie->Stun(Push, KickStunTime, Character, ELEHitRegion::Boot) ? 1 : 0;
 		}
 		else if (ALECharacter* Other = Cast<ALECharacter>(Pawn))
 		{

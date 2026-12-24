@@ -27,6 +27,7 @@
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 #include "TimerManager.h"
+#include "Weapon/LEHitEffects.h"
 #include "World/LEMechanism.h"
 
 static TAutoConsoleVariable<int32> CVarBodyJolt(
@@ -146,7 +147,6 @@ void ULEPistolComponent::LoadAssets()
 	MagInSound = Load<USoundBase>(TEXT("S_Pistol_MagIn"));
 	SlideSound = Load<USoundBase>(TEXT("S_Pistol_Slide"));
 	ImpactSound = Load<USoundBase>(TEXT("S_Bullet_Impact"));
-	BodySound = Load<USoundBase>(TEXT("S_Bullet_Body"));
 	CasingSound = Load<USoundBase>(TEXT("S_Casing"));
 	if (!FrameMesh)
 	{
@@ -229,7 +229,8 @@ void ULEPistolComponent::CreateParts()
 	FlashLight->SetLightColor(FLinearColor(1.f, 0.72f, 0.38f));
 	FlashLight->SetAttenuationRadius(900.f);
 	FlashLight->SetCastShadows(false);
-	FlashLight->SetVolumetricScatteringIntensity(0.12f); // in thick fog a shot whited out the whole view
+	// Not on the fog: its history kept the light for a quarter of a second, a white wall over the very moment of the hit.
+	FlashLight->SetVolumetricScatteringIntensity(0.f);
 	FlashLight->SetVisibility(false);
 	FlashLight->RegisterComponent();
 }
@@ -491,8 +492,9 @@ void ULEPistolComponent::ApplyShotEffect(const FLEPistolShot& Shot)
 	const FVector Direction = Shot.Direction;
 	if (ALEZombieCharacter* Zombie = Cast<ALEZombieCharacter>(Shot.Target))
 	{
-		const bool bDown = Zombie->Stun(Direction, ZombieStunTime, Character);
-		UE_LOG(LogLastExitGame, Display, TEXT("[Server] %s shot %s (%s): %s"), *Character->GetName(), *Zombie->GetName(), *Shot.Bone.ToString(), bDown ? TEXT("down") : TEXT("already down"));
+		const ELEHitRegion Region = Zombie->ClassifyHit(Shot.Bone, Shot.End);
+		const bool bDown = Zombie->Stun(Direction, ZombieStunTime, Character, Region);
+		UE_LOG(LogLastExitGame, Display, TEXT("[Server] %s shot %s (%s): %s"), *Character->GetName(), *Zombie->GetName(), *Shot.Bone.ToString(), bDown ? *Zombie->GetLastHitReactDescription() : TEXT("already down"));
 	}
 	else if (ALECharacter* Other = Cast<ALECharacter>(Shot.Target))
 	{
@@ -585,10 +587,10 @@ void ULEPistolComponent::PlayShot(const FLEPistolShot& Shot, bool bOwner)
 		FVector(FMath::FRandRange(-1500.f, 1500.f), FMath::FRandRange(-1500.f, 1500.f), FMath::FRandRange(1000.f, 3000.f)), 7.f);
 
 	EmitSound(ShotSound, Gun.TransformPosition(LEPistol::Muzzle), 1.f, 14000.f);
-	SpawnImpact(Shot);
+	SpawnImpact(Shot, bOwner);
 }
 
-void ULEPistolComponent::SpawnImpact(const FLEPistolShot& Shot) const
+void ULEPistolComponent::SpawnImpact(const FLEPistolShot& Shot, bool bOwner) const
 {
 	UWorld* World = GetWorld();
 	if (!World || Shot.Kind == 0)
@@ -596,7 +598,16 @@ void ULEPistolComponent::SpawnImpact(const FLEPistolShot& Shot) const
 		return;
 	}
 	const FVector At = Shot.End, Normal = Shot.Normal, Direction = Shot.Direction;
-	const bool bBody = Shot.Kind == 2;
+	if (Shot.Kind == 2)
+	{
+		// On the shooter's own machine at once, everywhere else when the shot arrives: the body jerks, bleeds and sounds
+		// before the server's answer throws it down.
+		const ALEZombieCharacter* Zombie = Cast<ALEZombieCharacter>(Shot.Target);
+		const ELEHitRegion Region = Zombie ? Zombie->ClassifyHit(Shot.Bone, At) : Shot.Bone.ToString().Contains(TEXT("head")) ? ELEHitRegion::Head : ELEHitRegion::Chest;
+		ULEBodyJoltComponent::Jolt(Shot.Target, Shot.Bone, Direction * (Region == ELEHitRegion::Head ? 4200.0 : LEZombie::IsArm(Region) ? 3600.0 : 6400.0));
+		LEHitEffects::Bullet(this, At, Normal, Direction, Shot.Target, Shot.Bone, Region, bOwner);
+		return;
+	}
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	if (PuffMaterial && PlaneMesh)
@@ -605,17 +616,10 @@ void ULEPistolComponent::SpawnImpact(const FLEPistolShot& Shot) const
 		{
 			if (ALEImpactPuff* Puff = World->SpawnActor<ALEImpactPuff>(At + Normal * 4.0, FRotator::ZeroRotator, Params))
 			{
-				Puff->Setup(PlaneMesh, PuffMaterial, bBody ? FLinearColor(0.09f, 0.008f, 0.006f, 0.8f) : FLinearColor(0.36f, 0.33f, 0.29f, 0.55f),
-					bBody ? FMath::FRandRange(12.f, 20.f) : FMath::FRandRange(22.f, 40.f), bBody ? 0.35f : FMath::FRandRange(0.6f, 1.f),
+				Puff->Setup(PlaneMesh, PuffMaterial, FLinearColor(0.36f, 0.33f, 0.29f, 0.55f), FMath::FRandRange(22.f, 40.f), FMath::FRandRange(0.6f, 1.f),
 					Normal * FMath::FRandRange(40.f, 110.f) + FMath::VRand() * 20.0);
 			}
 		}
-	}
-	if (bBody)
-	{
-		ULEBodyJoltComponent::Jolt(Shot.Target, Shot.Bone, Direction * 5200.0);
-		EmitSound(BodySound, At, 0.8f, 2500.f);
-		return;
 	}
 	if (HoleMaterial)
 	{
@@ -1303,14 +1307,14 @@ void ULEPistolComponent::UpdateParts(float Dt)
 	}
 
 	// Flash: two or three frames.
-	const bool bFlash = FlashTime < 0.045f;
+	const bool bFlash = FlashTime < 0.035f;
 	FlashTime += Dt;
 	for (UStaticMeshComponent* Plane : FlashPlanes)
 	{
 		Plane->SetVisibility(bFlash && bShow);
 	}
 	FlashLight->SetVisibility(bFlash && bShow);
-	FlashLight->SetIntensity(bFlash ? 260.f * (1.f - FlashTime / 0.09f) : 0.f);
+	FlashLight->SetIntensity(bFlash ? 170.f * (1.f - FlashTime / 0.07f) : 0.f);
 }
 
 void ULEPistolComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -1423,9 +1427,10 @@ ULEBodyJoltComponent::ULEBodyJoltComponent()
 
 void ULEBodyJoltComponent::Jolt(AActor* Target, FName Bone, const FVector& Impulse)
 {
-	if (!Target || CVarBodyJolt.GetValueOnGameThread() == 0)
+	const FString Where = Bone.ToString();
+	if (!Target || CVarBodyJolt.GetValueOnGameThread() == 0 || Where.Contains(TEXT("Leg")) || Where.Contains(TEXT("Foot")) || Where.Contains(TEXT("Toe")))
 	{
-		return;
+		return; // legs carry the body: how one gives way is the clip's business
 	}
 	USkeletalMeshComponent* Body = nullptr;
 	if (const ALECharacter* Player = Cast<ALECharacter>(Target))
@@ -1477,7 +1482,7 @@ void ULEBodyJoltComponent::Jolt(AActor* Target, FName Bone, const FVector& Impul
 		Body->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 		Body->SetAllBodiesBelowSimulatePhysics(Spine, true, true);
 	}
-	Body->SetAllBodiesBelowPhysicsBlendWeight(Spine, 0.75f, false, true);
+	Body->SetAllBodiesBelowPhysicsBlendWeight(Spine, 0.6f, false, true);
 	const FName HitBone = !Bone.IsNone() && Body->GetBodyInstance(Bone) && Body->BoneIsChildOf(Bone, Spine) ? Bone : Spine;
 	Body->AddImpulse(Impulse, HitBone);
 }
@@ -1499,7 +1504,7 @@ void ULEBodyJoltComponent::Stop()
 void ULEBodyJoltComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
-	constexpr float Duration = 0.55f;
+	constexpr float Duration = 0.45f;
 	Age += DeltaTime;
 	USkeletalMeshComponent* Body = Mesh.Get();
 	if (!Body || Age >= Duration)
@@ -1508,7 +1513,7 @@ void ULEBodyJoltComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 		DestroyComponent();
 		return;
 	}
-	Body->SetAllBodiesBelowPhysicsBlendWeight(Root, 0.75f * FMath::Square(1.f - Age / Duration), false, true);
+	Body->SetAllBodiesBelowPhysicsBlendWeight(Root, 0.6f * FMath::Square(1.f - Age / Duration), false, true);
 }
 
 void ULEBodyJoltComponent::OnComponentDestroyed(bool bDestroyingHierarchy)

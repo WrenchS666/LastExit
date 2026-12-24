@@ -53,7 +53,7 @@ namespace LESession
 	const FName KeyGame(TEXT("LE_GAME"));
 	const FName KeyMap(TEXT("LE_MAP"));
 	const FName KeyVpn(TEXT("LE_VPN"));
-	const int32 GameVersion = 26122406; // also tells our lobbies from those of everybody else who tests with app 480
+	const int32 GameVersion = 26122420; // also tells our lobbies from those of everybody else who tests with app 480
 	const TCHAR* const SteamDriver = TEXT("/Script/SteamSockets.SteamSocketsNetDriver");
 	const TCHAR* const IpDriver = TEXT("/Script/OnlineSubsystemUtils.IpNetDriver");
 }

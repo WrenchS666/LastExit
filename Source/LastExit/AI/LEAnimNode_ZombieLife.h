@@ -1,4 +1,4 @@
-// LAST EXIT - what makes each zombie its own: posture, twitches, looking and reaching at its prey, smooth pose changes.
+// LAST EXIT - what makes each zombie its own: posture, twitches, looking and reaching at its prey, and movements that run into each other.
 
 #pragma once
 
@@ -24,9 +24,11 @@ struct FLEAnimNode_ZombieLife : public FAnimNode_Base
 {
 	FPoseLink Source;
 
-	/** A higher serial freezes the pose shown last and fades it out over BlendTime: no pops between unrelated clips. */
+	/** A higher serial: the clip under it has just changed. The difference between the pose on screen and the new one is
+	 *  taken over with its momentum and dies away on a critically damped spring (inertialization): the body swings into the
+	 *  new movement instead of fading, and nothing pops. HalfLife: seconds until half of the difference is gone. */
 	uint32 BlendSerial = 0;
-	float BlendTime = 0.25f;
+	float HalfLife = 0.1f;
 
 	float Weight = 1.f;        // everything below; 0 far away, lying down or dead
 	float Hunch = 0.f;         // spine forward
@@ -51,8 +53,18 @@ private:
 	};
 	FBone Spine[3], Neck, HeadBone, Upper[2], Fore[2];
 	FVector FaceLocal = FVector::ForwardVector; // the face's direction in the head bone's space
-	TArray<FTransform> Last, Snapshot;
+	/** What is left of the difference to the pose shown before: rotation vector and offset per bone, and their speeds. */
+	struct FOffset
+	{
+		FVector3f Turn = FVector3f::ZeroVector, TurnSpeed = FVector3f::ZeroVector;
+		FVector3f Move = FVector3f::ZeroVector, MoveSpeed = FVector3f::ZeroVector;
+	};
+	void Inertialize(FCompactPose& P);
+	TArray<FOffset> Offsets;
+	TArray<FTransform> Last, Before; // the poses of the last two evaluations
 	uint32 SeenSerial = 0;
-	float Elapsed = 100.f;
+	float SinceEvaluated = 0.f; // seconds, summed by the updates in between
+	float LastStep = 0.f;
+	float Settling = 0.f;       // seconds until the offsets are too small to see
 	bool bTake = false;
 };

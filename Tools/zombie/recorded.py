@@ -72,8 +72,8 @@ def still(name, src, sec, seed, hunch=(0, 0, 0), t0=1.0, t1=None):
     CLIPS[name] = (C, dict(loop=True, source=src)); return a / FPS, b / FPS, e
 
 
-def getup(name, src, t0, t1, fall, rig, lie, rate=1.0):
-    """Off the floor as people really do it. The fall before it then ends in the pose this one starts in."""
+def getup(name, src, t0, t1, falls, rig, lie, rate=1.0):
+    """Off the floor as people really do it. The falls before it then end in the pose this one starts in."""
     J = M.load(src); a, b = int(t0 * FPS), int(t1 * FPS)
     d = (J["Neck1"][1][a] - J["Hips"][1][a])[:2]; h0 = np.degrees((-np.pi / 2 if lie == "front" else np.pi / 2) - np.arctan2(d[1], d[0]))
     A = M.channels(src, t0, t1, h0); n = len(A)
@@ -94,16 +94,17 @@ def getup(name, src, t0, t1, fall, rig, lie, rate=1.0):
         if k[i] > 0: A[i] = A[i] * (1 - k[i]) + near(st, A[i]) * k[i]
     from clips import steps
     CLIPS[name] = (A, dict(travel=True, source=src))
-    # The fall: from the moment it touches the ground it settles into this pose.
-    F, info = CLIPS[fall]; D, X = rig.solve(unpack(A[0])); q = A[0].copy(); end = F[-1]
-    dx = end[S["hip"]][:2] - q[S["hip"]][:2]
-    for c in ("hip", "lf", "rf"): q[S[c].start:S[c].start + 2] += dx
-    for s, _ in SIDES:
-        c = s[0].lower(); w = X[rig.idx[s + "Hand"]]; q[S[c + "h"]] = [w[0] + dx[0], -w[1] + dx[1], w[2]]; q[S[c + "hw"]] = 1
-    m = len(F); hit = m - int(.95 * FPS); k = ease(hit - .35 * FPS, hit + .45 * FPS, np.arange(m))[:, None]; w0 = F[:, S["lhw"]].copy()
-    for i in range(m):
-        if k[i] > 0: F[i] = F[i] * (1 - k[i]) + near(q, F[i]) * k[i]
-    F[:, S["lhw"]] = np.maximum(F[:, S["lhw"]], 0)
+    # The falls: from the moment they touch the ground they settle into this pose.
+    D, X = rig.solve(unpack(A[0]))
+    for fall in falls:
+        F, info = CLIPS[fall]; q = A[0].copy(); end = F[-1]; dx = end[S["hip"]][:2] - q[S["hip"]][:2]
+        for c in ("hip", "lf", "rf"): q[S[c].start:S[c].start + 2] += dx
+        for s, _ in SIDES:
+            c = s[0].lower(); w = X[rig.idx[s + "Hand"]]; q[S[c + "h"]] = [w[0] + dx[0], -w[1] + dx[1], w[2]]; q[S[c + "hw"]] = 1
+        m = len(F); hit = m - int(.95 * FPS); k = ease(hit - .35 * FPS, hit + .45 * FPS, np.arange(m))[:, None]
+        for i in range(m):
+            if k[i] > 0: F[i] = F[i] * (1 - k[i]) + near(q, F[i]) * k[i]
+        F[:, S["lhw"]] = np.maximum(F[:, S["lhw"]], 0)
     return (n - 1) / FPS
 
 
@@ -132,9 +133,11 @@ def apply(rig, skin=None, verbose=True):
     say("A_Z_Idle_A", still("A_Z_Idle_A", "137_15", 6.0, 11, (9, 0, 0)))
     say("A_Z_Idle_B", still("A_Z_Idle_B", "137_11", 5.5, 12, (6, 0, 0)))
     say("A_Z_Idle_C", still("A_Z_Idle_C", "137_32", 6.0, 13, (10, 0, 0)))
-    say("GetUp_Front %.2f" % getup("A_Z_GetUp_Front", *GET["front"], "A_Z_Fall_Front", rig, "front"))
-    say("GetUp_Back %.2f" % getup("A_Z_GetUp_Back", *GET["back"], "A_Z_Fall_Back", rig, "back"))
+    say("GetUp_Front %.2f" % getup("A_Z_GetUp_Front", *GET["front"], FACE, rig, "front"))
+    say("GetUp_Back %.2f" % getup("A_Z_GetUp_Back", *GET["back"], BACK, rig, "back"))
     if skin: onfloor(rig, skin)
 
 
+FACE = ("A_Z_Fall_Front", "A_Z_Fall_HeadB", "A_Z_Fall_Gut", "A_Z_Fall_Spine")
+BACK = ("A_Z_Fall_Back", "A_Z_Fall_Head", "A_Z_Fall_Chest", "A_Z_Fall_Kick", "A_Z_Fall_ShoulderL", "A_Z_Fall_ShoulderR")
 GET = {"front": ("140_01", 1.0, 5.2), "back": ("140_09", 0.6, 5.0)}

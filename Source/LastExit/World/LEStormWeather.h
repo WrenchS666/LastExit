@@ -58,6 +58,8 @@ private:
 	void UpdateLightning();
 	void UpdateFog();
 	void UpdateSound(float DeltaSeconds);
+	/** Gas in the streets (ALEGameState::IsGasHere): a second, low and heavy layer of fog, its hiss, the siren before it. */
+	void UpdateGas(float DeltaSeconds);
 
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> OutsideLoop;
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> InsideLoop;
@@ -67,5 +69,11 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UExponentialHeightFogComponent> Fog;
 	float ClearDensity = 0.f, ClearFalloff = 0.f, ClearDistance = 0.f;
 	float FogMetres = 0.f;
+	FLinearColor FogColour = FLinearColor::Black;
+	float Gas = 0.f;      // how full the street is, 0..1
+	float InGas = 0.f;    // how deep the camera is in it, 0..1
+	float NextCough = 0.f;
+	int32 SirenWave = 0;
+	UPROPERTY(Transient) TObjectPtr<UAudioComponent> GasLoop;
 	int32 LastThunder = -1;
 };

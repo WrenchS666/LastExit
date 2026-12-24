@@ -18,7 +18,7 @@ enum class ELEPowerState : uint8
 };
 
 /**
- * Control panel of a generator. Interact starts it: it cranks loudly for SpinUpTime (every zombie around comes), then
+ * Control panel of a generator. Its breaker, on a roof near by, has to be on first (ALERoofBreaker). Interact starts it: it cranks loudly for SpinUpTime (every zombie around comes), then
  * runs for the rest of the match, for everybody. When enough stations in the level run, the gates listed here open and the
  * extraction may be called (ALEGameState::HasPower). Damage does not start it.
  */
@@ -50,6 +50,13 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Power")
 	TObjectPtr<USoundBase> EngineSound;
+
+	/** On a roof near by: has to be on before the generator starts (none: it starts at once). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Power")
+	TObjectPtr<class ALERoofBreaker> Breaker;
+
+	UFUNCTION(BlueprintPure, Category = "LastExit|Power")
+	bool IsLocked() const;
 
 	UFUNCTION(BlueprintPure, Category = "LastExit|Power")
 	ELEPowerState GetPowerState() const { return State; }

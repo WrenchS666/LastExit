@@ -43,7 +43,7 @@ def chinatown():
     for n in [n for n, q in sys.modules.items() if str(getattr(q, "__file__", "") or "").startswith(os.path.dirname(HERE))]: del sys.modules[n]
 
 
-GROUPS = (("Machines", r"Heli|Power(Box|Lever)|Genset|PortableGen|Repeater|ClockMovement|SawLine"), ("Interiors", r"_I\d$"), ("Houses", r"House|Farm"), ("Landmarks", r"Church|Hospital|Factory|MarketHall|ClockTower"),
+GROUPS = (("Machines", r"Heli|Power(Box|Lever)|RoofRack|Genset|PortableGen|Repeater|ClockMovement|SawLine"), ("Interiors", r"_I\d$"), ("Houses", r"House|Farm"), ("Landmarks", r"Church|Hospital|Factory|MarketHall|ClockTower"),
           ("Street blocks", r"Brick|Plaster|Modern|Siding|Plank|Passage"), ("Ground", r"Ground|Pavements"), ("Nature", r"Fir|Bare|Fern|Rock|Cliff|Boulder|Stump|Log|Snag|Shrub|Grass|Nettles|Periwinkle|Roots|Twigs|BarkBits"), ("Props", r"."))
 
 

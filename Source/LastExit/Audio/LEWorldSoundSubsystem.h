@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "AI/LEZombieTypes.h"
 #include "LEWorldSoundSubsystem.generated.h"
 
 class ALEZombieCharacter;
@@ -31,6 +32,11 @@ public:
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
 
+	/** A bullet or a boot in a body, by the place it hit. bOwn: this player did it and hears it over the shot. */
+	void PlayHit(ELEHitRegion Region, const FVector& At, bool bOwn);
+	/** What comes out of it lands on a wall. */
+	void PlaySplat(const FVector& At);
+
 	/** Voices and steps started since the world began (tests). */
 	UFUNCTION(BlueprintPure, Category = "LastExit|Audio")
 	FIntVector GetCounts() const { return FIntVector(VoicesPlayed, StepsPlayed, NumLoaded); }
@@ -47,6 +53,7 @@ private:
 		int64 Step = 0;
 		bool bDead = false;
 		bool bFell = false;
+		float Landing = -1.f;    // seconds until the falling body reaches the ground
 		bool bKnown = false;
 	};
 
@@ -64,7 +71,7 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<USoundBase>> All; // keeps everything below loaded
 	TArray<TObjectPtr<USoundBase>> Voices[static_cast<int32>(ELEZombieVoice::Num)];
 	TMap<FName, TArray<TObjectPtr<USoundBase>>> Steps;
-	TArray<TObjectPtr<USoundBase>> Falls, Creaks, Branches;
+	TArray<TObjectPtr<USoundBase>> Falls, Creaks, Branches, Flesh, Skull, Limb, Boot, Splats;
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> Wind;
 
 	TMap<TWeakObjectPtr<ALEZombieCharacter>, FZombie> Zombies;

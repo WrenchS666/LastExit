@@ -14,6 +14,7 @@
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
+#include "World/LERoofBreaker.h"
 
 ALEPowerStation::ALEPowerStation()
 {
@@ -63,9 +64,14 @@ void ALEPowerStation::BeginPlay()
 	OnRep_State();
 }
 
+bool ALEPowerStation::IsLocked() const
+{
+	return Breaker && !Breaker->IsOn();
+}
+
 bool ALEPowerStation::Press(AActor* PressedBy)
 {
-	if (!HasAuthority() || State != ELEPowerState::Off)
+	if (!HasAuthority() || State != ELEPowerState::Off || IsLocked())
 	{
 		return false;
 	}

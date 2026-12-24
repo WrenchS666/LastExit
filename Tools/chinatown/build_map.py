@@ -202,7 +202,7 @@ def jobs():
     unreal.EditorLoadingAndSavingUtils.new_blank_map(False)
     yield
     for s in STAGES:
-        yield from {"textures": do_textures, "meshes": do_meshes, "materials": do_materials, "map": do_map}[s]()
+        yield from {"textures": do_textures, "meshes": do_meshes, "materials": do_materials, "map": do_map, "roofs": B["do_roofs"]}[s]()
         log("stage done: " + s); write_log()
 
 

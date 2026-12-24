@@ -12,7 +12,7 @@ _state = {"start": time.time(), "last": 0.0}
 
 def _tick(dt):
     now = time.time()
-    if now - _state["start"] < 25.0 or now - _state["last"] < 2.0:
+    if now - _state["start"] < 3.0 or now - _state["last"] < 2.0:
         return
     _state["last"] = now
     if not os.path.exists(_flag):

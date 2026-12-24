@@ -142,8 +142,8 @@ void FLEAnimNode_ZombieLife::Initialize_AnyThread(const FAnimationInitializeCont
 	FAnimNode_Base::Initialize_AnyThread(Context);
 	Source.Initialize(Context);
 	Last.Reset();
-	Snapshot.Reset();
-	Elapsed = 100.f;
+	Before.Reset();
+	Settling = 0.f;
 	SeenSerial = BlendSerial;
 }
 
@@ -151,7 +151,8 @@ void FLEAnimNode_ZombieLife::CacheBones_AnyThread(const FAnimationCacheBonesCont
 {
 	Source.CacheBones(Context);
 	Last.Reset(); // another set of bones
-	Snapshot.Reset();
+	Before.Reset();
+	Settling = 0.f;
 	const FBoneContainer& Bones = Context.AnimInstanceProxy->GetRequiredBones();
 	const FReferenceSkeleton& Ref = Bones.GetReferenceSkeleton();
 	auto Get = [&](const TCHAR* Name, const TCHAR* Child) -> FBone
@@ -185,7 +186,7 @@ void FLEAnimNode_ZombieLife::CacheBones_AnyThread(const FAnimationCacheBonesCont
 void FLEAnimNode_ZombieLife::Update_AnyThread(const FAnimationUpdateContext& Context)
 {
 	Source.Update(Context);
-	Elapsed += Context.GetDeltaTime();
+	SinceEvaluated += Context.GetDeltaTime();
 	if (SeenSerial != BlendSerial)
 	{
 		SeenSerial = BlendSerial;
@@ -193,30 +194,79 @@ void FLEAnimNode_ZombieLife::Update_AnyThread(const FAnimationUpdateContext& Con
 	}
 }
 
-void FLEAnimNode_ZombieLife::Evaluate_AnyThread(FPoseContext& Output)
+void FLEAnimNode_ZombieLife::Inertialize(FCompactPose& P)
 {
-	Source.Evaluate(Output);
-	FCompactPose& P = Output.Pose;
 	const int32 Num = P.GetNumBones();
-	if (bTake)
+	const float Dt = SinceEvaluated;
+	SinceEvaluated = 0.f;
+	if (Dt > 0.4f || Last.Num() != Num)
+	{
+		// Nobody has seen it for a while (or never): it simply is where it is.
+		bTake = false;
+		Settling = 0.f;
+		Before.Reset();
+	}
+	else if (bTake)
 	{
 		bTake = false;
-		Snapshot = Last;
-		Elapsed = 0.f;
-	}
-	if (Elapsed < BlendTime && Snapshot.Num() == Num)
-	{
-		const float Old = 1.f - FMath::SmoothStep(0.f, 1.f, Elapsed / BlendTime);
+		const bool bSpeeds = Before.Num() == Num && LastStep > 1e-3f;
+		Offsets.SetNum(Num);
 		for (const FCompactPoseBoneIndex Bone : P.ForEachBoneIndex())
 		{
-			P[Bone].Blend(P[Bone], Snapshot[Bone.GetInt()], Old);
+			const int32 i = Bone.GetInt();
+			FOffset& O = Offsets[i];
+			FQuat Turn = Last[i].GetRotation() * P[Bone].GetRotation().Inverse();
+			Turn.EnforceShortestArcWith(FQuat::Identity);
+			O.Turn = FVector3f(Turn.ToRotationVector());
+			O.Move = FVector3f(Last[i].GetTranslation() - P[Bone].GetTranslation());
+			O.TurnSpeed = O.MoveSpeed = FVector3f::ZeroVector;
+			if (bSpeeds)
+			{
+				FQuat Step = Last[i].GetRotation() * Before[i].GetRotation().Inverse();
+				Step.EnforceShortestArcWith(FQuat::Identity);
+				O.TurnSpeed = FVector3f(Step.ToRotationVector() / LastStep).GetClampedToMaxSize(9.f);
+				O.MoveSpeed = FVector3f((Last[i].GetTranslation() - Before[i].GetTranslation()) / LastStep).GetClampedToMaxSize(220.f);
+			}
 		}
+		Settling = HalfLife * 9.f;
+	}
+	if (Settling > 0.f && Offsets.Num() == Num)
+	{
+		Settling -= Dt;
+		// Critically damped spring towards zero, exact for any step.
+		const float Y = 2.f * UE_LN2 / FMath::Max(HalfLife, 0.005f), E = FMath::Exp(-Y * Dt);
+		auto Decay = [Y, E, Dt](FVector3f& X, FVector3f& V)
+		{
+			const FVector3f J = V + X * Y;
+			X = (X + J * Dt) * E;
+			V = (V - J * (Y * Dt)) * E;
+		};
+		for (const FCompactPoseBoneIndex Bone : P.ForEachBoneIndex())
+		{
+			FOffset& O = Offsets[Bone.GetInt()];
+			Decay(O.Turn, O.TurnSpeed);
+			Decay(O.Move, O.MoveSpeed);
+			P[Bone].SetRotation((FQuat::MakeFromRotationVector(FVector(O.Turn)) * P[Bone].GetRotation()).GetNormalized());
+			P[Bone].AddToTranslation(FVector(O.Move));
+		}
+	}
+	if (Dt > 1e-4f)
+	{
+		Swap(Before, Last);
+		LastStep = Dt;
 	}
 	Last.SetNumUninitialized(Num);
 	for (const FCompactPoseBoneIndex Bone : P.ForEachBoneIndex())
 	{
 		Last[Bone.GetInt()] = P[Bone];
 	}
+}
+
+void FLEAnimNode_ZombieLife::Evaluate_AnyThread(FPoseContext& Output)
+{
+	Source.Evaluate(Output);
+	FCompactPose& P = Output.Pose;
+	Inertialize(P);
 	if (Weight <= 0.01f || !HeadBone.IsValid() || !Neck.IsValid())
 	{
 		return;

@@ -10,7 +10,6 @@
 
 namespace
 {
-	constexpr float OneShotBlendIn = 0.18f;
 	constexpr float UpperBlendIn = 0.1f;
 	constexpr float UpperBlendOut = 0.3f;
 
@@ -46,47 +45,64 @@ void ULEZombieAnimInstance::NativeInitializeAnimation()
 }
 
 void ULEZombieAnimInstance::PlayOneShot(UAnimSequenceBase* Sequence, bool bHoldLastFrame, float PlayRate, float StartTime,
-	UAnimSequenceBase* Next, float NextRate, float EndTime, float NextDelay)
+	UAnimSequenceBase* Next, float NextRate, float EndTime, float NextDelay, float HalfLife)
 {
 	if (!Sequence)
 	{
 		return;
 	}
-	// From one full-body clip straight into another (attack after attack, a hit during a scream): fade from the pose on
-	// screen; going through the locomotion for a frame would pop.
-	const bool bOverlap = IsPlayingOneShot() && ActionAlpha > 0.3f;
 	OneShotSequence = Sequence;
 	OneShotRate = FMath::Max(PlayRate, 0.1f);
-	OneShotStart = FMath::Clamp(StartTime, 0.f, Sequence->GetPlayLength());
-	const float End = EndTime > 0.f ? FMath::Min(EndTime, Sequence->GetPlayLength()) : Sequence->GetPlayLength();
-	OneShotLength = FMath::Max(End - OneShotStart, 0.05f) / OneShotRate;
+	OneShotEnd = EndTime > 0.f ? FMath::Min(EndTime, Sequence->GetPlayLength()) : Sequence->GetPlayLength();
+	OneShotStart = FMath::Clamp(StartTime, 0.f, OneShotEnd);
+	OneShotTime = OneShotStart;
+	OneShotLength = FMath::Max(OneShotEnd - OneShotStart, 0.05f) / OneShotRate;
 	if (Next)
 	{
 		OneShotLength += FMath::Max(0.f, NextDelay); // lies in the last pose until the next clip starts
 	}
 	OneShotElapsed = 0.f;
-	if (bOverlap)
-	{
-		FadeFromCurrentPose(0.22f);
-		OneShotElapsed = OneShotBlendIn;
-		ActionAlpha = 1.f;
-	}
+	OneShotBegan = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 	bOneShotHold = bHoldLastFrame && !Next;
-	bOneShotStopping = false;
 	QueuedSequence = Next;
 	QueuedRate = NextRate;
-	OneShotBlendOutTime = 0.25f;
+	ActionAlpha = 1.f;
+	UpperSequence = nullptr; // the whole body has something else to do
+	UpperAlpha = 0.f;
 	++OneShotSerial;
+	SwingInto(HalfLife);
 }
 
 void ULEZombieAnimInstance::StopOneShot(float BlendOut)
 {
-	if (IsPlayingOneShot() && !bOneShotStopping)
+	if (IsPlayingOneShot())
 	{
-		bOneShotStopping = true;
-		StopElapsed = 0.f;
-		StopDuration = FMath::Max(BlendOut, 0.05f);
+		OneShotSequence = nullptr;
 		QueuedSequence = nullptr;
+		bOneShotHold = false;
+		ActionAlpha = 0.f;
+		SwingInto(FMath::Max(BlendOut, 0.05f) * 0.6f);
+	}
+}
+
+void ULEZombieAnimInstance::Wound(ELEHitRegion Region)
+{
+	if (LEZombie::IsLeg(Region))
+	{
+		Limp = 0.2f;
+		LimpSide = Region == ELEHitRegion::LegLeft ? 1.f : -1.f;
+	}
+	else if (LEZombie::IsArm(Region))
+	{
+		DeadArms[Region == ELEHitRegion::ArmLeft ? 0 : 1] = 1.f;
+	}
+	else if (Region == ELEHitRegion::Head)
+	{
+		BaseHead.X = FMath::FRandRange(0.24f, 0.36f) * (BaseHead.X < 0.f ? -1.f : 1.f);
+	}
+	else if (Region == ELEHitRegion::Belly)
+	{
+		BaseHunch = FMath::Max(BaseHunch, FMath::DegreesToRadians(13.f));
 	}
 }
 
@@ -100,6 +116,7 @@ void ULEZombieAnimInstance::PlayUpperBody(UAnimSequenceBase* Sequence, float Pla
 	UpperRate = FMath::Max(PlayRate, 0.1f);
 	UpperLength = Sequence->GetPlayLength() / UpperRate;
 	UpperElapsed = 0.f;
+	UpperBegan = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 	++UpperSerial;
 }
 
@@ -134,6 +151,8 @@ void ULEZombieAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(DeltaSeconds);
 	const float Dt = FMath::Max(DeltaSeconds, 1e-4f);
+	// Zombies out of view are not animated: the one-shots run on the world's clock, so a fall nobody saw is over when it is.
+	const double WorldNow = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 	const APawn* Pawn = TryGetPawnOwner();
 	const FVector Velocity = Pawn ? Pawn->GetVelocity() : FVector::ZeroVector;
 	Speed = static_cast<float>(Velocity.Size2D());
@@ -197,7 +216,7 @@ void ULEZombieAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		bTurnLeft = YawRate < 0.f;
 		if (TurnAlpha > 0.2f)
 		{
-			FadeFromCurrentPose(0.25f);
+			SwingInto(0.09f);
 		}
 	}
 	TurnRate = FMath::Clamp(AbsYaw / FMath::Max(TurnAnimYawRate, 10.f), 0.6f, 1.8f);
@@ -225,48 +244,38 @@ void ULEZombieAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	FlinchAngle = FlinchMaxAngle * Envelope;
 	FlinchTwist = FlinchMaxTwist * Envelope;
 
-	// ---- Full-body one-shot (with chain and early stop) ----
-	float Target = 0.f;
+	// ---- Full-body one-shot: a clip, the one that follows it, and back to the legs ----
 	if (OneShotSequence)
 	{
-		OneShotElapsed += DeltaSeconds;
-		if (bOneShotStopping)
+		OneShotElapsed = static_cast<float>(WorldNow - OneShotBegan);
+		if (!bOneShotHold && OneShotElapsed >= OneShotLength)
 		{
-			StopElapsed += DeltaSeconds;
-			Target = FMath::Max(0.f, 1.f - StopElapsed / StopDuration) * ActionAlpha;
-			if (StopElapsed >= StopDuration)
+			const float Over = OneShotElapsed - OneShotLength;
+			if (UAnimSequenceBase* Next = QueuedSequence)
+			{
+				PlayOneShot(Next, false, QueuedRate, 0.f, nullptr, 1.f, -1.f, 0.f, 0.12f); // fall -> get up: the pose it lies in
+				OneShotBegan -= Over;
+				OneShotElapsed = Over;
+			}
+			if (OneShotElapsed >= OneShotLength)
 			{
 				OneShotSequence = nullptr;
-				bOneShotStopping = false;
-				bOneShotHold = false;
+				QueuedSequence = nullptr;
+				ActionAlpha = 0.f;
+				SwingInto(0.13f);
 			}
 		}
-		else if (QueuedSequence && OneShotElapsed >= OneShotLength)
+		if (OneShotSequence)
 		{
-			// Chain (fall -> get up): the next clip starts at full weight, the lying pose fades into its first one.
-			UAnimSequenceBase* Next = QueuedSequence;
-			QueuedSequence = nullptr;
-			PlayOneShot(Next, false, QueuedRate);
-			OneShotElapsed = OneShotBlendIn; // already fully blended in
-			FadeFromCurrentPose(0.4f);
-			Target = 1.f;
-		}
-		else if (bOneShotHold || QueuedSequence)
-		{
-			Target = FMath::Min(1.f, OneShotElapsed / OneShotBlendIn);
-		}
-		else if (OneShotElapsed < OneShotLength)
-		{
-			Target = FMath::Min(OneShotElapsed / OneShotBlendIn, (OneShotLength - OneShotElapsed) / OneShotBlendOutTime);
+			OneShotTime = FMath::Min(OneShotStart + OneShotElapsed * OneShotRate, OneShotEnd);
 		}
 	}
-	ActionAlpha = FMath::Clamp(Target, 0.f, 1.f);
 
 	// ---- Upper-body hit clip ----
 	float UpperTarget = 0.f;
 	if (UpperSequence)
 	{
-		UpperElapsed += DeltaSeconds;
+		UpperElapsed = static_cast<float>(WorldNow - UpperBegan);
 		if (UpperElapsed < UpperLength)
 		{
 			UpperTarget = FMath::Min(UpperElapsed / UpperBlendIn, (UpperLength - UpperElapsed) / UpperBlendOut);
@@ -309,7 +318,7 @@ void ULEZombieAnimInstance::UpdateLife(float Dt)
 	const float Step = static_cast<float>(FMath::Frac(StrideClock)) * UE_TWO_PI;
 	const float Walking = LocoAlpha * static_cast<float>(GaitWeights.X);
 	Hunch = BaseHunch * (1.f - 0.5f * static_cast<float>(GaitWeights.Z)) + 0.02f * FMath::Sin(LifeTime * 1.7f) * (1.f - LocoAlpha);
-	Slant = BaseSlant + Limp * 0.32f * FMath::Sin(Step + 0.6f) * Walking;
+	Slant = BaseSlant + LimpSide * Limp * 0.32f * FMath::Sin(Step + 0.6f) * Walking;
 
 	// Twitches: the head jerks somewhere, stays a moment, comes back.
 	TwitchTimer -= Dt;
@@ -470,16 +479,21 @@ void FLEZombieAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float 
 	if (Walk.GetSequence() != Instance->WalkSequence) { Walk.SetSequence(Instance->WalkSequence); }
 	if (Jog.GetSequence() != Instance->JogSequence) { Jog.SetSequence(Instance->JogSequence ? Instance->JogSequence.Get() : Instance->WalkSequence.Get()); }
 	if (Run.GetSequence() != Instance->RunSequence) { Run.SetSequence(Instance->RunSequence); }
-	// Turning right: the turn clip; turning left (or no clip): a slow shuffle of the walk.
-	UAnimSequenceBase* TurnSeq = (!Instance->bTurnLeft && Instance->TurnSequence) ? Instance->TurnSequence.Get() : Instance->WalkSequence.Get();
+	// Without a clip for it: a slow shuffle of the walk.
+	UAnimSequenceBase* TurnSeq = Instance->bTurnLeft ? Instance->TurnLeftSequence.Get() : Instance->TurnSequence.Get();
+	const bool bTurnClip = TurnSeq != nullptr;
+	if (!bTurnClip) { TurnSeq = Instance->WalkSequence.Get(); }
 	if (Turn.GetSequence() != TurnSeq) { Turn.SetSequence(TurnSeq); }
 
 	if (Instance->OneShotSerial != PlayedOneShotSerial)
 	{
 		PlayedOneShotSerial = Instance->OneShotSerial;
 		OneShot.SetSequence(Instance->OneShotSequence);
-		OneShot.SetPlayRate(Instance->OneShotRate);
-		OneShot.SetAccumulatedTime(Instance->OneShotStart);
+		OneShot.SetPlayRate(0.f);
+	}
+	if (Instance->OneShotSequence)
+	{
+		OneShot.SetAccumulatedTime(Instance->OneShotTime);
 	}
 	if (Instance->UpperSerial != PlayedUpperSerial)
 	{
@@ -508,8 +522,8 @@ void FLEZombieAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float 
 	Place(Walk, Instance->WalkGait);
 	Place(Jog, Instance->JogSequence ? Instance->JogGait : Instance->WalkGait);
 	Place(Run, Instance->RunGait);
-	Life.BlendSerial = Instance->PoseBlendSerial;
-	Life.BlendTime = Instance->PoseBlendTime;
+	Life.BlendSerial = Instance->PoseSwingSerial;
+	Life.HalfLife = Instance->PoseHalfLife;
 	Life.Weight = Instance->LifeWeight;
 	Life.Hunch = Instance->Hunch;
 	Life.Slant = Instance->Slant;
@@ -517,9 +531,9 @@ void FLEZombieAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float 
 	Life.LookAt = Instance->LookPoint;
 	Life.LookWeight = Instance->LookAlpha;
 	Life.ReachAt = Instance->ReachPoint;
-	Life.Reach[0] = Instance->ReachAlpha * Instance->ReachArms[0];
-	Life.Reach[1] = Instance->ReachAlpha * Instance->ReachArms[1];
-	Turn.SetPlayRate(TurnSeq == Instance->TurnSequence.Get() && TurnSeq ? Instance->TurnRate : 0.7f * Instance->TurnRate);
+	Life.Reach[0] = Instance->ReachAlpha * Instance->ReachArms[0] * (1.f - Instance->DeadArms[0]);
+	Life.Reach[1] = Instance->ReachAlpha * Instance->ReachArms[1] * (1.f - Instance->DeadArms[1]);
+	Turn.SetPlayRate(bTurnClip ? Instance->TurnRate : 0.7f * Instance->TurnRate);
 	Lean.Axis = Instance->LeanAxis;
 	Lean.Angle = Instance->LeanAngle;
 	Lean.Twist = 0.f;
