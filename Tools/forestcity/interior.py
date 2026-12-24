@@ -9,7 +9,7 @@ interior(spec, f) -> (Mesh, [(scan, x, y, z, yaw, solid)])
 import math
 import random
 
-from kit import FLOOR_H, T, Mesh, stair_origin
+from kit import FLOOR_H, GRAIN, T, Mesh, grain, stair_origin
 
 HALLW, DOOR, DH = 100.0, 120.0, 230.0
 
@@ -19,7 +19,7 @@ def bevel(m, x0, y0, z0, x1, y1, z1, slot, b=1.2, col=False, bottom=False):
     """Box with its edges broken: catches the light like a real one."""
     if x1 < x0: x0, x1 = x1, x0
     if y1 < y0: y0, y1 = y1, y0
-    b = min(b, (x1 - x0) / 3, (y1 - y0) / 3, (z1 - z0) / 3)
+    b = min(b, (x1 - x0) / 3, (y1 - y0) / 3, (z1 - z0) / 3); start = len(m.polys)
     X, Y, Z = (x0, x0 + b, x1 - b, x1), (y0, y0 + b, y1 - b, y1), (z0, z0, z1 - b, z1)
     q = m.poly
     q([(X[1], Y[0], Z[1]), (X[2], Y[0], Z[1]), (X[2], Y[0], Z[2]), (X[1], Y[0], Z[2])], slot); q([(X[2], Y[3], Z[1]), (X[1], Y[3], Z[1]), (X[1], Y[3], Z[2]), (X[2], Y[3], Z[2])], slot)
@@ -31,6 +31,7 @@ def bevel(m, x0, y0, z0, x1, y1, z1, slot, b=1.2, col=False, bottom=False):
     q([(X[1], Y[3], Z[1]), (X[0], Y[2], Z[1]), (X[0], Y[2], Z[2]), (X[1], Y[3], Z[2])], slot); q([(X[0], Y[1], Z[1]), (X[1], Y[0], Z[1]), (X[1], Y[0], Z[2]), (X[0], Y[1], Z[2])], slot)
     q([(X[1], Y[0], Z[2]), (X[2], Y[0], Z[2]), (X[2], Y[1], Z[3]), (X[1], Y[1], Z[3])], slot); q([(X[2], Y[3], Z[2]), (X[1], Y[3], Z[2]), (X[1], Y[2], Z[3]), (X[2], Y[2], Z[3])], slot)
     q([(X[3], Y[1], Z[2]), (X[3], Y[2], Z[2]), (X[2], Y[2], Z[3]), (X[2], Y[1], Z[3])], slot); q([(X[0], Y[2], Z[2]), (X[0], Y[1], Z[2]), (X[1], Y[1], Z[3]), (X[1], Y[2], Z[3])], slot)
+    if slot in GRAIN: m.polys[start:] = [(v, s, grain(v, s, (x1 - x0, y1 - y0, z1 - z0), (x0, y0, z0))) for v, s, _ in m.polys[start:]]
     if col: m.box(x0, y0, z0, x1, y1, z1, slot, True, False)
 
 

@@ -11,6 +11,8 @@ A mill town that the forest has taken back. No real place, no real brands. 310 x
 ## Rebuild
 ```
 python3 Tools/forestcity/textures.py <SourceArt/Downloaded> <src>/tex     # fir cards, shop signs, which scan is which surface
+python3 Tools/forestcity/interior_tex.py <tmp>                            # drawn papers, cloth, tiles (T_FI_*); only T_FI_Graffiti.png goes to <src>/tex
+python3 Tools/forestcity/real_tex.py <SourceArt/Downloaded> <tmp> <src>/tex   # T_FR_*: old paint, varnished wood, plaster from the scans; relief and gloss for the drawn ones; grime maps
 python3 Tools/forestcity/nature.py   <SourceArt/Downloaded> <src>/tex <src>/fbx all
 python3 Tools/forestcity/layout.py   <src>                                # plan, terrain, forest: fc_level.json, fc_height.png, terrain.npz, fc_plan.png
 python3 Tools/forestcity/nature.py   <SourceArt/Downloaded> <src>/tex <src>/fbx terrain

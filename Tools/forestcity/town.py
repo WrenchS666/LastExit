@@ -193,9 +193,9 @@ def stairs(m, w, f):
         for i in range(10): step(xa, xb, i, y + d * i * t, d, z + (i + 1) * R)
         A, B = y - d * 4, y + d * 10 * t
         for x in (xa + 1.5, xb - 1.5):                         # strings: a sheet along the pitch
-            for e in (-1.5, 1.5): q = [(x + e, A, z - 12), (x + e, B, z + 10 * R - 12), (x + e, B, z + 10 * R + 9), (x + e, A, z + 9 + R * .4)]; q = q if (e > 0) == (d > 0) else q[::-1]; m.poly(q, "DarkWood")
+            for e in (-1.5, 1.5): q = [(x + e, A, z - 15), (x + e, B, z + 10 * R - 15), (x + e, B, z + 10 * R + 9), (x + e, A, z + 9 + R * .4)]; q = q if (e > 0) == (d > 0) else q[::-1]; m.poly(q, "DarkWood")
             q = [(x - 1.5, A, z + 9 + R * .4), (x + 1.5, A, z + 9 + R * .4), (x + 1.5, B, z + 10 * R + 9), (x - 1.5, B, z + 10 * R + 9)]; m.poly(q[::-1] if d < 0 else q, "DarkWood"); m.poly(q if d < 0 else q[::-1], "DarkWood")
-            q = [(x - 1.5, A, z - 12), (x + 1.5, A, z - 12), (x + 1.5, B, z + 10 * R - 12), (x - 1.5, B, z + 10 * R - 12)]; m.poly(q if d < 0 else q[::-1], "DarkWood")
+            q = [(x - 1.5, A, z - 15), (x + 1.5, A, z - 15), (x + 1.5, B, z + 10 * R - 15), (x - 1.5, B, z + 10 * R - 15)]; m.poly(q if d < 0 else q[::-1], "DarkWood")
         q = [(xa, A, z - 14), (xb, A, z - 14), (xb, B, z + 10 * R - 14), (xa, B, z + 10 * R - 14)]; m.poly(q[::-1] if d > 0 else q, "InteriorWall")
         if rail:
             for i in range(10):

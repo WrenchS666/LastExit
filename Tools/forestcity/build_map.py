@@ -80,7 +80,7 @@ def do_textures():
     sets.update({"P_" + k: v for k, v in json.load(open(os.path.join(SRC, "fbx", "models.json")))["textures"].items()})
     files = [(os.path.join(down, p), "Textures", "T_FC_%s_%s" % (s, k)) for s, m in sorted(sets.items()) for k, p in m.items()]
     d = os.path.join(SRC, "tex")
-    files += [(os.path.join(d, f), "Textures", f[:-4]) for f in sorted(os.listdir(d)) if f.endswith(".png")]
+    files += [(os.path.join(d, f), "Textures", f[:-4]) for f in sorted(os.listdir(d)) if f.endswith((".png", ".jpg"))]
     files.append((os.path.join(SRC, "fc_height.png"), "Textures", "T_FC_Height"))
     s = os.path.join(SRC, "snd")
     snd = [(os.path.join(s, f), "Sounds", f[:-4]) for f in sorted(os.listdir(s)) if f.endswith(".wav")]
@@ -103,7 +103,7 @@ def do_textures():
                     never_stream=True, address_x=unreal.TextureAddress.TA_CLAMP, address_y=unreal.TextureAddress.TA_CLAMP)
             elif n.endswith("_N"):
                 put(t, compression_settings=C.TC_NORMALMAP, srgb=False, lod_group=G.TEXTUREGROUP_WORLD_NORMAL_MAP, flip_green_channel=f[0].endswith("nor_gl_1k.jpg"))
-            elif n.endswith("_ARM"):
+            elif n.endswith("_ARM") or n == "T_FR_Grime":
                 put(t, compression_settings=C.TC_MASKS, srgb=False)
             elif "FirCards" in n or "TreeFar" in n:
                 put(t, do_scale_mips_for_alpha_coverage=True, alpha_coverage_thresholds=unreal.Vector4(0, 0, 0, 0.4), address_x=unreal.TextureAddress.TA_CLAMP, address_y=unreal.TextureAddress.TA_CLAMP)
@@ -208,18 +208,30 @@ struct OQ {
 """
 
 SURFACE = COMMON + """
-float2 uv = UV / Tile;
-float3 bc = BC.Sample(BCSampler, uv).rgb;
-float2 nt = NT.Sample(NTSampler, uv).xy * 2 - 1;
-float3 orh = float3(ORH.Sample(ORHSampler, uv).rg, saturate(dot(bc, 0.8)));
+float2 uv = UV / Tile, dx = ddx(uv), dy = ddy(uv);
+float3 bc = BC.SampleGrad(BCSampler, uv, dx, dy).rgb; float2 nt = NT.SampleGrad(NTSampler, uv, dx, dy).xy; float3 arm = ORH.SampleGrad(ORHSampler, uv, dx, dy).rgb;
+[branch] if (Break > 0.01)                       // the same sheet from another place, in patches: no repeat to be seen along a street
+{
+    float2 q = uv + float2(0.37, 0.41); float k = OQ::N(UV / (Tile * 0.62) + 3.7) * 0.7 + OQ::N(UV / (Tile * 0.13)) * 0.3; float3 b2 = BC.SampleGrad(BCSampler, q, dx, dy).rgb;
+    k = smoothstep(0.46, 0.54, k + dot(b2 - bc, 0.12)) * Break;
+    bc = lerp(bc, b2, k); nt = lerp(nt, NT.SampleGrad(NTSampler, q, dx, dy).xy, k); arm = lerp(arm, ORH.SampleGrad(ORHSampler, q, dx, dy).rgb, k);
+}
+nt = nt * 2 - 1;
+float3 orh = float3(arm.rg, saturate(dot(bc, 0.8)));
 float macro = OQ::N(float2(WP.x + WP.y, WP.z + WP.x * 0.6) / 310.0) * 0.65 + OQ::N(float2(WP.x - WP.y, WP.z) / 90.0) * 0.35;
-bc *= Tint * (0.86 + 0.26 * macro);
+bc *= Tint * (0.84 + 0.28 * macro);
 float roof = dot(HM.SampleLevel(HMSampler, (WP.xy + VN.xy * 45.0) / 31000.0 + 0.5, 0).rg, float2(65280.0, 255.0)) / 65535.0 * 4000.0;
 float open = saturate((WP.z - roof + 45.0) / 30.0);
 float up = VN.z;
 float flat = smoothstep(0.90, 0.99, up);
 float side = 1 - saturate(abs(up) * 1.6);
-float streak = smoothstep(0.35, 0.75, OQ::N(float2((WP.x + WP.y) / 14.0, WP.z / 420.0)) * 0.6 + 0.4 * OQ::N(float2((WP.x + WP.y) / 5.0, WP.z / 300.0)));
+// Runs, blotches and hand marks from drawn-once maps, laid on the world so they pass over the joints of a wall.
+float2 pw = abs(up) > 0.7 ? WP.xy : float2(abs(VN.x) > abs(VN.y) ? WP.y : WP.x, -WP.z);
+float4 g1 = GR.Sample(GRSampler, pw / 430.0), g2 = GR.Sample(GRSampler, UV / 0.83);
+float near = saturate(1.0 - distance(WP, Cam) / 900.0);
+float streak = saturate(g1.r * 1.25) * smoothstep(0.44, 0.70, OQ::N(pw / 520.0) * 0.6 + OQ::N(pw / 170.0) * 0.4);      // only below some ledges
+bc = lerp(bc, bc * float3(0.40, 0.37, 0.32), streak * side * (0.30 + 0.70 * open) * 0.80 * Grime);
+bc *= 1 - Grime * (0.30 * g1.g + 0.16 * g2.g * near);
 // Moss and dirt: climbs from the ground, sits on ledges and roofs, runs down under them.
 float gm = OQ::N(WP.xy / 70.0 + WP.z / 55.0) * 0.55 + OQ::N(float2(WP.x + WP.y, WP.z) / 23.0) * 0.45;
 float climb = smoothstep(330.0, 0.0, WP.z) * 0.75 + open * saturate(up * 1.6 - 0.35) * 0.8 + 0.22 * open;
@@ -228,34 +240,49 @@ float lum = dot(bc, float3(0.3, 0.59, 0.11));
 float mf = OQ::N(WP.xy / 6.0 + WP.z / 5.0) * 0.6 + OQ::N(float2(WP.x - WP.y, WP.z + WP.x) / 2.3) * 0.4;
 moss *= smoothstep(0.30, 0.62, mf + (1 - orh.r) * 0.35 + moss * 0.18) * lerp(1.0, 0.75, flat);
 bc = lerp(bc, float3(0.060, 0.066, 0.026) * (0.35 + 3.2 * lum) * (0.45 + 1.1 * mf), moss * 0.80);
-bc *= lerp(1.0, 0.62, side * smoothstep(0.45, 0.9, streak) * 0.55 * open);
+// Splash dirt along the foot of the outer walls.
+float foot = open * side * Moss * smoothstep(95.0, 0.0, WP.z + 70.0 * (g1.g - 0.4) + 25.0 * (mf - 0.5));
+bc = lerp(bc, bc * float3(0.42, 0.37, 0.30), foot * 0.8);
+orh.g = saturate(orh.g + Grime * ((g2.b - 0.30) * 0.24 + 0.10 * g1.g) - 0.10 * g2.a * near);
 orh.g = lerp(orh.g, 0.92, moss);
-float wet = open * lerp(1.0, 0.72 + 0.28 * streak, side) * Wet;
+float wet = open * lerp(1.0, saturate(0.62 + 0.55 * streak + 0.2 * g1.g), side) * Wet;
 float hollow = OQ::N(WP.xy / 260.0) * 0.65 + OQ::N(WP.xy / 93.0) * 0.35;
 float pud = flat * open * Puddles * smoothstep(0.50, 0.60, hollow + (0.5 - orh.b) * 0.42);
 bc *= lerp(1.0, Darken, wet);
 bc *= lerp(1.0, 0.55, pud);
-float rough = lerp(orh.g, orh.g * 0.42, wet);
+float rough = lerp(orh.g, orh.g * 0.46, wet);
 rough = lerp(rough, 0.035, pud);
 nt *= lerp(1.0, 0.65, wet * flat);
+nt += (MN.Sample(MNSampler, UV / 0.21).xy * 2 - 1) * Micro * near * (1 - pud);
 float2 ring = 0;
 if (flat * open > 0.01) { ring = OQ::Ring(WP.xy / 27.0, T) + OQ::Ring(WP.yx / 19.0 + 5.3, T * 1.17); }
 nt = lerp(nt + ring * 0.16 * open * flat, ring * 0.5, pud);
 Nrm = normalize(float3(nt, sqrt(saturate(1 - dot(nt, nt))) + 0.001));
 AO = lerp(orh.r, 1.0, pud);
 if (Debug > 0.5) { return float4(open, saturate(roof / 4000.0), pud, 1); }
-return float4(bc, max(rough, 0.03));
+return float4(bc, clamp(rough, 0.03, 1.0));
+"""
+
+# Enamel, bare metal, plastic: one colour, but handled, scratched and never quite clean.
+PLAIN = COMMON + """
+float seed = frac(dot(floor(OP.xy / 7.0), float2(0.137, 0.291)));
+float4 g1 = GR.Sample(GRSampler, UV / 1.7 + seed), g2 = GR.Sample(GRSampler, UV / 0.52 + seed * 3.1);
+float near = saturate(1.0 - distance(WP, Cam) / 900.0);
+float dirt = saturate(0.55 * g1.g + 0.5 * g2.g * g1.g + 0.5 * g1.r);
+float3 c = C * (0.93 + 0.12 * g2.b); c = lerp(c, c * float3(0.44, 0.38, 0.30) + 0.004, dirt * 0.62); c = lerp(c, c * (Metal > 0.5 ? 1.12 : 0.70), g2.a * 0.6);
+Rough = clamp(R + 0.26 * (g2.b - 0.25) + 0.30 * dirt + 0.18 * g2.a, 0.05, 0.95);
+float2 n = (MN.Sample(MNSampler, UV / 0.17).xy * 2 - 1) * 0.35 * near; Nrm = normalize(float3(n, 1));
+return c;
 """
 
 GLASS = COMMON + """
-float2 p = UV * float2(38, 26);
-float2 g = floor(p); float2 f = frac(p) - 0.5;
-float2 o = (float2(OQ::H(g), OQ::H(g + 9.1)) - 0.5) * 0.6;
-float r = 0.08 + 0.16 * OQ::H(g + 4.4);
-float2 d = (f - o) / r; float in01 = saturate(1 - dot(d, d)) * step(0.45, OQ::H(g + 2.2));
-Nrm = normalize(float3(d * in01 * 0.9, 1));
-float dust = OQ::N(UV * 3.0) * 0.5 + OQ::N(UV * 11.0) * 0.5;
-return float4(float3(0.020, 0.024, 0.028) + 0.05 * dust * dust, lerp(0.05, 0.28, dust * dust));
+float4 g1 = GR.Sample(GRSampler, UV / 1.9), g2 = GR.Sample(GRSampler, UV / 0.47);
+float2 p = UV * float2(52, 44); float2 g = floor(p); float2 f = frac(p) - 0.5;                 // drops that cling
+float2 o = (float2(OQ::H(g), OQ::H(g + 9.1)) - 0.5) * 0.6; float r = 0.06 + 0.13 * OQ::H(g + 4.4);
+float2 d = (f - o) / r; float in01 = saturate(1 - dot(d, d)) * step(0.62, OQ::H(g + 2.2)) * saturate(1.0 - distance(WP, Cam) / 700.0);
+float dust = saturate(0.75 * g1.g + 0.55 * g1.r + 0.25 * g2.b * g2.g);
+Nrm = normalize(float3(d * in01 * 0.8 + (OQ::N(UV * 2.1) - 0.5) * 0.05, 1));                    // old panes are not quite plane
+return float4(lerp(float3(0.006, 0.008, 0.009), float3(0.085, 0.080, 0.068), dust * dust * 0.75), lerp(0.035 + 0.10 * g2.b, 0.55, dust * dust));
 """
 
 PLACE = """
@@ -400,18 +427,25 @@ class Mat:
         return self.m
 
 
+def texname(tex, kind):
+    """"@Name": made by real_tex.py; else a scan."""
+    return "Textures/T_FR_%s_%s" % (tex[1:], kind) if tex[0] == "@" else "Textures/T_FC_%s_%s" % (tex, kind)
+
+
 def surface(name, prim=None):
     m = Mat(name, two_sided=False)
     ins = {"UV": m.uv(), "Tile": m.scalar("Tile", 2.0), "BC": m.tex("BC", "T_FC_Plaster_BC", "c"), "NT": m.tex("NT", "T_FC_Plaster_N", "n"),
            "ORH": m.tex("ORH", "T_FC_Plaster_ARM", "m"), "HM": m.tex("HM", "T_FC_Height", "h"), "WP": m.wp(), "VN": m.node("VertexNormalWS"),
            "Tint": m.vector("Tint", (1, 1, 1, 1), prim), "Wet": m.scalar("Wet", 1.0), "Puddles": m.scalar("Puddles", 0.0), "Darken": m.scalar("Darken", 0.6), "Moss": m.scalar("Moss", 1.0),
-           "T": m.node("Time"), "Debug": m.scalar("Debug", 0.0)}
+           "T": m.node("Time"), "Debug": m.scalar("Debug", 0.0), "GR": m.tex("GR", "T_FR_Grime", "m"), "MN": m.tex("MN", "T_FR_Micro_N", "n"), "Cam": m.node("CameraPositionWS"),
+           "Break": m.scalar("Break", 0.0), "Grime": m.scalar("Grime", 1.0), "Micro": m.scalar("Micro", 0.25)}
     c = m.custom(SURFACE, F4, ins, (("Nrm", F3), ("AO", F1)))
     m.out(m.mask(c, "rgb"), P.MP_BASE_COLOR)
     m.out(m.mask(c, "a"), P.MP_ROUGHNESS)
     m.out(c, P.MP_NORMAL, "Nrm")
     m.out(c, P.MP_AMBIENT_OCCLUSION, "AO")
     m.out(m.scalar("Metallic", 0.0), P.MP_METALLIC)
+    m.out(m.scalar("Specular", 0.5), P.MP_SPECULAR)
     return m.done()
 
 
@@ -426,9 +460,9 @@ def simple(name, colour, rough, emissive=None, two_sided=False):
 
 # slot: (texture, tile m, tint, wet darkening, puddles, metallic, master)
 SURFACES = {
-    "Wall": ("Plaster", 3.0, (1, 1, 1), 0.6, 0, 0, "Tint0"), "Siding": ("Siding", 2.2, (0.95, 0.95, 0.95), 0.55, 0, 0, ""), "Panel": ("Concrete", 3.4, (0.78, 0.79, 0.76), 0.6, 0, 0, ""),
-    "Brick": ("Brick", 2.0, (0.9, 0.9, 0.9), 0.55, 0, 0, ""), "Stone": ("Stone", 2.0, (0.9, 0.9, 0.9), 0.6, 0.3, 0, ""), "Concrete": ("Concrete", 3.0, (0.8, 0.8, 0.8), 0.6, 0.8, 0, ""),
-    "Trim": ("Concrete", 1.6, (0.62, 0.60, 0.55), 0.6, 0, 0, ""), "RoofTile": ("RoofSlate", 2.0, (0.52, 0.53, 0.55), 0.6, 0, 0, ""),
+    "Wall": ("@PlasterOld", 3.0, (1, 1, 1), 0.6, 0, 0, "Tint0"), "Siding": ("Siding", 2.2, (0.95, 0.95, 0.95), 0.55, 0, 0, ""), "Panel": ("@ConcreteOld", 3.4, (0.78, 0.79, 0.76), 0.6, 0, 0, ""),
+    "Brick": ("Brick", 2.0, (0.9, 0.9, 0.9), 0.55, 0, 0, ""), "Stone": ("Stone", 2.0, (0.9, 0.9, 0.9), 0.6, 0.3, 0, ""), "Concrete": ("@ConcreteOld", 3.0, (0.8, 0.8, 0.8), 0.6, 0.8, 0, ""),
+    "Trim": ("@ConcreteOld", 1.6, (0.74, 0.71, 0.65), 0.6, 0, 0, ""), "RoofTile": ("RoofSlate", 2.0, (0.52, 0.53, 0.55), 0.6, 0, 0, ""),
     "Metal": ("MachinePaint", 1.6, (0.19, 0.21, 0.22), 0.8, 0.2, 0.0, ""), "Rust": ("Rust", 1.5, (0.52, 0.60, 0.66), 0.65, 0.2, 0.35, ""), "Wood": ("Wood", 1.8, (0.9, 0.9, 0.9), 0.55, 0, 0, ""),
     "Paint": ("MachinePaint", 2.0, (0.62, 0.61, 0.55), 0.8, 0, 0, ""), "FloorTile": ("FloorTile", 2.0, (0.75, 0.75, 0.75), 0.7, 0.6, 0, ""), "FloorWood": ("FloorWood", 2.2, (0.8, 0.8, 0.8), 0.6, 0.2, 0, ""),
     "InteriorWall": ("InteriorWall", 3.0, (0.85, 0.85, 0.85), 0.7, 0, 0, ""), "Pavement": ("Pavement", 2.6, (0.8, 0.8, 0.8), 0.6, 0.6, 0, ""), "Cobble": ("Cobble", 2.0, (0.85, 0.85, 0.85), 0.55, 0.8, 0, ""),
@@ -443,6 +477,18 @@ if DST.endswith("/ForestCity"):
     exec(open(os.path.join(PROJECT, "Tools", "forestcity", "interior_slots.py"), encoding="utf-8").read(), FLATS)
     SURFACES.update({k: (t, m, c, 0.62, 0, me, "") for k, (t, m, c, me) in FLATS["SCANS"].items()})
     NO_MOSS += tuple(k for k in FLATS["SCANS"] if k not in ("Shingle", "SkirtWood"))
+    SURFACES.update({k: ("@" + t, m or 1.0, (1, 1, 1), 0.62, 0, 0, "") for k, (t, m, _) in FLATS["PICTURES"].items()})
+    NO_MOSS += tuple(k for k in FLATS["PICTURES"] if k not in ("Clapboard", "TrimWhite"))
+# slots whose sheet is shown from two places at once; dirt on the clean ones; soft stuff without a shine
+BREAK = {"Wall": 1, "Panel": 1, "Concrete": 1, "Trim": 1, "Clapboard": 1, "TrimWhite": 1, "WhiteWood": 1, "WhitePaint": 1, "PaintGreen": 1, "PaintCream": 1, "Ceiling": 1, "Rust": 1, "Metal": 1, "Machine": 1, "Pavement": 0, "Asphalt": 1, "Carpet": 1}
+GRIME = {"Rug": 0.4, "Paper": 0.2, "CurtainA": 0.5, "CurtainB": 0.5, "LinenBlue": 0.5, "LinenRed": 0.5, "LinenGrey": 0.5, "Mattress": 0.6, "DarkWood": 0.5, "DoorWood": 0.6, "Parquet": 0.8, "Clapboard": 0.8, "TrimWhite": 0.8, "PaperA": 0.7, "PaperB": 0.7, "PaperC": 0.7}
+SOFT = ("Rug", "Carpet", "CurtainA", "CurtainB", "LinenBlue", "LinenRed", "LinenGrey", "Mattress", "Paper", "PaperA", "PaperB", "PaperC")
+
+
+def look(slot):
+    return dict(Break=float(BREAK.get(slot, 0)), Grime=GRIME.get(slot, 1.0), Micro=0.10 if slot in SOFT else 0.25, Specular=0.2 if slot in SOFT else 0.5)
+
+
 WALLS = [(0.92, 0.88, 0.80), (0.78, 0.72, 0.62), (0.80, 0.82, 0.80), (0.66, 0.72, 0.72), (0.88, 0.80, 0.68), (0.72, 0.76, 0.66), (0.82, 0.70, 0.62), (0.70, 0.71, 0.75)]
 
 
@@ -568,24 +614,20 @@ def nature_materials():
 
 
 def flat_materials():
-    """Drawn pictures (papers, cloth, old paint), plain enamel and metal, spray paint, lit windows."""
-    for slot, (pic, tile, rough) in sorted(FLATS["PICTURES"].items()):
-        out = slot in ("Clapboard", "TrimWhite", "TarpGreen")
-        m = Mat("M_FC_" + slot)
-        t = m.node("TextureSampleParameter2D", parameter_name="BC", texture=load("Textures/T_FI_" + pic))
-        MEL.connect_material_expressions(m.node("TextureCoordinate", u_tiling=1.0 / (tile or 1), v_tiling=1.0 / (tile or 1)), "", t, "UVs")
-        m.out(m.custom(COMMON + ("float d = OQ::N(float2((WP.x + WP.y) / 16.0, WP.z / 260.0)) * 0.6 + OQ::N(WP.xy / 140.0 + WP.z / 170.0) * 0.4; float low = smoothstep(170.0, 0.0, WP.z + 60.0 * (d - 0.5)); "
-                       "return BC * lerp(0.74, 1.04, smoothstep(0.2, 0.7, d)) * lerp(float3(1, 1, 1), float3(0.50, 0.52, 0.42), low * 0.75);" if out else "return BC * (0.88 + 0.2 * OQ::N(WP.xy / 90.0 + WP.z / 70.0));"),
-                       F3, {"BC": t, "WP": m.wp()}), P.MP_BASE_COLOR)
-        m.out(m.const(rough * (0.8 if out else 1.0)), P.MP_ROUGHNESS)
-        m.out(m.const(0.35), P.MP_SPECULAR)
-        m.done()
+    """Plain enamel, metal and plastic, spray paint, lit windows."""
     for slot, (c, rough, metal) in sorted(FLATS["PLAIN"].items()):
         m = Mat("M_FC_" + slot)
-        m.out(m.custom(COMMON + "float d = OQ::N(WP.xy / 31.0 + WP.z / 23.0) * 0.6 + OQ::N(WP.xy / 7.0 + WP.z / 9.0) * 0.4; return C * lerp(0.72, 1.06, d);", F3, {"C": m.vector("Colour", tuple(c) + (1,)), "WP": m.node("LocalPosition") if slot.startswith("Heli") else m.wp()}), P.MP_BASE_COLOR)
-        m.out(m.custom(COMMON + "return saturate(R + 0.28 * (OQ::N(WP.xy / 12.0 + WP.z / 17.0) - 0.35));", F1, {"R": m.const(max(rough, 0.05)), "WP": m.wp()}), P.MP_ROUGHNESS)
+        k = m.custom(PLAIN, F3, {"C": m.vector("Colour", tuple(c) + (1,)), "R": m.const(max(rough, 0.05)), "Metal": m.const(metal), "UV": m.uv(), "WP": m.wp(), "OP": m.node("ObjectPositionWS"), "Cam": m.node("CameraPositionWS"),
+                                 "GR": m.tex("GR", "T_FR_Grime", "m"), "MN": m.tex("MN", "T_FR_Micro_N", "n")}, (("Rough", F1), ("Nrm", F3)))
+        m.out(m.mask(k, "rgb"), P.MP_BASE_COLOR)
+        m.out(k, P.MP_ROUGHNESS, "Rough")
+        m.out(k, P.MP_NORMAL, "Nrm")
         m.out(m.const(metal), P.MP_METALLIC)
         m.done()
+    for a in EAL.list_assets(DST + "/Materials", False) + EAL.list_assets(DST + "/Textures", False):       # what the new sheets replaced
+        n = a.split("/")[-1].split(".")[0]
+        if (n.startswith("M_FC_") and n[5:] in FLATS["PICTURES"]) or n in ("M_FC_WhiteWood", "M_FC_WhitePaint") or (n.startswith("T_FI_") and n != "T_FI_Graffiti"):
+            OLD.append(n)
     m = Mat("M_FC_Graffiti", blend_mode=unreal.BlendMode.BLEND_MASKED, opacity_mask_clip_value=0.4)
     t = m.node("TextureSampleParameter2D", parameter_name="BC", texture=load("Textures/T_FI_Graffiti"))
     m.out(t, P.MP_BASE_COLOR)
@@ -608,8 +650,8 @@ def do_materials():
         mi = EAL.load_asset(path) if EAL.does_asset_exist(path) else TOOLS.create_asset("MI_FC_" + slot, DST + "/Materials", unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
         MEL.set_material_instance_parent(mi, load("Materials/M_FC_Surface" + master))
         for p, s in (("BC", "BC"), ("NT", "N"), ("ORH", "ARM")):
-            MEL.set_material_instance_texture_parameter_value(mi, p, load("Textures/T_FC_%s_%s" % (tex, s)))
-        for p, v in (("Tile", tile), ("Darken", dark), ("Puddles", pud), ("Metallic", metal), ("Moss", 0.0 if slot in NO_MOSS else 1.0)):
+            MEL.set_material_instance_texture_parameter_value(mi, p, load(texname(tex, s)))
+        for p, v in (("Tile", tile), ("Darken", dark), ("Puddles", pud), ("Metallic", metal), ("Moss", 0.0 if slot in NO_MOSS else 1.0)) + tuple(look(slot).items()):
             MEL.set_material_instance_scalar_parameter_value(mi, p, float(v))
         if not master:
             MEL.set_material_instance_vector_parameter_value(mi, "Tint", unreal.LinearColor(tint[0], tint[1], tint[2], 1))
@@ -618,7 +660,7 @@ def do_materials():
 
     yield
     m = Mat("M_FC_Glass")
-    c = m.custom(GLASS, F4, {"UV": m.uv()}, (("Nrm", F3),))
+    c = m.custom(GLASS, F4, {"UV": m.uv(), "WP": m.wp(), "Cam": m.node("CameraPositionWS"), "GR": m.tex("GR", "T_FR_Grime", "m")}, (("Nrm", F3),))
     m.out(m.mask(c, "rgb"), P.MP_BASE_COLOR)
     m.out(m.mask(c, "a"), P.MP_ROUGHNESS)
     m.out(c, P.MP_NORMAL, "Nrm")
@@ -671,6 +713,9 @@ def do_materials():
     assign()
 
 
+OLD = []
+
+
 def slot_material(slot):
     slot = slot.split(".")[0].replace("SignLit", "Sign")
     if slot.startswith("P_"):
@@ -702,6 +747,9 @@ def assign():
             m.get_editor_property("body_setup").set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_SIMPLE_AS_COMPLEX)
         EAL.save_loaded_asset(m)
     log("slots without material: %s" % sorted(missing))
+    for n in OLD:
+        p = DST + ("/Textures/" if n[0] == "T" else "/Materials/") + n
+        log("replaced and deleted: %s %s" % (n, EAL.delete_asset(p) if not EAL.find_package_referencers_for_asset(p, False) else "still used"))
 
 
 # ---------------------------------------------------------------------------------------------- level

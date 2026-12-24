@@ -7,6 +7,7 @@ import bpy
 
 MARK = True      # previews: show faces seen from behind
 DL = os.environ.get("LE_SCANS", "/home/claude/work/dl")
+REAL = os.environ.get("LE_REAL", os.environ.get("LE_INTTEX", "/home/claude/work/fc/real"))      # real_tex.py
 PLAIN = {"Dial": (0.62, 0.59, 0.48), "Glass": (0.02, 0.025, 0.03), "Dark": (0.012, 0.012, 0.012), "Fabric": (0.16, 0.045, 0.035), "Lamp": (1.0, 0.6, 0.27)}
 
 
@@ -15,6 +16,16 @@ def surfaces():
     import ast
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "build_map.py")).read()
     return ast.literal_eval(src[src.index("SURFACES = {") + 11:src.index("NO_MOSS")])
+
+
+def relief(m, mapping, nor, arm=None):
+    """Normal map (DirectX) and roughness for a preview material."""
+    nt = m.node_tree; b = nt.nodes["Principled BSDF"]; t, s, i, c, k = (nt.nodes.new("ShaderNode" + n) for n in ("TexImage", "SeparateColor", "Invert", "CombineColor", "NormalMap"))
+    t.image = bpy.data.images.load(nor, check_existing=True); t.image.colorspace_settings.name = "Non-Color"; nt.links.new(mapping.outputs[0], t.inputs[0]); nt.links.new(t.outputs[0], s.inputs[0])
+    nt.links.new(s.outputs[1], i.inputs["Color"]); nt.links.new(s.outputs[0], c.inputs[0]); nt.links.new(i.outputs[0], c.inputs[1]); nt.links.new(s.outputs[2], c.inputs[2]); nt.links.new(c.outputs[0], k.inputs["Color"]); nt.links.new(k.outputs[0], b.inputs["Normal"])
+    if arm:
+        a, q = nt.nodes.new("ShaderNodeTexImage"), nt.nodes.new("ShaderNodeSeparateColor"); a.image = bpy.data.images.load(arm, check_existing=True); a.image.colorspace_settings.name = "Non-Color"
+        nt.links.new(mapping.outputs[0], a.inputs[0]); nt.links.new(a.outputs[0], q.inputs[0]); nt.links.new(q.outputs[1], b.inputs["Roughness"])
 
 
 def material(slot, tex=None):
@@ -31,7 +42,7 @@ def material(slot, tex=None):
     s = surfaces().get(slot)
     if s:
         name, tile, tint = s[:3]
-        files = json.load(open(os.path.join(tex, "surfaces.json"))).get(name) or {k: os.path.join(tex, "T_FC_%s_%s.png" % (name, k)) for k in ("BC", "ARM")}
+        files = {k: os.path.join(REAL, "T_FR_%s_%s.jpg" % (name[1:], k)) for k in ("BC", "ARM", "N")} if name[0] == "@" else json.load(open(os.path.join(tex, "surfaces.json"))).get(name) or {k: os.path.join(tex, "T_FC_%s_%s.png" % (name, k)) for k in ("BC", "ARM")}
         uv, mp = nt.nodes.new("ShaderNodeUVMap"), nt.nodes.new("ShaderNodeMapping")
         mp.inputs["Scale"].default_value = (1 / tile, 1 / tile, 1)
         nt.links.new(uv.outputs[0], mp.inputs[0])
@@ -50,6 +61,7 @@ def material(slot, tex=None):
         nt.links.new(img("ARM", "Non-Color").outputs[0], sep.inputs[0])
         nt.links.new(sep.outputs[1], b.inputs["Roughness"])
         b.inputs["Metallic"].default_value = s[5]
+        if "N" in files: relief(m, mp, os.path.join(DL, files["N"]))
     else:
         b.inputs["Base Color"].default_value = (*PLAIN.get(slot, (0.4, 0.4, 0.4)), 1)
         b.inputs["Roughness"].default_value = 0.08 if slot == "Glass" else 0.7

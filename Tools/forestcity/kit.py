@@ -15,6 +15,19 @@ SLOTS = ["Wall", "Siding", "Panel", "Brick", "Stone", "Concrete", "Trim", "RoofT
          "FloorTile", "FloorWood", "InteriorWall", "Sign", "SignLit", "Fabric", "Dark", "Lamp", "Pavement", "Cobble", "Asphalt", "Machine", "Copper", "LogBark", "Dial"]
 
 
+# painted and varnished wood: along which axis of the picture the grain runs
+GRAIN = {"WhiteWood": 0, "WhitePaint": 0, "TrimWhite": 0, "Paint": 0, "DarkWood": 1, "DoorWood": 1, "KitchenWood": 1, "KitchenDoor": 1, "RawWood": 0, "Parquet": 0}
+
+
+def grain(verts, slot, dims, seed):
+    """UVs of one side of a wooden piece: grain along its length, every piece from another place of the sheet."""
+    uv = project(verts); a = max(range(3), key=lambda i: dims[i]); span = lambda q: max(q) - min(q); L = span([v[a] for v in verts]) / 100
+    if L > .02 and dims[a] > 1.25 * sorted(dims)[1]:
+        su, sv = abs(span([p[0] for p in uv]) - L), abs(span([p[1] for p in uv]) - L)
+        if (0 if su < sv else 1) != GRAIN[slot]: uv = [(v, u) for u, v in uv]
+    h = math.sin(seed[0] * 12.9898 + seed[1] * 78.233 + seed[2] * 37.719) * 43758.5453; h -= math.floor(h); return [(u + h, v + h * 7.13 % 1) for u, v in uv]
+
+
 class Mesh:
     def __init__(self):
         self.polys = []   # (verts, slot, uvs)
@@ -38,7 +51,7 @@ class Mesh:
              "l": [(x0, y1, z0), (x0, y0, z0), (x0, y0, z1), (x0, y1, z1)], "r": [(x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1)]}
         for k, v in f.items():
             if vis and k not in skip:
-                self.poly(v, slot)
+                self.poly(v, slot, grain(v, slot, (x1 - x0, y1 - y0, z1 - z0), (x0, y0, z0)) if slot in GRAIN else None)
             if col:
                 self.col.append(v)
 

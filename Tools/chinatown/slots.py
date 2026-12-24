@@ -1,8 +1,8 @@
 """LAST EXIT - Chinatown material slots, shared by the Unreal builder and the previews."""
 # slot: (scan, tile m, tint, wet darkening, puddles, metallic, master)
 SURFACES = {
-    "Wall": ("Plaster", 3.0, (1, 1, 1), .6, 0, 0, "Tint0"), "Siding": ("Siding", 2.2, (.95, .95, .95), .55, 0, 0, ""), "Panel": ("Concrete", 3.4, (.72, .75, .70), .6, 0, 0, ""), "Brick": ("Brick", 2.0, (.92, .74, .66), .55, 0, 0, ""),
-    "Stone": ("Stone", 2.0, (.8, .8, .8), .6, .3, 0, ""), "Concrete": ("Concrete", 3.0, (.7, .7, .7), .6, .8, 0, ""), "Trim": ("Concrete", 1.6, (.60, .58, .53), .6, 0, 0, ""), "RoofTile": ("RoofSlate", 2.0, (.52, .53, .55), .6, 0, 0, ""),
+    "Wall": ("@PlasterOld", 3.0, (1, 1, 1), .6, 0, 0, "Tint0"), "Siding": ("Siding", 2.2, (.95, .95, .95), .55, 0, 0, ""), "Panel": ("@ConcreteOld", 3.4, (.72, .75, .70), .6, 0, 0, ""), "Brick": ("Brick", 2.0, (.92, .74, .66), .55, 0, 0, ""),
+    "Stone": ("Stone", 2.0, (.8, .8, .8), .6, .3, 0, ""), "Concrete": ("@ConcreteOld", 3.0, (.7, .7, .7), .6, .8, 0, ""), "Trim": ("@ConcreteOld", 1.6, (.72, .69, .63), .6, 0, 0, ""), "RoofTile": ("RoofSlate", 2.0, (.52, .53, .55), .6, 0, 0, ""),
     "Metal": ("MachinePaint", 1.6, (.24, .27, .28), .8, .2, 0, ""), "Rust": ("Rust", 1.5, (.52, .60, .66), .65, .2, .35, ""), "Wood": ("Wood", 1.8, (.9, .9, .9), .55, 0, 0, ""), "Paint": ("MachinePaint", 2.0, (.62, .61, .55), .8, 0, 0, ""),
     "FloorTile": ("FloorTile", 2.0, (.75, .75, .75), .7, .6, 0, ""), "FloorWood": ("FloorWood", 2.2, (.8, .8, .8), .6, .2, 0, ""), "InteriorWall": ("InteriorWall", 3.0, (.85, .85, .85), .7, 0, 0, ""), "Pavement": ("Pavement", 2.6, (.62, .62, .62), .55, .75, 0, ""),
     "Cobble": ("Cobble", 2.0, (.85, .85, .85), .55, .8, 0, ""), "Asphalt": ("Asphalt", 4.0, (.62, .62, .64), .5, 1.35, 0, ""), "Machine": ("MachinePaint", 1.1, (.17, .23, .15), .8, 0, 0, ""), "Copper": ("Rust", 1.2, (.42, .62, .50), .7, 0, .6, ""),

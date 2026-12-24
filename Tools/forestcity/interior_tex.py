@@ -16,8 +16,8 @@ def col(*c): return np.array(c, np.float32) / 255
 
 
 def aged(a, seed, k=.22, stain=(.52, .40, .22)):
-    f = fbm(seed, 3, 5)[..., None]; s = np.clip((fbm(seed + 9, 3, 4) - .58) * 5, 0, 1)[..., None]
-    return a * (1 - k + 1.6 * k * f) * (1 - s * .34 * (1 - np.array(stain, np.float32)))
+    f = fbm(seed, 3, 5)[..., None]; s = 0
+    return a * (1 - k * .5 + .9 * k * f) * (1 - s * .34 * (1 - np.array(stain, np.float32)))
 
 
 def stamp(draw, tiles, seed=0, ss=2):

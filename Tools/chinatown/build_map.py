@@ -93,7 +93,7 @@ def do_materials():
         yield
         B["surface"]("M_CT_Surface" + n, 0 if n else None)
     for slot, (tex, tile, tint, dark, pud, metal, master) in SL.SURFACES.items():
-        o = dict(BC=load("Textures/T_FC_%s_BC" % tex), NT=load("Textures/T_FC_%s_N" % tex), ORH=load("Textures/T_FC_%s_ARM" % tex), Tile=tile, Darken=dark, Puddles=pud, Metallic=metal, Moss=0.0 if slot in SL.NO_DIRT else .22)
+        o = dict(BC=load(B["texname"](tex, "BC")), NT=load(B["texname"](tex, "N")), ORH=load(B["texname"](tex, "ARM")), **B["look"](slot), Tile=tile, Darken=dark, Puddles=pud, Metallic=metal, Moss=0.0 if slot in SL.NO_DIRT else .22)
         if not master: o["Tint"] = tint
         instance("MI_CT_" + slot, EAL.load_asset(DST + "/Materials/M_CT_Surface" + master), **o)
     yield
