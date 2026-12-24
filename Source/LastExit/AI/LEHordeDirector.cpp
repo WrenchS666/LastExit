@@ -12,6 +12,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "NavigationData.h"
 #include "NavigationSystem.h"
 #include "Player/LECharacter.h"
 #include "TimerManager.h"
@@ -324,6 +325,15 @@ bool ALEHordeDirector::FindAmbientSpawnPoint(const FVector& Center, float MinRad
 	}
 	const FCollisionShape Capsule = FCollisionShape::MakeCapsule(40.f, 90.f);
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(LEHordeAmbientPoint), false);
+	// Closed houses have walkable floors too, and whoever starts in there never gets out: a place counts only when
+	// one can walk there from where a team starts, which is always outside.
+	const ANavigationData* Ground = Nav->GetDefaultNavDataInstance();
+	FNavLocation Outside;
+	bool bOutside = false;
+	for (TActorIterator<ALETeamSpawnPoint> It(GetWorld()); Ground && !bOutside && It; ++It)
+	{
+		bOutside = Nav->ProjectPointToNavigation(It->GetActorLocation(), Outside, FVector(300.f, 300.f, 400.f));
+	}
 	for (int32 Attempt = 0; Attempt < 10; ++Attempt)
 	{
 		const float Angle = Rng.FRandRange(0.f, 2.f * PI);
@@ -337,6 +347,10 @@ bool ALEHordeDirector::FindAmbientSpawnPoint(const FVector& Center, float MinRad
 		}
 		const FVector Spot = Point.Location + FVector(0.f, 0.f, 96.f);
 		if (GetWorld()->OverlapBlockingTestByChannel(Spot, FQuat::Identity, ECC_Pawn, Capsule, Params))
+		{
+			continue;
+		}
+		if (bOutside && !Nav->TestPathSync(FPathFindingQuery(nullptr, *Ground, Outside.Location, Point.Location), EPathFindingMode::Hierarchical))
 		{
 			continue;
 		}

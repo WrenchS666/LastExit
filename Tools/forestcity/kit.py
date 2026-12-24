@@ -430,15 +430,16 @@ def cornice(m, w, d, z, n, sides):
 
 def flat_roof(m, w, d, z, rnd, parapet=90, hatch=None, gaps=(), slot="Wall", dress=True):
     if hatch:
-        slab_holes(m, 0, 0, w, d, z - 25, z, [hatch], "Concrete")
+        slab_holes(m, 1, 1, w - 1, d - 1, z - 25, z, [hatch], "Concrete")
     else:
-        m.box(0, 0, z - 25, w, d, z, "Concrete")
+        m.box(1, 1, z - 25, w - 1, d - 1, z, "Concrete")
     for s in "fblr":
         S = Side(m, s, w, d)
         cur = 0.0
         for (a, b) in sorted((g[1], g[2]) for g in gaps if g[0] == s) + [(S.len, S.len)]:
-            S.box(cur, -25, z, a, 0, z + parapet - 6, slot)
-            S.box(cur, -28, z + parapet - 6, a, 4, z + parapet, "Trim")
+            e0, e1 = (25.0 if s in "lr" and cur < 25 else 0.0), (25.0 if s in "lr" and a > S.len - 25 else 0.0)      # the side walls stop at the front and back
+            S.box(cur + e0, -25, z, a - e1, 0, z + parapet - 6, slot)
+            S.box(cur + e0 * 1.12, -28, z + parapet - 6, a - e1 * 1.12, 4, z + parapet, "Trim")
             cur = b
     if not dress:
         return
@@ -496,6 +497,9 @@ def tile_roof(m, w, d, z, rnd, rise=170, eave=38):
     lo = lambda p: (p[0], p[1], p[2] - 12)
     m.poly([lo(a[1]), lo(a[0]), lo(r[0]), lo(r[1])], "Wood")
     m.poly([lo(b[0]), lo(b[1]), lo(r[1]), lo(r[0])], "Wood")
+    for i, x in ((0, -1), (1, 1)):         # verges: the ends of the roof
+        for e in (a, b):
+            q = [lo(e[i]), lo(r[i]), r[i], e[i]]; m.poly(q if (x > 0) == (e is a) else q[::-1], "Wood")
     for p, q in ((a[0], a[1]), (b[1], b[0])):
         m.poly([lo(p), lo(q), q, p], "Wood")
         s = -1 if p[1] < 0 else 1

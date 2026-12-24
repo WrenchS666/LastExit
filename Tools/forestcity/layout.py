@@ -18,7 +18,10 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kit  # noqa: E402
-import porch
+import town  # noqa: E402
+town.install()                 # before anything else takes parts out of kit
+import machines  # noqa: E402
+import porch  # noqa: E402
 import landmarks  # noqa: E402
 import sites  # noqa: E402
 
@@ -98,6 +101,8 @@ def steel_gate():
 
 
 KIT_PROPS["SM_FC_SteelGate"] = steel_gate
+MACHINES = {"SM_FC_PowerBox": machines.cabinet, "SM_FC_PowerLever": machines.lever, "SM_FC_Helicopter": machines.helicopter, "SM_FC_HeliRotor": machines.rotor, "SM_FC_HeliTailRotor": lambda: machines.rotor(False)}      # used by the game code
+KIT_PROPS.update(MACHINES)
 KIT_PROPS.update({"SM_FC_TarpFenceA": lambda: porch.tarp_fence(1), "SM_FC_TarpFenceB": lambda: porch.tarp_fence(2), "SM_FC_TarpFenceC": lambda: porch.tarp_fence(3), "SM_FC_Lumber": porch.lumber, "SM_FC_SlabsA": lambda: porch.slabs(1), "SM_FC_SlabsB": lambda: porch.slabs(2)})
 
 

@@ -11,7 +11,7 @@ out = sys.argv[1]
 only = sys.argv[2] if len(sys.argv) > 2 else ""
 os.makedirs(out, exist_ok=True)
 L = OL.build_level()
-used = {i["mesh"] for i in L.items} | {g["mesh"] for g in L.gates}
+used = set(OL.MACHINES) | {i["mesh"] for i in L.items} | {g["mesh"] for g in L.gates}
 for name, fn in sorted(OL.all_meshes().items()):
     if name not in used or only not in name:
         continue

@@ -229,6 +229,7 @@ void ULEPistolComponent::CreateParts()
 	FlashLight->SetLightColor(FLinearColor(1.f, 0.72f, 0.38f));
 	FlashLight->SetAttenuationRadius(900.f);
 	FlashLight->SetCastShadows(false);
+	FlashLight->SetVolumetricScatteringIntensity(0.12f); // in thick fog a shot whited out the whole view
 	FlashLight->SetVisibility(false);
 	FlashLight->RegisterComponent();
 }

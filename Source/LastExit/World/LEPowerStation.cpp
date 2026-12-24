@@ -9,8 +9,11 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
+#include "UObject/ConstructorHelpers.h"
 
 ALEPowerStation::ALEPowerStation()
 {
@@ -27,6 +30,27 @@ ALEPowerStation::ALEPowerStation()
 	StatusLight->SetAttenuationRadius(700.f);
 	StatusLight->SetCastShadows(false);
 	StatusLight->SetLightColor(FLinearColor(1.f, 0.05f, 0.02f));
+
+	// Switch cabinet with a hand lever (Tools/forestcity/machines.py). -LEArt: see LEExtractionZone.cpp.
+	if (!FParse::Param(FCommandLine::Get(), TEXT("LEArt")))
+	{
+		static ConstructorHelpers::FObjectFinder<UStaticMesh> Box(TEXT("/Game/LastExit/Environment/ForestCity/Meshes/SM_FC_PowerBox.SM_FC_PowerBox"));
+		static ConstructorHelpers::FObjectFinder<UStaticMesh> Lever(TEXT("/Game/LastExit/Environment/ForestCity/Meshes/SM_FC_PowerLever.SM_FC_PowerLever"));
+		Post->SetStaticMesh(Box.Object);
+		Knob->SetStaticMesh(Lever.Object);
+	}
+}
+
+void ALEPowerStation::PostInitializeComponents()
+{
+	Super::PostInitializeComponents();
+	// Older maps saved the size of the plain button; the modelled parts are full size.
+	Post->SetRelativeScale3D(FVector::OneVector);
+	Post->EmptyOverrideMaterials();
+	Knob->SetWorldScale3D(FVector::OneVector);
+	Knob->EmptyOverrideMaterials();
+	Knob->SetRelativeLocation(FVector(17.f, 0.f, -11.f));
+	StatusLight->SetRelativeLocation(FVector(110.f, 0.f, 85.f));
 }
 
 void ALEPowerStation::BeginPlay()
@@ -115,6 +139,7 @@ void ALEPowerStation::OnRep_State()
 		Engine->SetPitchMultiplier(State == ELEPowerState::On ? 1.f : 0.6f);
 	}
 	SetActorTickEnabled(State == ELEPowerState::Starting);
+	Knob->SetRelativeRotation(FRotator(State == ELEPowerState::Off ? -45.f : 30.f, 0.f, 0.f)); // thrown up
 	StatusLight->SetIntensity(State == ELEPowerState::On ? 9.f : 6.f);
 }
 

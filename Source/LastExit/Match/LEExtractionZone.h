@@ -79,9 +79,15 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<UStaticMeshComponent> Helipad;
 
-	/** Graybox stand-in for the helicopter. Replace the mesh in a Blueprint child. */
+	/** Rescue helicopter (Tools/forestcity/machines.py), its origin between the skids. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<UStaticMeshComponent> Helicopter;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+	TObjectPtr<UStaticMeshComponent> MainRotor;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+	TObjectPtr<UStaticMeshComponent> TailRotor;
 
 	UFUNCTION()
 	void OnRep_HelicopterState();

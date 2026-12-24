@@ -137,7 +137,7 @@ public:
 
 protected:
 	UFUNCTION()
-	void OnRep_PressCount();
+	virtual void OnRep_PressCount();
 
 	UPROPERTY(ReplicatedUsing = OnRep_PressCount)
 	uint8 PressCount = 0;

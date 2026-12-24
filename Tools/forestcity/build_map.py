@@ -6,6 +6,7 @@ LAST EXIT - builds the forest city map (Grayhollow) (Unreal Editor Python).
 SourceArt/Generated/ForestCity (tex, fbx, snd, fc_level.json, fc_height.png; made by the scripts in this folder) ->
 /Game/LastExit/Environment/ForestCity and /Game/LastExit/Maps/L_Grayhollow. Re-running replaces assets in place and only
 the actors tagged LE_FC. Log: Saved/LE_ForestCity.txt.
+Start the editor with -LEArt for the "materials" stage: the game classes then let go of the meshes that use them.
 """
 import json
 import os
@@ -581,7 +582,7 @@ def flat_materials():
         m.done()
     for slot, (c, rough, metal) in sorted(FLATS["PLAIN"].items()):
         m = Mat("M_FC_" + slot)
-        m.out(m.custom(COMMON + "float d = OQ::N(WP.xy / 31.0 + WP.z / 23.0) * 0.6 + OQ::N(WP.xy / 7.0 + WP.z / 9.0) * 0.4; return C * lerp(0.72, 1.06, d);", F3, {"C": m.vector("Colour", tuple(c) + (1,)), "WP": m.wp()}), P.MP_BASE_COLOR)
+        m.out(m.custom(COMMON + "float d = OQ::N(WP.xy / 31.0 + WP.z / 23.0) * 0.6 + OQ::N(WP.xy / 7.0 + WP.z / 9.0) * 0.4; return C * lerp(0.72, 1.06, d);", F3, {"C": m.vector("Colour", tuple(c) + (1,)), "WP": m.node("LocalPosition") if slot.startswith("Heli") else m.wp()}), P.MP_BASE_COLOR)
         m.out(m.custom(COMMON + "return saturate(R + 0.28 * (OQ::N(WP.xy / 12.0 + WP.z / 17.0) - 0.35));", F1, {"R": m.const(max(rough, 0.05)), "WP": m.wp()}), P.MP_ROUGHNESS)
         m.out(m.const(metal), P.MP_METALLIC)
         m.done()
@@ -684,6 +685,9 @@ def assign():
     missing = set()
     for path in EAL.list_assets(DST + "/Meshes", False):
         m = EAL.load_asset(path)
+        if not m:
+            log("empty asset " + path)
+            continue
         mats = list(m.get_editor_property("static_materials"))
         for i, s in enumerate(mats):
             slot = str(s.get_editor_property("material_slot_name"))
@@ -810,11 +814,7 @@ def place_play(D):
     for s in D["stations"]:
         a = spawn(unreal.LEPowerStation, "Generator_" + s["name"], "ForestCity/Exit", V(s["x"], s["y"], s["z"] + s["h"]), R(s["yaw"]))
         put(a, gates=gates, engine_sound=load("Sounds/S_Generator"))
-        a.get_editor_property("post").set_material(0, rust)
-        a.get_editor_property("post").set_relative_scale3d(V(0.05, 0.16, 0.16))        # the button box on the panel of the machine
-        a.get_editor_property("knob").set_world_scale3d(V(0.05, 0.06, 0.06))
-        a.get_editor_property("knob").set_relative_location(V(70, 0, 0), False, False)
-        comp(a, unreal.PointLightComponent).set_relative_location(V(900, 0, 300), False, False)   # in front of the panel, not on it
+        a.get_editor_property("post").set_relative_scale3d(V(1, 1, 1))        # switch cabinet, the code places its lever and lamp
     e = D["extraction"]
     a = spawn(unreal.LEExtractionZone, "Extraction_HospitalRoof", "ForestCity/Exit", V(e["x"], e["y"], e["z"]))
     for c in a.get_components_by_class(unreal.StaticMeshComponent):

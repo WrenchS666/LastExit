@@ -7,6 +7,8 @@
 #include "Core/LEPlayerState.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Net/UnrealNetwork.h"
 #include "Player/LECharacter.h"
 #include "TimerManager.h"
@@ -27,7 +29,6 @@ ALEExtractionZone::ALEExtractionZone()
 	RootComponent = Zone;
 
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cylinder(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
 
 	Helipad = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Helipad"));
 	Helipad->SetupAttachment(Zone);
@@ -41,13 +42,29 @@ ALEExtractionZone::ALEExtractionZone()
 
 	Helicopter = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Helicopter"));
 	Helicopter->SetupAttachment(Zone);
-	Helicopter->SetRelativeLocation(FVector(0.f, 0.f, -250.f));
-	Helicopter->SetRelativeScale3D(FVector(12.f, 3.5f, 3.f));
+	Helicopter->SetRelativeLocation(FVector(0.f, 0.f, -390.f)); // skids on the pad
 	Helicopter->SetCollisionProfileName(TEXT("NoCollision"));
 	Helicopter->SetVisibility(false);
-	if (Cube.Succeeded())
+	MainRotor = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MainRotor"));
+	MainRotor->SetupAttachment(Helicopter);
+	MainRotor->SetRelativeLocation(FVector(30.f, 0.f, 376.f));
+	TailRotor = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TailRotor"));
+	TailRotor->SetupAttachment(Helicopter);
+	TailRotor->SetRelativeLocation(FVector(-812.f, -12.f, 300.f));
+	for (UStaticMeshComponent* Part : { Helicopter.Get(), MainRotor.Get(), TailRotor.Get() })
 	{
-		Helicopter->SetStaticMesh(Cube.Object);
+		Part->SetCollisionProfileName(TEXT("NoCollision"));
+		Part->SetVisibility(false);
+	}
+	// -LEArt: the editor is about to rebuild the materials of these meshes (Tools/forestcity/build_map.py), which a class default must not hold.
+	if (!FParse::Param(FCommandLine::Get(), TEXT("LEArt")))
+	{
+		static ConstructorHelpers::FObjectFinder<UStaticMesh> Hull(TEXT("/Game/LastExit/Environment/ForestCity/Meshes/SM_FC_Helicopter.SM_FC_Helicopter"));
+		static ConstructorHelpers::FObjectFinder<UStaticMesh> Rotor(TEXT("/Game/LastExit/Environment/ForestCity/Meshes/SM_FC_HeliRotor.SM_FC_HeliRotor"));
+		static ConstructorHelpers::FObjectFinder<UStaticMesh> Tail(TEXT("/Game/LastExit/Environment/ForestCity/Meshes/SM_FC_HeliTailRotor.SM_FC_HeliTailRotor"));
+		Helicopter->SetStaticMesh(Hull.Object);
+		MainRotor->SetStaticMesh(Rotor.Object);
+		TailRotor->SetStaticMesh(Tail.Object);
 	}
 }
 
@@ -180,8 +197,9 @@ void ALEExtractionZone::SetHelicopterState(ELEHelicopterState NewState)
 
 void ALEExtractionZone::OnRep_HelicopterState()
 {
-	Helicopter->SetVisibility(HelicopterState == ELEHelicopterState::Arriving || HelicopterState == ELEHelicopterState::Landed);
-	SetActorTickEnabled(HelicopterState == ELEHelicopterState::Arriving);
+	const bool bHere = HelicopterState == ELEHelicopterState::Arriving || HelicopterState == ELEHelicopterState::Landed;
+	Helicopter->SetVisibility(bHere, true);
+	SetActorTickEnabled(bHere); // the rotors keep turning on the pad
 	if (HelicopterState == ELEHelicopterState::Landed)
 	{
 		Helicopter->SetRelativeLocation(HelicopterLandedRelative);
@@ -192,6 +210,13 @@ void ALEExtractionZone::OnRep_HelicopterState()
 void ALEExtractionZone::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+
+	MainRotor->AddLocalRotation(FRotator(0.f, 1300.f * DeltaSeconds, 0.f));
+	TailRotor->AddLocalRotation(FRotator(-2300.f * DeltaSeconds, 0.f, 0.f));
+	if (HelicopterState != ELEHelicopterState::Arriving)
+	{
+		return;
+	}
 
 	// Cosmetic descent, driven by replicated arrival time so every client agrees.
 	const ALEGameState* GS = GetWorld()->GetGameState<ALEGameState>();

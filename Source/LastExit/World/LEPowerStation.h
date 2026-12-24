@@ -60,7 +60,9 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 protected:
+	virtual void PostInitializeComponents() override;
 	virtual void BeginPlay() override;
+	virtual void OnRep_PressCount() override {} // the lever follows the state
 
 	UFUNCTION()
 	void OnRep_State();

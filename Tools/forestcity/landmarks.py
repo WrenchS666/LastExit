@@ -64,8 +64,8 @@ def rail(m, a, b, h=95, slot="Metal", every=90, col=True, r=2.0):
         q = [a, b, up(b, h), up(a, h)]; m.col += [q, q[::-1]]
 
 
-def flight(m, p, d, w, n, rise, tread, slot, side, stringer="Wood", t=5, handrail=True, back=False):
-    """Open stair of n treads: starts at p (floor level, corner), climbs along d, treads reach from p along w. side: 1 = rail on the far edge of w, -1 near edge."""
+def flight(m, p, d, w, n, rise, tread, slot, side, stringer="Wood", t=5, handrail=True, back=False, gap=0.0):
+    """Open stair of n treads: starts at p (floor level, corner), climbs along d, treads reach from p along w. side: 1 = rail on the far edge of w, -1 near edge; gap: length without rail at the top."""
     for i in range(n):
         a = tuple(p[k] + d[k] * i * tread for k in range(3)); z = p[2] + (i + 1) * rise
         b = tuple(a[k] + d[k] * (tread + 3) + w[k] for k in range(3))
@@ -79,7 +79,8 @@ def flight(m, p, d, w, n, rise, tread, slot, side, stringer="Wood", t=5, handrai
         m.beam((a[0], a[1], a[2] + rise * .7), (b[0], b[1], b[2] + top + rise * .2), 5, 24, stringer, False)
     if handrail:
         a = tuple(p[k] + w[k] * (1 if side > 0 else 0) for k in range(3)); b = tuple(a[k] + d[k] * (n * tread) for k in range(3))
-        rail(m, (a[0], a[1], a[2] + rise), (b[0], b[1], b[2] + top), 92, "Wood" if stringer == "Wood" else "Metal")
+        q = 1 - gap / (n * tread); e = (a[0], a[1], a[2] + rise); f = (b[0], b[1], b[2] + top)
+        rail(m, e, tuple(e[k] + (f[k] - e[k]) * q for k in range(3)), 92, "Wood" if stringer == "Wood" else "Metal")
 
 
 def arches(S, u0, u1, z0, z1, ops, slot, depth=60, trim="Trim", n=12):
@@ -315,7 +316,7 @@ def clock_tower():
     corner = [(lo, B), (B, B), (B, lo), (lo, lo)]
     for k in range(8):
         (x, y), d, ww = legs[k % 4]; z = k * 215.0
-        flight(m, (x, y, z), (*d, 0), (*ww, 0), 11, rise, run / 11, "Wood", 1 if k % 4 in (0, 3) else -1)
+        flight(m, (x, y, z), (*d, 0), (*ww, 0), 11, rise, run / 11, "Wood", 1 if k % 4 in (0, 3) else -1, gap=100.0 if z + 215 == room else 0.0)    # the way into the clock room
         cx, cy = corner[k % 4]; z1 = z + 215
         if z1 not in (room, top):
             m.box(cx, cy, z1 - 6, cx + w, cy + w, z1, "Wood", False); m.box(cx, cy, z1 - 22, cx + w, cy + w, z1, "Wood", True, False)
@@ -339,7 +340,7 @@ def clock_tower():
     slab_holes(m, T, T, hi, hi, room - 14, room, [(lo, B, B, hi)], "Wood"); slab_holes(m, T, T, hi, hi, top - 14, top, [(A, lo, hi, A)], "Wood")     # clear over the landing below, or the head hits the floor
     for z in (room, top):
         for x in (146, 280, 410, 534): m.box(x, T if z == room else A, z - 38, x + 20, B if z == room else hi, z - 14, "Wood", False)
-    rail(m, (lo, B - 3, room), (B, B - 3, room), 100, "Wood"); rail(m, (A, A + 3, top), (hi, A + 3, top), 100, "Wood")
+    rail(m, (lo, B - 3, room), (B - 100, B - 3, room), 100, "Wood"); rail(m, (A, A + 3, top), (hi, A + 3, top), 100, "Wood")
     for s in "fblr":                                         # dial backs inside
         S = Side(m, s, W, W); S.quad([(350 - 112 * math.cos(i * 2 * PI / 32), -T - 1, 1505 + 112 * math.sin(i * 2 * PI / 32)) for i in range(32)], "Dial")
         for k in range(4): S.box(350 - 112, -T - 5, 1424 + k * 54 - 2, 350 + 112, -T - 1, 1424 + k * 54 + 2, "Rust", False)

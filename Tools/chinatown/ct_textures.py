@@ -12,9 +12,12 @@ import os
 import random
 import sys
 
-import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+try:
+    import cv2
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+except ImportError:      # Blender's Python: only the tables below are needed there
+    cv2 = None
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "."
 CJK = "/usr/share/fonts/opentype/noto/NotoSansCJK-%s.ttc"

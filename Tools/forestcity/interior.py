@@ -25,7 +25,7 @@ def bevel(m, x0, y0, z0, x1, y1, z1, slot, b=1.2, col=False, bottom=False):
     q([(X[1], Y[0], Z[1]), (X[2], Y[0], Z[1]), (X[2], Y[0], Z[2]), (X[1], Y[0], Z[2])], slot); q([(X[2], Y[3], Z[1]), (X[1], Y[3], Z[1]), (X[1], Y[3], Z[2]), (X[2], Y[3], Z[2])], slot)
     q([(X[3], Y[1], Z[1]), (X[3], Y[2], Z[1]), (X[3], Y[2], Z[2]), (X[3], Y[1], Z[2])], slot); q([(X[0], Y[2], Z[1]), (X[0], Y[1], Z[1]), (X[0], Y[1], Z[2]), (X[0], Y[2], Z[2])], slot)
     q([(X[1], Y[1], Z[3]), (X[2], Y[1], Z[3]), (X[2], Y[2], Z[3]), (X[1], Y[2], Z[3])], slot)
-    if bottom: q([(X[1], Y[2], Z[0]), (X[2], Y[2], Z[0]), (X[2], Y[1], Z[0]), (X[1], Y[1], Z[0])], slot)
+    if bottom: q([(X[1], Y[0], Z[0]), (X[0], Y[1], Z[0]), (X[0], Y[2], Z[0]), (X[1], Y[3], Z[0]), (X[2], Y[3], Z[0]), (X[3], Y[2], Z[0]), (X[3], Y[1], Z[0]), (X[2], Y[0], Z[0])], slot)
     # edges: four upright, four on top
     q([(X[2], Y[0], Z[1]), (X[3], Y[1], Z[1]), (X[3], Y[1], Z[2]), (X[2], Y[0], Z[2])], slot); q([(X[3], Y[2], Z[1]), (X[2], Y[3], Z[1]), (X[2], Y[3], Z[2]), (X[3], Y[2], Z[2])], slot)
     q([(X[1], Y[3], Z[1]), (X[0], Y[2], Z[1]), (X[0], Y[2], Z[2]), (X[1], Y[3], Z[2])], slot); q([(X[0], Y[1], Z[1]), (X[1], Y[0], Z[1]), (X[1], Y[0], Z[2]), (X[0], Y[1], Z[2])], slot)
@@ -85,7 +85,7 @@ def door(m, axis, c, at, z, rnd, ajar=None, w=DOOR, slot="DoorWood"):
     """Frame in a 12 cm wall and a panelled leaf that stands open. axis "x": wall runs along x at y = at."""
     P = (lambda u, v, h: (c + u, at + v, h)) if axis == "x" else (lambda u, v, h: (at + v, c + u, h))
     def bx(u0, v0, z0, u1, v1, z1, s, b=.8): bevel(m, *P(u0, v0, z0), *P(u1, v1, z1), s, b, False, True)
-    h = w / 2
+    h = w / 2; bx(-h, -7.6, z - 1, h, 7.6, z + 1.2, "DarkWood", .5)
     for e in (-1, 1):
         bx(e * h, -7, z, e * (h - 3), 7, z + DH, "WhiteWood"); bx(e * (h - 2), -8.4, z, e * (h + 7), -6, z + DH - 1, "WhiteWood"); bx(e * (h - 2), 6, z, e * (h + 7), 8.4, z + DH - 1, "WhiteWood")
     bx(-h, -7, z + DH - 3, h, 7, z + DH, "WhiteWood")
@@ -321,8 +321,24 @@ def interior(spec, f):
         if on: lamps.append(((x0 + x1) / 2, (y0 + y1) / 2, top - 75))
         furnish(m, things, kind, x0, y0, x1, y1, z, rnd, holes, d1 if y0 < yc - 10 else d2)
         litter(m, x0, y0, x1, y1, z + .4, rnd, 4 if kind != "bath" else 2)
-    # hall: runner, coats, pictures, meter box
-    m.poly([(cl + 6, T, z + .4), (w / 2 + 100, T, z + .4), (w / 2 + 100, d - T, z + .4), (cl + 6, d - T, z + .4)], "Parquet" if f else "FloorTile")
+    # hall and stairwell: panelling below, paper above, a ceiling, boards; then runner, coats, pictures, meter box
+    paper, xl, xr, zt = rnd.choice(("PaperB", "PaperA", "PaintGreen")), cl + 6.7, w - T - .7, top + 25 if f < F - 1 else top
+    def panelled(side, at, a0, a1, holes, zt=top):
+        lining(m, side, at, a0, a1, z + 98, zt, holes, paper); lining(m, side, at, a0, a1, z, z + 98, holes, "KitchenDoor")
+        P = Place(m, {"y0": (a1, at), "y1": (a0, at), "x0": (at, a0), "x1": (at, a1)}[side], side); U = {"y0": lambda c: a1 - c, "y1": lambda c: c - a0, "x0": lambda c: c - a0, "x1": lambda c: a1 - c}[side]
+        for e in (-.7, a1 - a0 - .9): P.box(e, -.75, z, e + 1.6, .9, zt - 1, "WhiteWood", .3)                         # bead over the edge of the panelling
+        cur, cuts = 0.0, sorted((U(h[0]) - h[1] / 2, U(h[0]) + h[1] / 2, h[2]) for h in holes)
+        for (p0, p1, bot) in cuts + [(a1 - a0, a1 - a0, 0)]:
+            if p0 - cur > 4:
+                P.box(cur, 0, z + 95, p0, 4, z + 99, "WhiteWood", 1); P.box(cur, 0, z, p0, 2.4, z + 14, "WhiteWood", .8); k = max(1, round((p0 - cur) / 62)); g = (p0 - cur) / k
+                for i in range(k): (g > 24) and P.box(cur + i * g + 7, 0, z + 21, cur + (i + 1) * g - 7, 1.5, z + 88, "KitchenDoor", 1.4)
+            cur = max(cur, p1)
+    panelled("x0", xl, T, d - T, [H(d1), H(d2)]); panelled("y0", T + .7, xl, xr, [o for o in ops["f"] if xl < o[0] < xr]); panelled("y1", d - T - .7, xl, cr - 6, [o for o in ops["b"] if xl < o[0] < cr])
+    panelled("x1", xr, T, 700, [o for o in ops["r"] if o[0] < 700], zt); panelled("x1", cr - 6.7, 712, d - T, [H(d3)]); panelled("y1", 699.3, cr + 6, sx - 12, []); panelled("x1", sx - 12.7, 424, 700, [])
+    for r in ((xl - 1, T, sx, d - T), (sx, T, xr + .7, 300)):
+        r = (r[0], r[1], min(r[2], cr - 6) if r[3] > 712 else r[2], r[3]); m.poly([(r[0], r[3], top - .4), (r[2], r[3], top - .4), (r[2], r[1], top - .4), (r[0], r[1], top - .4)], "Ceiling"); m.poly([(r[0], r[1], z + .4), (r[2], r[1], z + .4), (r[2], r[3], z + .4), (r[0], r[3], z + .4)], "Parquet" if f or spec.get("style") == "farm" else "FloorTile")
+    m.poly([(cr - 6, 700, top - .4), (sx - 12, 700, top - .4), (sx - 12, T, top - .4), (cr - 6, T, top - .4)], "Ceiling"); m.poly([(cr - 6, T, z + .4), (sx - 12, T, z + .4), (sx - 12, 700, z + .4), (cr - 6, 700, z + .4)], "Parquet" if f or spec.get("style") == "farm" else "FloorTile")
+    rug(m, w / 2, d * .36, z + .2, 92, 300, rnd)
     P = Place(m, (cl + 6, T), "x0"); s = d2 + 110 if d2 + 230 < d - T else 60
     P.box(s, 0, z + 168, s + 92, 2.4, z + 180, "DarkWood", .8)
     for i in range(4): P.tube([(s + 12 + i * 23, 2, z + 173), (s + 12 + i * 23, 8, z + 171), (s + 12 + i * 23, 9, z + 176)], .8, "Brass", 6)

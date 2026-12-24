@@ -56,3 +56,6 @@ SourceArt/Downloaded/
 
 # Made again by Tools/forestcity/layout.py
 SourceArt/Generated/ForestCity/terrain.npz
+
+# Made again by Tools/forestcity/blender_build.py
+SourceArt/Blender/

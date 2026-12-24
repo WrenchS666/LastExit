@@ -5,6 +5,7 @@ import os
 
 import bpy
 
+MARK = True      # previews: show faces seen from behind
 DL = os.environ.get("LE_SCANS", "/home/claude/work/dl")
 PLAIN = {"Dial": (0.62, 0.59, 0.48), "Glass": (0.02, 0.025, 0.03), "Dark": (0.012, 0.012, 0.012), "Fabric": (0.16, 0.045, 0.035), "Lamp": (1.0, 0.6, 0.27)}
 
@@ -54,6 +55,7 @@ def material(slot, tex=None):
         b.inputs["Roughness"].default_value = 0.08 if slot == "Glass" else 0.7
         if slot == "Lamp":
             b.inputs["Emission Color"].default_value, b.inputs["Emission Strength"].default_value = (*PLAIN[slot], 1), 12
+    if not MARK: return m
     g, mix, em = nt.nodes.new("ShaderNodeNewGeometry"), nt.nodes.new("ShaderNodeMixShader"), nt.nodes.new("ShaderNodeEmission")
     em.inputs[0].default_value = (1, 0, 1, 1)
     nt.links.new(g.outputs["Backfacing"], mix.inputs[0]); nt.links.new(b.outputs[0], mix.inputs[1]); nt.links.new(em.outputs[0], mix.inputs[2])
@@ -65,7 +67,7 @@ def to_object(name, polys, tex=None):
     """polys: (verts cm, slot, uvs). Y is negated for Blender; the FBX importer negates it back."""
     vs, fs, mi, uvs, slots, index = [], [], [], [], [], {}
     for (pts, slot, uv) in polys:
-        f = []
+        f = []; uv = list(reversed(uv)) if uv else [(0, 0)] * len(pts)
         for p in reversed(pts):
             k = (round(p[0], 2), round(p[1], 2), round(p[2], 2))
             i = index.get(k)
@@ -73,13 +75,15 @@ def to_object(name, polys, tex=None):
                 i = index[k] = len(vs)
                 vs.append((k[0] / 100, -k[1] / 100, k[2] / 100))
             f.append(i)
-        if len(set(f)) < 3:
+        keep = [i for i in range(len(f)) if f[i] != f[i - 1]]      # corners that fell together (the poles of a ball)
+        f, uv = [f[i] for i in keep], [uv[i] for i in keep]
+        if len(f) < 3 or len(set(f)) < len(f):
             continue
         if slot not in slots:
             slots.append(slot)
         fs.append(f)
         mi.append(slots.index(slot))
-        uvs += list(reversed(uv)) if uv else [(0, 0)] * len(f)
+        uvs += uv
     me = bpy.data.meshes.new(name)
     me.from_pydata(vs, [], fs)
     for s in slots:

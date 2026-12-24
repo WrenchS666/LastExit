@@ -18,6 +18,14 @@ python3 Tools/forestcity/build_fx.py  <src>/fbx
 python3 Tools/forestcity/build_kit.py <src>/fbx
 python3 Tools/make_recorded_sounds.py <recordings> SourceArt/Generated/Pistol <src>/snd
 ```
+The buildings, rooms, helicopter and switch cabinet of both maps in one go, with an installed Blender 5.3 (about two minutes):
+```
+blender -b --factory-startup -P Tools/forestcity/blender_build.py -- <src>/fbx SourceArt/Blender/LastExit_Models.blend
+```
+It also writes `LastExit_Models.blend` (not in Git): scene "Models" holds one of each, scene "Grayhollow" the whole map. A fourth argument
+picks the stages, `meshes:Heli` builds only the parts with that in their name. Start the editor with `-LEArt` for the materials stage:
+the game classes hold the helicopter and the cabinet otherwise, and their materials cannot be rebuilt.
+
 `<src>` = `SourceArt/Generated/ForestCity`. Then in the editor `py Tools/forestcity/build_map.py`: imports what changed and replaces only
 the actors tagged `LE_FC`. `STAGES = ["map"]` before it rebuilds the level alone.
 
