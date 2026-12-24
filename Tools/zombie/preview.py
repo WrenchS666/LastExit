@@ -8,7 +8,8 @@ sk = json.load(open(sys.argv[1])); rig = Rig([(b[0], b[1], np.array(b[2])) for b
 z = np.load(sys.argv[2]); v = z["v"]; V = np.stack([v[:, 0], -v[:, 2], v[:, 1]], 1) / 100; W = z["w"]; T = z["t"]
 ids = [rig.idx[str(n)] for n in z["names"]]
 from ground import Skin, settle
-SK = Skin(rig, z)
+import recorded
+SK = Skin(rig, z); recorded.apply(rig, SK, False)
 def skin(D, X): 
     out = np.zeros_like(V)
     for k, i in enumerate(ids):

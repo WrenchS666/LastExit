@@ -1,0 +1,10 @@
+LAST EXIT - CREDITS
+
+Sound
+  Rain: "rain ambience" by alex36917, https://freesound.org/s/524605/
+  Licence: Creative Commons Attribution 4.0, https://creativecommons.org/licenses/by/4.0/
+  Changes: cut, looped, equalised; a second version filtered for indoors.
+
+Motion
+  Some zombie movements: motion capture from the Carnegie Mellon University Graphics Lab database, http://mocap.cs.cmu.edu
+  The database was created with funding from NSF EIA-0196217. Changes: cut, retargeted, looped, blended with own animation.

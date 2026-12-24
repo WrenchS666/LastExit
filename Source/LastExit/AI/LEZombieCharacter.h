@@ -216,6 +216,10 @@ public:
 	float GetLeashRadius() const { return LeashRadius; }
 	ALEZombieCharacter* GetGroupLeader() const { return GroupLeader.Get(); }
 
+	/** Server: part of a running surge (comes for the players no matter how many already do). */
+	void SetHordeMember(bool bNew) { bHordeMember = bNew; }
+	bool IsHordeMember() const { return bHordeMember; }
+
 	/** Server: idle pose (0 = standing idle, 1/2 = feeding on the ground). Replicated. */
 	void SetIdleVariant(uint8 Variant);
 	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
@@ -373,6 +377,13 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
 	TSoftObjectPtr<UAnimSequenceBase> RunAnim;
 
+	/** Run cycles; each runner has its own. */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
+	TArray<TSoftObjectPtr<UAnimSequenceBase>> RunAnims;
+
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
+	TArray<float> RunAnimSpeeds;
+
 	/** Speed (cm/s) the walk / run animations are authored at: the playback rate follows the real speed. */
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Visuals")
 	float WalkAnimSpeed = 110.f;
@@ -486,6 +497,7 @@ protected:
 	void EnterDeathState();
 	void EndStagger();
 
+	bool bHordeMember = false;
 	bool bChasingSpeed = false;
 	double LastAttackTime = -100.0;
 	double LungeStartTime = -1.0;     // server: lunge ramps in over 0.15 s (no velocity snap)

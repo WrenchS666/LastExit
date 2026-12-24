@@ -482,7 +482,7 @@ def passage(w, floors, style, seed):
     arc = lambda j: (w / 2 - r * math.cos(j * math.pi / n), 230 + 70 * math.sin(j * math.pi / n))
     for j in range(n):
         p, q = arc(j), arc(j + 1)
-        m.poly([(p[0], d, p[1]), (q[0], d, q[1]), (q[0], 0, q[1]), (p[0], 0, p[1])][::-1], "Brick")
+        m.poly([(p[0], d, p[1]), (q[0], d, q[1]), (q[0], 0, q[1]), (p[0], 0, p[1])], "Brick")
     for s in "fb":
         S = Side(m, s, w, d)
         for j in range(n):

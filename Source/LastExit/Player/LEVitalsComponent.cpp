@@ -57,9 +57,19 @@ void ULEVitalsComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 
 void ULEVitalsComponent::ApplyDamage(float Amount)
 {
-	if (GetOwner() && GetOwner()->HasAuthority() && Amount > 0.f && CVarNoDamage.GetValueOnGameThread() == 0)
+	if (GetOwner() && GetOwner()->HasAuthority() && Amount > 0.f && CVarNoDamage.GetValueOnGameThread() == 0
+		&& GetWorld()->GetTimeSeconds() >= ProtectedUntil)
 	{
 		SetHealth(Health - Amount);
+	}
+}
+
+void ULEVitalsComponent::Revive(float NewHealth, float ProtectTime)
+{
+	if (GetOwner() && GetOwner()->HasAuthority() && Health <= 0.f)
+	{
+		ProtectedUntil = GetWorld()->GetTimeSeconds() + ProtectTime;
+		SetHealth(FMath::Max(1.f, NewHealth));
 	}
 }
 

@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from rig import FPS, SLICES, Rig, unpack  # noqa: E402
 from ground import Skin, settle  # noqa: E402
 from clips import CLIPS  # noqa: E402
+import recorded  # noqa: E402
 
 src, npz, out, header = sys.argv[1:5]
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -28,6 +29,7 @@ for b in bones:
     m = W @ np.array(b.matrix_local); m[:3, :3] /= S
     rest.append((b.name.split(":")[-1], ix[b.parent.name] if b.parent else -1, m))
 rig = Rig(rest); skin = Skin(rig, np.load(npz)); R0 = np.array([r[2] for r in rest]); parent = rig.parent
+recorded.apply(rig, skin)
 rel = [np.linalg.inv(R0[p]) @ R0[i] if p >= 0 else R0[i] for i, p in enumerate(parent)]
 scene = bpy.context.scene; scene.render.fps = FPS
 os.makedirs(out, exist_ok=True)

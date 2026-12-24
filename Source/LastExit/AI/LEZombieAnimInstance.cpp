@@ -280,10 +280,10 @@ void ULEZombieAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 void ULEZombieAnimInstance::SetPersonality(FRandomStream& Rng, float InHuntSpeed)
 {
 	HuntSpeed = InHuntSpeed;
-	BaseHunch = FMath::DegreesToRadians(Rng.FRandRange(-3.f, 17.f));
-	BaseSlant = FMath::DegreesToRadians(Rng.FRandRange(-7.f, 7.f));
+	BaseHunch = FMath::DegreesToRadians(Rng.FRandRange(-4.f, 9.f));
+	BaseSlant = FMath::DegreesToRadians(Rng.FRandRange(-5.f, 5.f));
 	BaseHead = FVector(FMath::DegreesToRadians(Rng.FRandRange(-17.f, 17.f)), FMath::DegreesToRadians(Rng.FRandRange(-4.f, 10.f)), FMath::DegreesToRadians(Rng.FRandRange(-9.f, 9.f)));
-	Limp = Rng.FRand() < 0.6f ? Rng.FRandRange(0.12f, 0.32f) : 0.f;
+	Limp = Rng.FRand() < 0.4f ? Rng.FRandRange(0.05f, 0.14f) : 0.f; // the recorded walks limp by themselves
 	TwitchEvery = Rng.FRandRange(2.2f, 9.f);
 	TwitchTimer = Rng.FRandRange(0.5f, TwitchEvery);
 	LifeTime = Rng.FRandRange(0.f, 100.f);

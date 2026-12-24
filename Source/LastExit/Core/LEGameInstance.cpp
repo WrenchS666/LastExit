@@ -51,7 +51,7 @@ TSubclassOf<AGameModeBase> ULEGameInstance::OverrideGameModeClass(TSubclassOf<AG
 	{
 		return ALEMenuGameMode::StaticClass();
 	}
-	const bool bMatch = bPlayInEditorMatch || !MapName.EndsWith(TEXT("L_Grayhollow")) || UGameplayStatics::HasOption(Options, TEXT("Match")) || UGameplayStatics::HasOption(Options, TEXT("Lobby"))
+	const bool bMatch = bPlayInEditorMatch || !MapName.EndsWith(TEXT("L_Chinatown")) || UGameplayStatics::HasOption(Options, TEXT("Match")) || UGameplayStatics::HasOption(Options, TEXT("Lobby"))
 		|| UGameplayStatics::HasOption(Options, TEXT("listen")) || IsRunningDedicatedServer() || FParse::Param(FCommandLine::Get(), TEXT("SkipMenu"));
 	return bMatch ? GameModeClass : TSubclassOf<AGameModeBase>(ALEMenuGameMode::StaticClass());
 }

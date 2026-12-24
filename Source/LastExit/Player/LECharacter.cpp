@@ -148,7 +148,7 @@ static FAutoConsoleCommand CmdTestFace(
 
 static FAutoConsoleCommand CmdCompanionOrder(
 	TEXT("le.Companion.Order"),
-	TEXT("le.Companion.Order <1-4> - gives the AI teammate an order as if key 1-4 was pressed (local players, le.Test.Target filter): 1 move here, 2 hold, 3 regroup, 4 distract."),
+	TEXT("le.Companion.Order <1-5> - gives the AI teammate an order as if key 1-5 was pressed (local players, le.Test.Target filter): 1 move here, 2 hold, 3 regroup, 4 distract, 5 revive."),
 	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
 	{
 		const int32 Key = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 3;
@@ -157,6 +157,34 @@ static FAutoConsoleCommand CmdCompanionOrder(
 		LEForEachLocalCharacter([Key](ALECharacter& Character) { Character.QueueCompanionOrder(Key); });
 	}),
 	ECVF_Default);
+
+#if !UE_BUILD_SHIPPING
+static FAutoConsoleCommandWithWorldAndArgs CmdTestDown(
+	TEXT("le.Test.Down"),
+	TEXT("Test driver (server): le.Test.Down <me|mate|all> - 0 HP for the host's own character, their AI teammate, or every player."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		const APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+		const ALECharacter* Mine = PC ? Cast<ALECharacter>(PC->GetPawn()) : nullptr;
+		const FString Who = Args.Num() > 0 ? Args[0] : FString(TEXT("me"));
+		if (!Mine || !Mine->HasAuthority())
+		{
+			return;
+		}
+		for (TActorIterator<ALECharacter> It(World); It; ++It)
+		{
+			if (It->GetVitals() && (Who == TEXT("all") ? !It->IsCompanion() : *It == (Who == TEXT("mate") ? Mine->GetCompanion() : Mine)))
+			{
+				if (It->IsCompanion())
+				{
+					It->SetActorLocation(Mine->GetActorLocation() + Mine->GetActorForwardVector() * 150.f, false, nullptr, ETeleportType::TeleportPhysics);
+				}
+				It->GetVitals()->ApplyDamage(1000.f);
+			}
+		}
+	}),
+	ECVF_Cheat);
+#endif
 
 static FAutoConsoleCommand CmdTestLaunch(
 	TEXT("le.Test.Launch"),
@@ -412,6 +440,7 @@ void ALECharacter::Tick(float DeltaSeconds)
 		DebugPressInput(Action, PendingDebugHold);
 	}
 	UpdateKnockdown();
+	UpdateRevive(DeltaSeconds);
 	UpdateAirLedgeCatch();
 	UpdateBufferedInput();
 	if (PendingCompanionOrder > 0)
@@ -905,15 +934,19 @@ void ALECharacter::EnsureDefaultInput()
 		Context->MapKey(GrappleAction, EKeys::Gamepad_LeftShoulder);
 		Context->MapKey(HolsterAction, EKeys::Gamepad_FaceButton_Top);
 
-		// AI teammate orders: 1 move here, 2 hold, 3 regroup, 4 distract (d-pad on a gamepad).
-		const FKey OrderKeys[4] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four };
+		// AI teammate orders: 1 move here, 2 hold, 3 regroup, 4 distract, 5 revive (d-pad on a gamepad;
+		// revive has no pad button of its own: while somebody is down, d-pad down calls for it).
+		const FKey OrderKeys[5] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five };
 		const FKey PadKeys[4] = { EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Down, EKeys::Gamepad_DPad_Right };
 		CompanionOrderActions.Reset();
-		for (int32 i = 0; i < 4; ++i)
+		for (int32 i = 0; i < 5; ++i)
 		{
 			UInputAction* Action = LEInput::MakeAction(this, *FString::Printf(TEXT("IA_LE_CompanionOrder%d"), i + 1), EInputActionValueType::Boolean);
 			Context->MapKey(Action, OrderKeys[i]);
-			Context->MapKey(Action, PadKeys[i]);
+			if (i < 4)
+			{
+				Context->MapKey(Action, PadKeys[i]);
+			}
 			CompanionOrderActions.Add(Action);
 		}
 
@@ -1026,12 +1059,13 @@ void ALECharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompone
 	{
 		Input->BindAction(InteractAction, ETriggerEvent::Started, this, &ALECharacter::HandleInteract);
 	}
-	if (CompanionOrderActions.Num() == 4)
+	if (CompanionOrderActions.Num() == 5)
 	{
 		Input->BindAction(CompanionOrderActions[0], ETriggerEvent::Started, this, &ALECharacter::HandleCompanionOrder1);
 		Input->BindAction(CompanionOrderActions[1], ETriggerEvent::Started, this, &ALECharacter::HandleCompanionOrder2);
 		Input->BindAction(CompanionOrderActions[2], ETriggerEvent::Started, this, &ALECharacter::HandleCompanionOrder3);
 		Input->BindAction(CompanionOrderActions[3], ETriggerEvent::Started, this, &ALECharacter::HandleCompanionOrder4);
+		Input->BindAction(CompanionOrderActions[4], ETriggerEvent::Started, this, &ALECharacter::HandleCompanionOrder5);
 	}
 }
 
@@ -1054,9 +1088,15 @@ ALECharacter* ALECharacter::GetCompanion() const
 
 void ALECharacter::IssueCompanionOrder(int32 OrderKey)
 {
-	if (!IsLocallyControlled() || IsCompanion() || OrderKey < 1 || OrderKey > 4)
+	if (!IsLocallyControlled() || IsCompanion() || OrderKey < 1 || OrderKey > 5)
 	{
 		return;
+	}
+	if (OrderKey == 3)
+	{
+		// "Come back to me" from somebody who is down, or to a teammate who is down, means: revive.
+		const ALECharacter* Mine = GetCompanion();
+		OrderKey = IsDowned() || (Mine && Mine->IsDowned()) ? 5 : 3;
 	}
 	// The point under the crosshair (MOVE HERE / DISTRACT): view trace up to 60 m, else 15 m ahead.
 	FVector ViewLocation;
@@ -1089,15 +1129,20 @@ void ALECharacter::ApplyCompanionOrder(uint8 OrderKey, const FVector& Target)
 {
 	ALECharacter* Mine = GetCompanion();
 	ALECompanionAIController* AI = Mine ? Cast<ALECompanionAIController>(Mine->GetController()) : nullptr;
-	if (!AI || IsDowned())
+	if (Mine && OrderKey == 5 && Mine->IsDowned() && !IsDowned())
+	{
+		Mine->StartReviveBy(this); // the teammate is the one who needs help
+		return;
+	}
+	if (!AI || (IsDowned() && OrderKey != 5))
 	{
 		UE_LOG(LogLastExitGame, Display, TEXT("[%s] %s: teammate order %d ignored (teammate %s, controller %s, downed %d)"), HasAuthority() ? TEXT("Server") : TEXT("Client"), *GetName(), OrderKey,
 			*GetNameSafe(Mine), Mine ? *GetNameSafe(Mine->GetController()) : TEXT("-"), IsDowned() ? 1 : 0);
 		return;
 	}
-	static const ELECompanionOrder Orders[5] = { ELECompanionOrder::Follow, ELECompanionOrder::MoveHere, ELECompanionOrder::Hold,
-		ELECompanionOrder::Regroup, ELECompanionOrder::Distract };
-	AI->GiveOrder(Orders[FMath::Clamp<int32>(OrderKey, 0, 4)], Target);
+	static const ELECompanionOrder Orders[6] = { ELECompanionOrder::Follow, ELECompanionOrder::MoveHere, ELECompanionOrder::Hold,
+		ELECompanionOrder::Regroup, ELECompanionOrder::Distract, ELECompanionOrder::Revive };
+	AI->GiveOrder(Orders[FMath::Clamp<int32>(OrderKey, 0, 5)], Target);
 }
 
 void ALECharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -1106,6 +1151,7 @@ void ALECharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME_CONDITION(ALECharacter, CompanionLeader, COND_InitialOnly);
 	DOREPLIFETIME(ALECharacter, CompanionOrderState);
 	DOREPLIFETIME(ALECharacter, Knockdown);
+	DOREPLIFETIME(ALECharacter, ReviveProgress);
 }
 
 void ALECharacter::PossessedBy(AController* NewController)
@@ -1650,9 +1696,69 @@ bool ALECharacter::IsDowned() const
 	return Vitals && Vitals->GetHealth() <= 0.f;
 }
 
+bool ALECharacter::CanRevive(const ALECharacter* Downed) const
+{
+	if (!Downed || Downed == this || !Downed->IsDowned() || IsIncapacitated() || !IsFriendlyTo(Downed)
+		|| FVector::Dist(GetActorLocation(), Downed->GetActorLocation()) > Downed->ReviveRange)
+	{
+		return false;
+	}
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(LERevive), false, this);
+	Params.AddIgnoredActor(Downed);
+	FCollisionObjectQueryParams Solid(ECC_WorldStatic);
+	return !GetWorld()->LineTraceSingleByObjectType(Hit, GetActorLocation(), Downed->GetActorLocation(), Solid, Params);
+}
+
+bool ALECharacter::StartReviveBy(ALECharacter* Helper)
+{
+	if (!HasAuthority() || !Helper || !Helper->CanRevive(this))
+	{
+		return false;
+	}
+	if (ReviveHelper.Get() == Helper)
+	{
+		return true;
+	}
+	if (const ALECharacter* Other = ReviveHelper.Get(); Other && Other->CanRevive(this))
+	{
+		return false; // somebody is on it
+	}
+	ReviveHelper = Helper;
+	ReviveElapsed = 0.f;
+	UE_LOG(LogLastExitGame, Display, TEXT("[Server] %s is reviving %s"), *Helper->GetName(), *GetName());
+	return true;
+}
+
+void ALECharacter::UpdateRevive(float DeltaSeconds)
+{
+	if (!HasAuthority() || (ReviveElapsed <= 0.f && !ReviveHelper.IsValid()))
+	{
+		return;
+	}
+	const ALECharacter* Helper = ReviveHelper.Get();
+	if (!Helper || !Helper->CanRevive(this))
+	{
+		ReviveHelper.Reset();
+		ReviveElapsed = 0.f;
+		ReviveProgress = 0;
+		return;
+	}
+	ReviveElapsed += DeltaSeconds;
+	ReviveProgress = static_cast<uint8>(FMath::Clamp(FMath::RoundToInt(100.f * ReviveElapsed / FMath::Max(0.1f, ReviveTime)), 1, 100));
+	if (ReviveElapsed >= ReviveTime)
+	{
+		UE_LOG(LogLastExitGame, Display, TEXT("[Server] %s got %s back up"), *Helper->GetName(), *GetName());
+		ReviveHelper.Reset();
+		ReviveElapsed = 0.f;
+		ReviveProgress = 0;
+		Vitals->Revive(ReviveHealth, ReviveProtection);
+	}
+}
+
 void ALECharacter::HandleHealthChanged(float NewHealth, float OldHealth)
 {
-	// Server: 0 HP puts the player down (crawling, no sprint or parkour). Revive comes with the combat phase.
+	// Server: 0 HP puts the player down (crawling, no sprint or parkour). A teammate gets them up again (StartReviveBy).
 	if (NewHealth <= 0.f && OldHealth > 0.f)
 	{
 		if (ALEPlayerState* PS = GetPlayerState<ALEPlayerState>())

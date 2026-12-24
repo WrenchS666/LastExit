@@ -19,6 +19,9 @@
 #include "Misc/DateTime.h"
 #include "Misc/FileHelper.h"
 #include "Player/LECharacter.h"
+#include "RenderTimer.h"
+#include "RHI.h"
+#include "RHIStats.h"
 #include "Types/NavigationMetaData.h"
 #include "UI/LEHudView.h"
 #include "Widgets/Layout/SBackgroundBlur.h"
@@ -40,6 +43,36 @@ namespace
 	/** le.UI run <file>: lines "<seconds to wait> <command>", kept across map changes (standalone test runs). */
 	TArray<TPair<float, FString>> Script;
 	double ScriptNext = 0.0;
+
+#if !UE_BUILD_SHIPPING
+	/** "bench <name> <seconds>": average frame, game, render and GPU time over a while (test runs). */
+	struct FBench
+	{
+		FString Name;
+		double From = 0.0, Until = 0.0, Game = 0.0, Render = 0.0, Gpu = 0.0, Worst = 0.0;
+		int32 Frames = 0;
+	} Bench;
+
+	void TickBench(float DeltaTime)
+	{
+		if (Bench.Name.IsEmpty())
+		{
+			return;
+		}
+		++Bench.Frames;
+		Bench.Game += FPlatformTime::ToMilliseconds(GGameThreadTime);
+		Bench.Render += FPlatformTime::ToMilliseconds(GRenderThreadTime);
+		Bench.Gpu += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+		Bench.Worst = FMath::Max(Bench.Worst, DeltaTime * 1000.0);
+		const double Now = FPlatformTime::Seconds();
+		if (Now >= Bench.Until)
+		{
+			const double N = Bench.Frames;
+			UE_LOG(LogLastExitGame, Display, TEXT("[Bench] %-22s %6.1f fps  game %5.2f  render %5.2f  gpu %5.2f  worst %5.1f ms"), *Bench.Name, N / (Now - Bench.From), Bench.Game / N, Bench.Render / N, Bench.Gpu / N, Bench.Worst);
+			Bench = FBench();
+		}
+	}
+#endif
 
 	constexpr float MenuLeft = 110.f;
 
@@ -130,6 +163,7 @@ void SLERoot::Construct(const FArguments& Args)
 	if (const ULEUserSettings* Settings = ULEUserSettings::Get())
 	{
 		Address = Settings->LastAddress;
+		HostOptions.Map = FMath::Clamp(Settings->LastMap, 0, LEMaps::Num - 1);
 		HostOptions.MatchName = Settings->Callsign.Left(12) + TEXT("-MATCH");
 	}
 
@@ -317,6 +351,9 @@ void SLERoot::Tick(const FGeometry& G, const double Now, const float DeltaTime)
 		return;
 	}
 
+#if !UE_BUILD_SHIPPING
+	TickBench(DeltaTime);
+#endif
 	if (!Script.IsEmpty())
 	{
 		if (ScriptNext <= 0.0)
@@ -496,6 +533,16 @@ void SLERoot::PaintOverlay(const FPainter& P, float W, float H) const
 
 // ------------------------------------------------------------------------------------------------ menu column
 
+void SLERoot::ChooseMap(int32 Map)
+{
+	HostOptions.Map = FMath::Clamp(Map, 0, LEMaps::Num - 1);
+	if (ULEUserSettings* Settings = ULEUserSettings::Get())
+	{
+		Settings->LastMap = HostOptions.Map;
+		Settings->SaveSettings();
+	}
+}
+
 TSharedRef<SWidget> SLERoot::BuildShell()
 {
 	const bool bMain = Page == EPage::Main;
@@ -524,11 +571,12 @@ TSharedRef<SWidget> SLERoot::BuildShell()
 	auto Open = [&](EPanel What) { return FSimpleDelegate::CreateSPLambda(this, [this, What]() { SetPanel(Panel == What ? EPanel::None : What); }); };
 	if (bMain)
 	{
-		Add(FString(TEXT("PLAY SOLO")), EPanel::None, LE_DO(if (ULESessionSubsystem* S = GetSessions()) { S->StartSolo(); }), TEXT("You and one AI partner. Nobody else is coming."));
+		Add(FString(TEXT("PLAY SOLO")), EPanel::None, LE_DO(if (ULESessionSubsystem* S = GetSessions()) { S->StartSolo(HostOptions.Map); }), TEXT("You and one AI partner. Nobody else is coming."));
+		Add(TAttribute<FString>::CreateSPLambda(this, [this]() { return FString(TEXT("MAP: ")) + LEMaps::Get(HostOptions.Map).Title; }), EPanel::None, LE_DO(ChooseMap((HostOptions.Map + 1) % LEMaps::Num)), TEXT("Press to change where you play, alone or as the host."));
 		Add(FString(TEXT("HOST MATCH")), EPanel::Host, Open(EPanel::Host), TEXT("Open a lobby on this machine and decide who gets in."));
 		Add(FString(TEXT("JOIN MATCH")), EPanel::Join, Open(EPanel::Join), TEXT("Find a lobby on your network, or enter an address."));
 		Add(FString(TEXT("SETTINGS")), EPanel::Settings, Open(EPanel::Settings), TEXT("Sound, controls, picture."));
-		Add(FString(TEXT("QUIT")), EPanel::None, LE_DO(AskQuit()), TEXT("Leave Grayhollow to the dead."), Red);
+		Add(FString(TEXT("QUIT")), EPanel::None, LE_DO(AskQuit()), TEXT("Leave the city to the dead."), Red);
 	}
 	else
 	{
@@ -579,7 +627,11 @@ TSharedRef<SWidget> SLERoot::BuildHost()
 	Rows->AddSlot().AutoHeight()[PanelTitle(FString(TEXT("HOST A MATCH")), FString(TEXT("A lobby opens on this computer. The match starts when you say so.")))];
 	Rows->AddSlot().AutoHeight()[SNew(SLETextRow).Text(FString(TEXT("MATCH NAME"))).Value(HostOptions.MatchName).MaxLength(20).NameOnly(true).LabelWidth(390.f)
 		.OnChanged(FLEOnText::CreateSPLambda(this, [this](const FString& New) { HostOptions.MatchName = New; }))];
-	Rows->AddSlot().AutoHeight()[SAssignNew(First, SLEValueRow).Text(FString(TEXT("SQUADS OF THREE")))
+	Rows->AddSlot().AutoHeight()[SAssignNew(First, SLEValueRow).Text(FString(TEXT("MAP")))
+		.Choices(TAttribute<TArray<FString>>::CreateLambda([]() { TArray<FString> All; for (int32 I = 0; I < LEMaps::Num; ++I) { All.Add(LEMaps::Get(I).Title); } return All; }))
+		.Value(TAttribute<float>::CreateSPLambda(this, [this]() { return static_cast<float>(HostOptions.Map); }))
+		.OnValue(FLEOnValue::CreateSPLambda(this, [this](float V) { ChooseMap(FMath::RoundToInt(V)); }))];
+	Rows->AddSlot().AutoHeight()[SNew(SLEValueRow).Text(FString(TEXT("SQUADS OF THREE")))
 		.Choices(TAttribute<TArray<FString>>::CreateLambda([]() { return TArray<FString>{ FString(TEXT("1  CO-OP")), TEXT("2"), TEXT("3"), TEXT("4") }; }))
 		.Value(TAttribute<float>::CreateSPLambda(this, [this]() { return static_cast<float>(HostOptions.Squads - 1); }))
 		.OnValue(FLEOnValue::CreateSPLambda(this, [this](float V) { HostOptions.Squads = FMath::RoundToInt(V) + 1; }))];
@@ -591,11 +643,11 @@ TSharedRef<SWidget> SLERoot::BuildHost()
 		.Value(TAttribute<float>::CreateSPLambda(this, [this]() { return static_cast<float>(HostOptions.Zombies); }))
 		.OnValue(FLEOnValue::CreateSPLambda(this, [this](float V) { HostOptions.Zombies = FMath::RoundToInt(V); }))];
 	Rows->AddSlot().AutoHeight()[SNew(SLEValueRow).Text(FString(TEXT("WHO CAN FIND IT")))
-		.Choices(TAttribute<TArray<FString>>::CreateLambda([]() { return TArray<FString>{ FString(TEXT("ADDRESS ONLY")), FString(TEXT("LOCAL NETWORK")) }; }))
+		.Choices(TAttribute<TArray<FString>>::CreateSPLambda(this, [this]() { const ULESessionSubsystem* S = GetSessions(); return TArray<FString>{ FString(TEXT("ADDRESS ONLY")), FString(S && S->HasSteam() ? TEXT("STEAM") : TEXT("LOCAL NETWORK")) }; }))
 		.Value(TAttribute<float>::CreateSPLambda(this, [this]() { return HostOptions.bListed ? 1.f : 0.f; }))
 		.OnValue(FLEOnValue::CreateSPLambda(this, [this](float V) { HostOptions.bListed = V > 0.5f; }))];
 	Rows->AddSlot().AutoHeight().Padding(0.f, 22.f, 0.f, 0.f)[SNew(SLEButton).Text(FString(TEXT("OPEN LOBBY"))).Sound(TEXT("Start")).OnPress(LE_DO(if (ULESessionSubsystem* S = GetSessions()) { S->Host(HostOptions); }))];
-	Rows->AddSlot().AutoHeight().Padding(0.f, 16.f, 0.f, 0.f)[LEText(FString(TEXT("Friends outside your network need UDP port 7777 forwarded to this computer, or a shared VPN.")), EFace::Semi, 13.f, Dim, 720.f)];
+	Rows->AddSlot().AutoHeight().Padding(0.f, 16.f, 0.f, 0.f)[LEText(TAttribute<FString>::CreateSPLambda(this, [this]() { const ULESessionSubsystem* S = GetSessions(); return S && S->HasSteam() && HostOptions.bListed ? FString(TEXT("Friends anywhere find it under JOIN MATCH. They need Steam running too. No open port, no VPN.")) : S && S->HasSteam() ? FString(TEXT("Friends outside your network need UDP port 7777 forwarded to this computer, or a shared VPN.")) : FString(TEXT("Steam is not running. Start it and restart the game to play with friends elsewhere without a VPN.")); }), EFace::Semi, 13.f, Dim, 720.f)];
 	PanelFirst = First;
 	return SNew(SLEPanel)[SNew(SBox).WidthOverride(740.f)[Rows]];
 }
@@ -607,7 +659,7 @@ TSharedRef<SWidget> SLERoot::BuildJoin()
 	TSharedPtr<SLEButton> Refresh;
 	TSharedRef<SVerticalBox> Rows = SNew(SVerticalBox);
 	WrapUpDown(Rows);
-	Rows->AddSlot().AutoHeight()[PanelTitle(FString(TEXT("JOIN A MATCH")), FString(TEXT("Matches on your network, or straight to an address.")))];
+	Rows->AddSlot().AutoHeight()[PanelTitle(FString(TEXT("JOIN A MATCH")), TAttribute<FString>::CreateSPLambda(this, [this]() { const ULESessionSubsystem* S = GetSessions(); return S && S->HasSteam() ? FString(TEXT("Matches on Steam, or straight to a Steam code or an address.")) : FString(TEXT("Matches on your network, or straight to an address. Start Steam to see the others.")); }))];
 	Rows->AddSlot().AutoHeight()[SNew(SBox).MinDesiredHeight(292.f)[SAssignNew(ServerBox, SVerticalBox)]];
 	Rows->AddSlot().AutoHeight().Padding(0.f, 6.f, 0.f, 20.f)[SAssignNew(Refresh, SLEButton).Look(ELEButtonLook::Quiet)
 		.Text(TAttribute<FString>::CreateSPLambda(this, [this]() { const ULESessionSubsystem* S = GetSessions(); return S && S->GetState() == ELESessionState::Searching ? FString(TEXT("SEARCHING...")) : FString(TEXT("REFRESH")); }))
@@ -638,7 +690,7 @@ void SLERoot::RefreshServers()
 	uint32 Hash = GetTypeHash(static_cast<int32>(S->GetState() == ELESessionState::Searching)) + 1;
 	for (const FLEServerInfo& Info : S->GetServers())
 	{
-		Hash = HashCombine(Hash, GetTypeHash(FString::Printf(TEXT("%s|%s|%d|%d|%d"), *Info.Name, *Info.Host, Info.Players, Info.Ping, Info.bInLobby ? 1 : 0)));
+		Hash = HashCombine(Hash, GetTypeHash(FString::Printf(TEXT("%s|%s|%d|%d|%d|%d"), *Info.Name, *Info.Host, Info.Map, Info.Players, Info.Ping, Info.bInLobby ? 1 : 0)));
 	}
 	if (Hash == ServersShown)
 	{
@@ -650,7 +702,7 @@ void SLERoot::RefreshServers()
 	if (Servers.IsEmpty())
 	{
 		const bool bBusy = S->GetState() == ELESessionState::Searching;
-		ServerBox->AddSlot().AutoHeight().Padding(14.f, 40.f, 0.f, 0.f)[LEText(bBusy ? FString(TEXT("Listening on the local network...")) : FString(TEXT("No match on this network.")), EFace::Semi, 20.f, Bone)];
+		ServerBox->AddSlot().AutoHeight().Padding(14.f, 40.f, 0.f, 0.f)[LEText(bBusy ? FString(S->HasSteam() ? TEXT("Looking on Steam...") : TEXT("Listening on the local network...")) : FString(S->HasSteam() ? TEXT("No match on Steam yet.") : TEXT("No match on this network.")), EFace::Semi, 20.f, Bone)];
 		if (!bBusy)
 		{
 			ServerBox->AddSlot().AutoHeight().Padding(14.f, 4.f, 0.f, 0.f)[LEText(FString(TEXT("Host one yourself, or type the address your friend sees in the lobby.")), EFace::Semi, 15.f, Dim, 700.f)];
@@ -660,7 +712,7 @@ void SLERoot::RefreshServers()
 	for (int32 I = 0; I < FMath::Min(6, Servers.Num()); ++I)
 	{
 		const FLEServerInfo& Info = Servers[I];
-		const FString Note = FString::Printf(TEXT("%s   %d/%d   %d ms"), Info.bInLobby ? TEXT("LOBBY") : TEXT("PLAYING"), Info.Players, Info.MaxPlayers, Info.Ping);
+		const FString Note = FString::Printf(TEXT("%s   %s   %d/%d   %d ms"), LEMaps::Get(Info.Map).Title, Info.bInLobby ? TEXT("LOBBY") : TEXT("PLAYING"), Info.Players, Info.MaxPlayers, Info.Ping);
 		TSharedPtr<SLEButton> Row;
 		ServerBox->AddSlot().AutoHeight().Padding(0.f, 0.f, 0.f, 3.f)[SAssignNew(Row, SLEButton).Look(ELEButtonLook::Row).Lamp(Info.bInLobby).Text(Info.Name).Note(Note).Sound(TEXT("Start"))
 			.OnPress(FSimpleDelegate::CreateSPLambda(this, [this, I]() { if (ULESessionSubsystem* Sessions = GetSessions()) { Sessions->Join(I); } }))];
@@ -741,6 +793,7 @@ void SLERoot::RefreshSettingsTab()
 		Rows->AddSlot().AutoHeight()[SNew(SLETextRow).Text(FString(TEXT("CALLSIGN"))).Value(S->Callsign).MaxLength(16).NameOnly(true).LabelWidth(410.f)
 			.OnChanged(FLEOnText::CreateLambda([](const FString& New) { const FString Clean = ULEUserSettings::CleanName(New); if (!Clean.IsEmpty()) { ULEUserSettings::Get()->Callsign = Clean; } }))];
 		Slider(FString(TEXT("MASTER VOLUME")), &ULEUserSettings::MasterVolume, 0.f, 1.f, 0.05f, true);
+		Slider(FString(TEXT("RAIN AND WIND")), &ULEUserSettings::WeatherVolume, 0.f, 1.f, 0.05f, true);
 		Slider(FString(TEXT("CAMERA MOTION")), &ULEUserSettings::CameraMotion, 0.f, 1.f, 0.05f, true);
 		Slider(FString(TEXT("HUD SIZE")), &ULEUserSettings::HudScale, 0.7f, 1.4f, 0.05f, true);
 		Pick(FString(TEXT("RECORDING OVERLAY")), []() { return OnOff(); }, []() { return ULEUserSettings::Get()->bBodycamOverlay ? 1.f : 0.f; }, [](float V) { ULEUserSettings::Get()->bBodycamOverlay = V > 0.5f; });
@@ -776,13 +829,26 @@ void SLERoot::RefreshSettingsTab()
 	{
 		Slider(FString(TEXT("FIELD OF VIEW")), &ULEUserSettings::FieldOfView, 80.f, 115.f, 1.f, false);
 		Pick(FString(TEXT("QUALITY")), []() { return TArray<FString>{ FString(TEXT("LOW")), FString(TEXT("MEDIUM")), FString(TEXT("HIGH")), TEXT("EPIC"), TEXT("CINEMATIC"), FString(TEXT("CUSTOM")) }; },
-			[]() { const int32 L = ULEUserSettings::Get()->GetOverallScalabilityLevel(); return L < 0 || L > 4 ? 5.f : static_cast<float>(L); },
+			[]() { const int32 L = ULEUserSettings::Get()->GetQuality(); return L < 0 || L > 4 ? 5.f : static_cast<float>(L); },
 			[](float V)
 			{
 				ULEUserSettings* Now = ULEUserSettings::Get();
-				const int32 Old = Now->GetOverallScalabilityLevel(), New = FMath::RoundToInt(V);
-				Now->SetOverallScalabilityLevel(New > 3 ? (Old == 0 ? 3 : 0) : New); // four steps; the others only describe what is set elsewhere
+				const int32 Old = Now->GetQuality(), New = FMath::RoundToInt(V);
+				Now->SetQuality(New > 3 ? (Old == 0 ? 3 : 0) : New); // four steps; the others only describe what is set elsewhere
 				if (!GIsEditor) { Now->ApplyNonResolutionSettings(); }
+			}, !GIsEditor);
+		Pick(FString(TEXT("RENDER SCALE")), []() { return TArray<FString>{ TEXT("50%"), TEXT("58%"), TEXT("67%"), TEXT("77%"), TEXT("100%") }; },
+			[]()
+			{
+				float Normal = 0.f, Scale = 100.f, Min = 0.f, Max = 100.f;
+				ULEUserSettings::Get()->GetResolutionScaleInformationEx(Normal, Scale, Min, Max);
+				return Scale <= 0.f || Scale > 90.f ? 4.f : Scale < 54.f ? 0.f : Scale < 62.f ? 1.f : Scale < 72.f ? 2.f : 3.f;
+			},
+			[](float V)
+			{
+				static const float Steps[] = { 50.f, 58.f, 67.f, 77.f, 100.f };
+				ULEUserSettings::Get()->SetResolutionScaleValueEx(Steps[FMath::Clamp(FMath::RoundToInt(V), 0, 4)]);
+				if (!GIsEditor) { ULEUserSettings::Get()->ApplyNonResolutionSettings(); }
 			}, !GIsEditor);
 		Pick(FString(TEXT("FRAME LIMIT")), []() { return TArray<FString>{ FString(TEXT("NONE")), TEXT("60"), TEXT("90"), TEXT("120"), TEXT("144") }; },
 			[]() { const float L = ULEUserSettings::Get()->GetFrameRateLimit(); return L <= 0.f ? 0.f : L <= 60.f ? 1.f : L <= 90.f ? 2.f : L <= 120.f ? 3.f : 4.f; },
@@ -870,14 +936,16 @@ TSharedRef<SWidget> SLERoot::BuildLobby()
 	}
 
 	TSharedRef<SVerticalBox> Head = SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight()[LEText(FString(TEXT("LOBBY  /  GRAYHOLLOW")), EFace::MonoBold, 15.f, Lit, 0.f, 40)]
-		+ SVerticalBox::Slot().AutoHeight()[SNew(SLETitle).Text(TAttribute<FString>::CreateSPLambda(this, [this]() { const ALEGameState* State = GetGS(); return State && !State->GetMatchName().IsEmpty() ? State->GetMatchName().ToUpper() : FString(TEXT("GRAYHOLLOW")); })).Size(56.f)];
+		+ SVerticalBox::Slot().AutoHeight()[LEText(FString(TEXT("LOBBY  /  ")) + LEMaps::Of(GetWorld()).Title, EFace::MonoBold, 15.f, Lit, 0.f, 40)]
+		+ SVerticalBox::Slot().AutoHeight()[SNew(SLETitle).Text(TAttribute<FString>::CreateSPLambda(this, [this]() { const ALEGameState* State = GetGS(); return State && !State->GetMatchName().IsEmpty() ? State->GetMatchName().ToUpper() : FString(LEMaps::Of(GetWorld()).Title); })).Size(56.f)];
 
 	TSharedRef<SVerticalBox> Invite = SNew(SVerticalBox);
 	if (bHost)
 	{
-		const FString Mine = GetSessions() ? GetSessions()->GetLocalAddress() : FString();
-		Invite->AddSlot().AutoHeight().HAlign(HAlign_Right)[LEText(FString(TEXT("ADDRESS FOR YOUR FRIENDS")), EFace::Mono, 13.f, Dim, 0.f, 20)];
+		const FString Vpn = GetSessions() ? GetSessions()->GetVpnAddress() : FString();
+		const FString Code = GetSessions() ? GetSessions()->GetSteamCode() : FString();
+		const FString Mine = !Code.IsEmpty() ? Code : !Vpn.IsEmpty() ? Vpn : GetSessions() ? GetSessions()->GetLocalAddress() : FString();
+		Invite->AddSlot().AutoHeight().HAlign(HAlign_Right)[LEText(FString(!Code.IsEmpty() ? TEXT("STEAM CODE FOR YOUR FRIENDS") : Vpn.IsEmpty() ? TEXT("ADDRESS ON THIS NETWORK") : TEXT("ADDRESS FOR YOUR FRIENDS  (VPN)")), EFace::Mono, 13.f, Dim, 0.f, 20)];
 		Invite->AddSlot().AutoHeight().HAlign(HAlign_Right).Padding(0.f, 6.f, 0.f, 0.f)
 		[
 			SNew(SHorizontalBox)
@@ -886,6 +954,14 @@ TSharedRef<SWidget> SLERoot::BuildLobby()
 				.Text(TAttribute<FString>::CreateSPLambda(this, [this]() { return FPlatformTime::Seconds() - CopiedAt < 2.0 ? FString(TEXT("COPIED")) : FString(TEXT("COPY")); }))
 				.OnPress(FSimpleDelegate::CreateSPLambda(this, [this, Mine]() { FPlatformApplicationMisc::ClipboardCopy(*Mine); CopiedAt = FPlatformTime::Seconds(); }))]
 		];
+		if (!Code.IsEmpty())
+		{
+			Invite->AddSlot().AutoHeight().HAlign(HAlign_Right).Padding(0.f, 10.f, 0.f, 0.f)
+			[
+				SNew(SLEButton).Look(ELEButtonLook::Quiet).Width(260.f).Text(FString(TEXT("INVITE STEAM FRIEND")))
+				.OnPress(LE_DO(if (GetSessions()) { GetSessions()->OpenInvite(); }))
+			];
+		}
 	}
 
 	TSharedPtr<SLEButton> Ready, Start;
@@ -1135,6 +1211,7 @@ void SLERoot::ShowProblem(const FString& Code)
 	else if (Code == TEXT("NOANSWER")) { Text = FString(TEXT("Nobody answers at that address. Check it, and ask the host whether the lobby is open.")); }
 	else if (Code == TEXT("VERSION")) { Text = FString(TEXT("You and the host run different versions of the game.")); }
 	else if (Code == TEXT("ADDRESS")) { Text = FString(TEXT("That is not an address. It looks like 192.168.1.20:7777.")); }
+	else if (Code == TEXT("NOSTEAM")) { Text = FString(TEXT("That is a Steam code. Start Steam, then restart the game.")); }
 	else if (Code == TEXT("JOIN")) { Text = FString(TEXT("That match is gone. Refresh the list.")); }
 	LEPlayInterfaceSound(TEXT("Alert"));
 	Ask(FString(TEXT("NO SIGNAL")), Text, FString(TEXT("OK")), FSimpleDelegate(), FString(), Amber);
@@ -1177,7 +1254,24 @@ void SLERoot::Command(const TArray<FString>& Args)
 		else if (More == TEXT("scores")) { ShowScores(!Hud || !Hud->bScores); }
 		else if (More == TEXT("quit")) { AskQuit(); }
 	}
-	else if (What == TEXT("solo") && S) { S->StartSolo(); }
+#if !UE_BUILD_SHIPPING
+	else if (What == TEXT("con") && GetPC()) { GetPC()->ConsoleCommand(Rest); }
+	else if (What == TEXT("bench"))
+	{
+		Bench = FBench();
+		Bench.Name = More;
+		Bench.From = FPlatformTime::Seconds();
+		Bench.Until = Bench.From + (Args.Num() > 2 ? FCString::Atof(*Args[2]) : 5.f);
+	}
+	else if (What == TEXT("goto") && Args.Num() > 5 && GetPC() && GetPC()->GetPawn())
+	{
+		const FRotator Look(FCString::Atof(*Args[5]), FCString::Atof(*Args[4]), 0.f);
+		GetPC()->GetPawn()->SetActorLocation(FVector(FCString::Atof(*Args[1]), FCString::Atof(*Args[2]), FCString::Atof(*Args[3])), false, nullptr, ETeleportType::TeleportPhysics);
+		GetPC()->SetControlRotation(Look);
+	}
+#endif
+	else if (What == TEXT("map")) { ChooseMap(FCString::Atoi(*More)); }
+	else if (What == TEXT("solo") && S) { S->StartSolo(HostOptions.Map); }
 	else if (What == TEXT("host") && S) { if (!More.IsEmpty()) { HostOptions.Squads = FMath::Clamp(FCString::Atoi(*More), 1, 4); } S->Host(HostOptions); }
 	else if (What == TEXT("find") && S) { S->Find(); }
 	else if (What == TEXT("join") && S) { if (More.IsNumeric() && !More.Contains(TEXT("."))) { S->Join(FCString::Atoi(*More)); } else { S->JoinAddress(More); } }

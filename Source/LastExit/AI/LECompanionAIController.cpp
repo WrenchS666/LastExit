@@ -7,6 +7,7 @@
 #include "Navigation/PathFollowingComponent.h"
 #include "NavigationSystem.h"
 #include "Player/LECharacter.h"
+#include "EngineUtils.h"
 #include "TimerManager.h"
 
 ALECompanionAIController::ALECompanionAIController()
@@ -56,6 +57,7 @@ void ALECompanionAIController::SetOrder(ELECompanionOrder NewOrder)
 	LastGoal = FVector(FLT_MAX);
 	if (ALECharacter* Me = Cast<ALECharacter>(GetPawn()))
 	{
+		Me->UnCrouch(); // it kneels while reviving
 		Me->SetCompanionOrderState(NewOrder); // replicated: the leader's HUD shows it
 	}
 }
@@ -96,6 +98,15 @@ void ALECompanionAIController::GiveOrder(ELECompanionOrder NewOrder, const FVect
 			UE_LOG(LogLastExitGame, Display, TEXT("[Server] %s: no walkable ground at the ordered point %s"), *Me->GetName(), *Target.ToCompactString());
 			return;
 		}
+	}
+	else if (NewOrder == ELECompanionOrder::Revive)
+	{
+		ALECharacter* Who = FindDowned(Me, Lead);
+		if (!Who || (Order == ELECompanionOrder::Revive && Patient.Get() == Who))
+		{
+			return; // nobody needs it, or already on it
+		}
+		Patient = Who;
 	}
 	else if (NewOrder == ELECompanionOrder::Hold && Order == ELECompanionOrder::Hold)
 	{
@@ -208,11 +219,78 @@ void ALECompanionAIController::ThinkFollow(ALECharacter* Me, ALECharacter* Lead,
 	MoveTowards(Spot, 60.f, bHurry || bLeadFast || ToSpot > SprintDistance);
 }
 
+ALECharacter* ALECompanionAIController::FindDowned(const ALECharacter* Me, ALECharacter* Lead) const
+{
+	if (Lead->IsDowned())
+	{
+		return Lead;
+	}
+	ALECharacter* Best = nullptr;
+	double BestDist = MaxOrderDistance;
+	for (TActorIterator<ALECharacter> It(GetWorld()); It; ++It)
+	{
+		const double Dist = FVector::Dist(It->GetActorLocation(), Me->GetActorLocation());
+		if (*It != Me && It->IsDowned() && Me->IsFriendlyTo(*It) && Dist < BestDist)
+		{
+			Best = *It;
+			BestDist = Dist;
+		}
+	}
+	return Best;
+}
+
+void ALECompanionAIController::ThinkRevive(ALECharacter* Me, ALECharacter* Lead, double Now)
+{
+	ALECharacter* Who = Patient.Get();
+	if (!Who || !Who->IsDowned())
+	{
+		SetOrder(ELECompanionOrder::Follow); // done (or somebody else was faster)
+		return;
+	}
+	const FVector To = Who->GetActorLocation();
+	const bool bNear = FVector::Dist(Me->GetActorLocation(), To) < Who->ReviveRange - 50.f || ArrivedTime >= 0.0;
+	if (bNear && Who->StartReviveBy(Me))
+	{
+		if (ArrivedTime < 0.0)
+		{
+			ArrivedTime = Now;
+			StopMoving();
+			SetFocus(Who);
+			Me->Crouch();
+		}
+		return;
+	}
+	if (ArrivedTime >= 0.0)
+	{
+		// They crawled off or it was knocked over: go after them again.
+		ArrivedTime = -1.0;
+		OrderTime = Now;
+		Me->UnCrouch();
+	}
+	MoveTowards(To, 60.f, true);
+	if (Now - OrderTime > 40.0)
+	{
+		SetOrder(ELECompanionOrder::Returning); // no way to them
+	}
+}
+
 void ALECompanionAIController::Think()
 {
 	ALECharacter* Me = Cast<ALECharacter>(GetPawn());
 	ALECharacter* Lead = Leader.Get();
-	if (!Me || !Lead || Me->IsDowned())
+	if (!Me || !Lead)
+	{
+		return;
+	}
+	if (Me->IsDowned() != bWasDown)
+	{
+		// Down: stays where it fell. Back up: starts over with following.
+		bWasDown = Me->IsDowned();
+		StopMoving();
+		ClearFocus(EAIFocusPriority::Gameplay);
+		SetOrder(ELECompanionOrder::Follow);
+	}
+	if (bWasDown)
 	{
 		return;
 	}
@@ -274,6 +352,10 @@ void ALECompanionAIController::Think()
 			ClearFocus(EAIFocusPriority::Gameplay);
 			SetOrder(ELECompanionOrder::Returning);
 		}
+		break;
+
+	case ELECompanionOrder::Revive:
+		ThinkRevive(Me, Lead, Now);
 		break;
 
 	case ELECompanionOrder::Regroup:

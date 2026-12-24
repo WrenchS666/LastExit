@@ -4,6 +4,7 @@
 #include "AI/LEZombieCharacter.h"
 #include "AI/LEZombieSpawnZone.h"
 #include "AI/LEZombieSubsystem.h"
+#include "Core/LEGameState.h"
 #include "Core/LETeamSpawnPoint.h"
 #include "Core/LETypes.h"
 #include "Engine/Engine.h"
@@ -112,6 +113,18 @@ static FAutoConsoleCommand CmdZombiesStats(
 		}
 	}),
 	ECVF_Default);
+
+static FAutoConsoleCommand CmdZombiesSurge(
+	TEXT("le.Zombies.Surge"),
+	TEXT("Server: starts the next surge of the horde at once."),
+	FConsoleCommandDelegate::CreateLambda([]()
+	{
+		if (UWorld* World = FindServerWorld())
+		{
+			if (ALEHordeDirector* Director = FindDirector(World)) { Director->CallSurge(false); }
+		}
+	}),
+	ECVF_Cheat);
 
 ALEHordeDirector::ALEHordeDirector()
 {
@@ -566,6 +579,14 @@ void ALEHordeDirector::UpdateLODAndDespawn(const TArray<FPlayerView>& Players)
 		}
 		const ALEZombieAIController* AI = Cast<ALEZombieAIController>(Zombie->GetController());
 		const bool bCombat = AI && AI->IsInCombat();
+		// Left over from a surge: gone as soon as nobody looks.
+		if (Tracked[i].bHorde && SurgePhase != 2 && !bExtraction && !bScenario && Nearest > 1800.f && (!bCombat || Nearest > 3500.f) && !IsVisibleToAnyPlayer(Loc, Players))
+		{
+			Tracked.RemoveAtSwap(i);
+			Zombie->Destroy();
+			++StatDespawned;
+			continue;
+		}
 
 		// Back into the zone's head count (or gone, for roamers) once everyone has left and nobody sees it.
 		const float DespawnAt = Tracked[i].Zone.IsValid() ? DeactivationDistance : FMath::Max(DeactivationDistance, SpawnRadiusMax * 1.8f);
@@ -626,7 +647,9 @@ void ALEHordeDirector::Update()
 	{
 		return;
 	}
-	int32 Budget = GetBudget() - Tracked.Num();
+	UpdateSurge(Players);
+	// The horde comes on top of the residents.
+	int32 Budget = FMath::Min(GetBudget() - (Tracked.Num() - CountTracked(false, true)), HardMax - Tracked.Num());
 	if (Budget <= 0)
 	{
 		return;
@@ -636,6 +659,174 @@ void ALEHordeDirector::Update()
 		Budget -= SpawnFromZones(Players, Budget);
 	}
 	SpawnAmbient(Players, Budget);
+}
+
+void ALEHordeDirector::SetSurgePhase(uint8 Phase, float Seconds)
+{
+	SurgePhase = Phase;
+	SurgePhaseEnd = GetWorld()->GetTimeSeconds() + Seconds;
+	if (ALEGameState* GS = GetWorld()->GetGameState<ALEGameState>())
+	{
+		GS->SetSurge(Phase, static_cast<uint8>(FMath::Min(SurgeWave, 255)), Seconds);
+	}
+	UE_LOG(LogLastExitGame, Display, TEXT("[Server] Horde: %s, wave %d, %.0f s"), Phase == 0 ? TEXT("calm") : Phase == 1 ? TEXT("warning") : TEXT("surge"), SurgeWave, Seconds);
+}
+
+void ALEHordeDirector::CallSurge(bool bWarn)
+{
+	if (SurgePhase == 0)
+	{
+		SurgePhaseEnd = GetWorld()->GetTimeSeconds();
+		if (!bWarn)
+		{
+			++SurgeWave;
+			SetSurgePhase(1, 0.f);
+		}
+	}
+}
+
+void ALEHordeDirector::UpdateSurge(const TArray<FPlayerView>& Players)
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	const ALEGameState* GS = GetWorld()->GetGameState<ALEGameState>();
+	const ELEMatchPhase Match = GS ? GS->GetMatchPhase() : ELEMatchPhase::WaitingForPlayers;
+	if (!bSurges || (Match != ELEMatchPhase::InProgress && Match != ELEMatchPhase::ExtractionAvailable && Match != ELEMatchPhase::ExtractionInProgress))
+	{
+		return;
+	}
+	if (SurgePhaseEnd < 0.0)
+	{
+		KnownPower = GS->GetPowerRunning();
+		SetSurgePhase(0, FirstSurge);
+	}
+	// The noise of a generator is heard all over the place.
+	if (GS->GetPowerRunning() > KnownPower)
+	{
+		CallSurge(true);
+	}
+	KnownPower = GS->GetPowerRunning();
+	if (SurgePhase == 0 && Now >= SurgePhaseEnd)
+	{
+		++SurgeWave;
+		SetSurgePhase(1, SurgeWarning);
+	}
+	else if (SurgePhase == 1 && Now >= SurgePhaseEnd)
+	{
+		SurgeLeft = FMath::RoundToInt(FMath::Min<float>(SurgeMax, SurgeSize.X + SurgeSize.Y * Players.Num() + SurgeSize.Z * (SurgeWave - 1)) * SurgeScale);
+		SetSurgePhase(2, SurgeDuration);
+	}
+	else if (SurgePhase == 2 && Now >= SurgePhaseEnd)
+	{
+		EndSurge(Players);
+		SetSurgePhase(0, FMath::Max(CalmTimeStepMin.Z, CalmTimeStepMin.X - CalmTimeStepMin.Y * SurgeWave));
+	}
+	if (SurgePhase != 2)
+	{
+		return;
+	}
+	SpawnSurgePack(Players);
+	// The horde knows where the living are: whoever of it has nothing to do is sent after the nearest one.
+	if (Now >= NextDrive)
+	{
+		NextDrive = Now + 1.5;
+		for (const FTracked& T : Tracked)
+		{
+			ALEZombieCharacter* Zombie = T.bHorde ? T.Zombie.Get() : nullptr;
+			ALEZombieAIController* AI = Zombie ? Cast<ALEZombieAIController>(Zombie->GetController()) : nullptr;
+			if (!AI || AI->GetTarget())
+			{
+				continue;
+			}
+			const FPlayerView* Best = nullptr;
+			double Shortest = TNumericLimits<double>::Max();
+			for (const FPlayerView& P : Players)
+			{
+				const double D = FVector::DistSquared(P.Location, Zombie->GetActorLocation());
+				if (D < Shortest) { Shortest = D; Best = &P; }
+			}
+			if (Best)
+			{
+				AI->NotifyAlerted(const_cast<AActor*>(Best->Pawn), Best->Location);
+			}
+		}
+	}
+}
+
+void ALEHordeDirector::SpawnSurgePack(const TArray<FPlayerView>& Players)
+{
+	if (SurgeLeft <= 0 || Tracked.Num() >= HardMax)
+	{
+		return;
+	}
+	const FPlayerView& Prey = Players[Rng.RandRange(0, Players.Num() - 1)]; // every squad gets its share
+	const float SavedMin = MinSpawnDistance, SavedSafe = TeamSpawnSafeRadius;
+	MinSpawnDistance = 1900.f;
+	TeamSpawnSafeRadius = 0.f;
+	FVector Lead;
+	bool bFound = false;
+	for (int32 Try = 0; Try < 4 && !bFound; ++Try)
+	{
+		// The dead come along the streets, also when the living are up on a roof.
+		const FVector Around(Prey.Location.X, Prey.Location.Y, Try < 2 ? Prey.Location.Z : 100.0);
+		bFound = FindAmbientSpawnPoint(Around, 2000.f, 4200.f, false, Players, Lead);
+	}
+	MinSpawnDistance = SavedMin;
+	TeamSpawnSafeRadius = SavedSafe;
+	if (!bFound)
+	{
+		return;
+	}
+	const float Runners = FMath::Min(0.5f, RunnerChance + 0.05f * SurgeWave);
+	const int32 Pack = FMath::Min3(Rng.RandRange(2, 3), SurgeLeft, HardMax - Tracked.Num());
+	for (int32 i = 0; i < Pack; ++i)
+	{
+		FVector Spot = Lead;
+		if (i > 0 && !FindPointNear(Lead, 380.f, Spot))
+		{
+			continue;
+		}
+		ALEZombieCharacter* Zombie = SpawnZombie(Spot, Rng.FRand() < Runners);
+		if (!Zombie)
+		{
+			continue;
+		}
+		Zombie->SetSpawnInfo(nullptr, ELEZombieBehavior::Investigator, Prey.Location, 2500.f, nullptr);
+		Zombie->SetHordeMember(true);
+		if (ALEZombieAIController* AI = Cast<ALEZombieAIController>(Zombie->GetController()))
+		{
+			AI->ApplyBehavior(0);
+			AI->NotifyAlerted(const_cast<AActor*>(Prey.Pawn), Prey.Location);
+		}
+		FTracked T;
+		T.Zombie = Zombie;
+		T.bHorde = true;
+		Tracked.Add(T);
+		++StatSpawnedHorde;
+		--SurgeLeft;
+	}
+}
+
+void ALEHordeDirector::EndSurge(const TArray<FPlayerView>& Players)
+{
+	SurgeLeft = 0;
+	for (const FTracked& T : Tracked)
+	{
+		ALEZombieCharacter* Zombie = T.bHorde ? T.Zombie.Get() : nullptr;
+		if (!Zombie || bExtraction)
+		{
+			continue;
+		}
+		Zombie->SetHordeMember(false);
+		float Nearest = TNumericLimits<float>::Max();
+		for (const FPlayerView& P : Players)
+		{
+			Nearest = FMath::Min(Nearest, static_cast<float>(FVector::Dist(P.Location, Zombie->GetActorLocation())));
+		}
+		if (ALEZombieAIController* AI = Nearest > 800.f && !Zombie->IsKnockedDown() ? Cast<ALEZombieAIController>(Zombie->GetController()) : nullptr)
+		{
+			AI->NotifyStunned(2.f); // it forgets what it was after
+		}
+	}
 }
 
 void ALEHordeDirector::HandleZombieDied(ALEZombieCharacter* Zombie)

@@ -241,6 +241,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour|Animation")
 	TSoftObjectPtr<UObject> TraversalChooser;
 
+	/** The table and its two parameter types, held while this component lives. */
+	UPROPERTY(Transient)
+	TObjectPtr<UObject> LoadedChooser;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UScriptStruct> ChooserInType;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UScriptStruct> ChooserOutType;
+
 	/** Seconds of montage played after the last warp window before normal movement resumes (vaults/hurdles). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Parkour|Animation")
 	float PostTraversalTime = 0.1f;

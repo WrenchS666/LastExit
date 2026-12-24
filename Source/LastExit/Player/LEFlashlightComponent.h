@@ -18,7 +18,7 @@ public:
 	ULEFlashlightComponent();
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Torch")
-	float Intensity = 230.f; // candelas
+	float Intensity = 85.f; // candelas
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Torch")
 	FVector2D ConeAngles = FVector2D(7.f, 46.f);

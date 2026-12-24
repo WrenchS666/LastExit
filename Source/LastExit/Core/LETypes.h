@@ -59,7 +59,7 @@ enum class ELETraversalType : uint8
 };
 
 /** Animation speed bucket used to pick traversal montages (stand / walk / run variants). */
-/** Orders for the AI teammate (keys 1-4). Every order ends by itself and the teammate goes back to following. */
+/** Orders for the AI teammate (keys 1-5). Every order ends by itself and the teammate goes back to following. */
 UENUM(BlueprintType)
 enum class ELECompanionOrder : uint8
 {
@@ -68,7 +68,8 @@ enum class ELECompanionOrder : uint8
 	Hold,        // 2: holds its position for a while (or until any other order), then follows again
 	Regroup,     // 3: drops everything and sprints back to the leader
 	Distract,    // 4: runs to the point the leader looks at and makes noise there to pull zombies, then comes back
-	Returning    // on the way back to the leader after an order (shown on the HUD)
+	Returning,   // on the way back to the leader after an order (shown on the HUD)
+	Revive       // 5: runs to the leader (or another teammate) who is down and gets them back on their feet
 };
 
 UENUM(BlueprintType)

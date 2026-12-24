@@ -72,6 +72,9 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "LastExit|Vitals")
 	void ApplyDamage(float Amount);
 
+	/** Server only: back up from 0 HP with NewHealth; no damage for ProtectTime seconds (time to get away). */
+	void Revive(float NewHealth, float ProtectTime);
+
 	/** Server only: damage from a landing at ImpactSpeed (cm/s, vertical), if dangerous. Returns the damage dealt. */
 	float ApplyFallDamage(float ImpactSpeed);
 
@@ -100,6 +103,7 @@ protected:
 	void OnRep_Stamina(float OldValue);
 
 private:
+	double ProtectedUntil = -1.0;
 	void SetHealth(float NewValue);
 	void SetStamina(float NewValue);
 };

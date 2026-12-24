@@ -54,7 +54,11 @@ void ULEParkourComponent::BeginPlay()
 	}
 	if (!TraversalChooser.IsNull())
 	{
-		TraversalChooser.LoadSynchronous(); // once, up front: never hitch on the first vault
+		// Once, up front, and held from here on: never a hitch on a vault, and nothing the garbage collector can take
+		// away between two matches (a plain static pointer to these types crashed the second one).
+		LoadedChooser = TraversalChooser.LoadSynchronous();
+		ChooserInType = LoadObject<UScriptStruct>(nullptr, LEGASP::TraversalChooserInStruct);
+		ChooserOutType = LoadObject<UScriptStruct>(nullptr, LEGASP::TraversalChooserOutStruct);
 	}
 }
 
@@ -515,13 +519,9 @@ bool ULEParkourComponent::ChooseTraversalMontage(const FLETraversalData& Data, F
 
 bool ULEParkourComponent::EvaluateTraversalChooser(const FLEChooserQuery& Query, FLETraversalChoice& OutChoice) const
 {
-	UChooserTable* Table = Cast<UChooserTable>(TraversalChooser.Get());
-	if (!Table)
-	{
-		Table = Cast<UChooserTable>(TraversalChooser.LoadSynchronous());
-	}
-	static const UScriptStruct* InType = LoadObject<UScriptStruct>(nullptr, LEGASP::TraversalChooserInStruct);
-	static const UScriptStruct* OutType = LoadObject<UScriptStruct>(nullptr, LEGASP::TraversalChooserOutStruct);
+	UChooserTable* Table = Cast<UChooserTable>(LoadedChooser);
+	const UScriptStruct* InType = ChooserInType;
+	const UScriptStruct* OutType = ChooserOutType;
 	if (!Table || !InType || !OutType || !OwnerCharacter)
 	{
 		UE_LOG(LogLastExitGame, Warning, TEXT("GASP traversal chooser or its structs are missing (migrate the Game Animation Sample content)."));

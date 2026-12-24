@@ -37,16 +37,16 @@ public:
 
 	/** Barrel distortion strength passed to the lens post-process material ("Distortion" parameter). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Lens", meta = (ClampMin = "0", ClampMax = "1"))
-	float LensDistortion = 0.25f;
+	float LensDistortion = 0.34f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Lens")
-	float Vignette = 0.6f;
+	float Vignette = 0.62f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Lens")
 	float ChromaticAberration = 0.8f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Lens")
-	float FilmGrain = 0.25f;
+	float FilmGrain = 0.34f;
 
 	/** Post-process material with a scalar parameter named "Distortion". Created by Tools/make_lens_material.py. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Bodycam|Lens")

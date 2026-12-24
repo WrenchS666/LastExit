@@ -19,6 +19,9 @@ class ALEZombieSpawnZone;
  *  2. Ambient roamers (the previous director): up to AmbientMax wanderers around random players, so open ground
  *     between zones is not empty.
  *  3. Extraction horde: while an extraction runs, up to ExtractionHordeMax extra zombies converge on the zone.
+ *  4. The horde (surges): calm -> warning -> surge -> calm. In a surge packs come out of the fog from all sides, straight
+ *     at the players, bigger and faster every time; starting a generator calls the next one early. What is left of it
+ *     loses interest when it ends and disappears once nobody looks. Players see phase and wave through ALEGameState.
  *
  * Every update it also sets each zombie's LOD from the distance to the nearest player (combat always counts as
  * near): think rate, sight on/off, movement tick rate and network update frequency follow it.
@@ -108,7 +111,41 @@ public:
 	float SpawnRadiusMax = 6000.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Ambient")
-	int32 ExtractionHordeMax = 8;
+	int32 ExtractionHordeMax = 14;
+
+	// ---------- Surges ----------
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Surge")
+	bool bSurges = true;
+
+	/** Seconds of play before the first one, and the calm after a surge: CalmTime minus CalmStep per wave, not under CalmMin. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Surge")
+	float FirstSurge = 60.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Surge")
+	FVector CalmTimeStepMin = FVector(75.f, 7.f, 40.f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Surge")
+	float SurgeWarning = 8.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Surge")
+	float SurgeDuration = 45.f;
+
+	/** Zombies of a surge: base, per living player (AI teammates count), per wave; at most SurgeMax. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Surge")
+	FVector SurgeSize = FVector(6.f, 3.f, 2.f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Surge")
+	int32 SurgeMax = 30;
+
+	/** Zombies of all kinds at once, whatever happens (server and network budget). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|Surge")
+	int32 HardMax = 44;
+
+	/** Host's choice few / normal / many. */
+	float SurgeScale = 1.f;
+
+	/** Server: the next surge starts now (0 warning) or after its warning. */
+	void CallSurge(bool bWarn);
 
 	// ---------- LOD ----------
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Horde|LOD")
@@ -189,6 +226,10 @@ protected:
 	void GetPlayers(TArray<FPlayerView>& Out) const;
 	int32 GetBudget() const;
 	int32 CountTracked(bool bZoneZombies, bool bHorde) const;
+	void UpdateSurge(const TArray<FPlayerView>& Players);
+	void SetSurgePhase(uint8 Phase, float Seconds);
+	void SpawnSurgePack(const TArray<FPlayerView>& Players);
+	void EndSurge(const TArray<FPlayerView>& Players);
 
 	UFUNCTION()
 	void HandleZombieDied(ALEZombieCharacter* Zombie);
@@ -209,6 +250,12 @@ protected:
 	double NavReadyTime = -1.0;
 	bool bWarnedNoNavMesh = false;
 	FTimerHandle UpdateTimer;
+	uint8 SurgePhase = 0; // 0 calm, 1 warning, 2 surge
+	int32 SurgeWave = 0;
+	int32 SurgeLeft = 0; // still to come out of the fog
+	double SurgePhaseEnd = -1.0;
+	double NextDrive = 0.0;
+	int32 KnownPower = 0;
 
 	// Counters
 	int32 LivingPlayers = 1;

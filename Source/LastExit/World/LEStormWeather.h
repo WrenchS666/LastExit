@@ -8,6 +8,7 @@
 
 class UAudioComponent;
 class UDirectionalLightComponent;
+class UExponentialHeightFogComponent;
 class USoundBase;
 class UStaticMeshComponent;
 
@@ -55,10 +56,16 @@ protected:
 
 private:
 	void UpdateLightning();
+	void UpdateFog();
 	void UpdateSound(float DeltaSeconds);
 
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> OutsideLoop;
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> InsideLoop;
 	float Cover = 0.f;
+
+	/** The level's own fog and its values without le.Fog. */
+	UPROPERTY(Transient) TObjectPtr<UExponentialHeightFogComponent> Fog;
+	float ClearDensity = 0.f, ClearFalloff = 0.f, ClearDistance = 0.f;
+	float FogMetres = 0.f;
 	int32 LastThunder = -1;
 };

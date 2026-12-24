@@ -432,9 +432,16 @@ SURFACES = {
     "Paint": ("MachinePaint", 2.0, (0.62, 0.61, 0.55), 0.8, 0, 0, ""), "FloorTile": ("FloorTile", 2.0, (0.75, 0.75, 0.75), 0.7, 0.6, 0, ""), "FloorWood": ("FloorWood", 2.2, (0.8, 0.8, 0.8), 0.6, 0.2, 0, ""),
     "InteriorWall": ("InteriorWall", 3.0, (0.85, 0.85, 0.85), 0.7, 0, 0, ""), "Pavement": ("Pavement", 2.6, (0.8, 0.8, 0.8), 0.6, 0.6, 0, ""), "Cobble": ("Cobble", 2.0, (0.85, 0.85, 0.85), 0.55, 0.8, 0, ""),
     "Asphalt": ("Asphalt", 4.0, (0.9, 0.9, 0.9), 0.55, 1.0, 0, ""),
+    "Gravel": ("Gravel", 1.9, (0.9, 0.9, 0.9), 0.6, 0.6, 0, ""),
     "Machine": ("MachinePaint", 1.1, (0.17, 0.23, 0.15), 0.8, 0, 0.0, ""), "Copper": ("Rust", 1.2, (0.42, 0.62, 0.50), 0.7, 0, 0.6, ""), "LogBark": ("Bark", 1.4, (0.9, 0.85, 0.8), 0.6, 0, 0, ""),
 }
 NO_MOSS = ("FloorTile", "FloorWood", "InteriorWall", "Paint", "Machine", "Copper")
+# the flats and the white houses (interior_slots.py)
+FLATS = {}
+if DST.endswith("/ForestCity"):
+    exec(open(os.path.join(PROJECT, "Tools", "forestcity", "interior_slots.py"), encoding="utf-8").read(), FLATS)
+    SURFACES.update({k: (t, m, c, 0.62, 0, me, "") for k, (t, m, c, me) in FLATS["SCANS"].items()})
+    NO_MOSS += tuple(k for k in FLATS["SCANS"] if k not in ("Shingle", "SkirtWood"))
 WALLS = [(0.92, 0.88, 0.80), (0.78, 0.72, 0.62), (0.80, 0.82, 0.80), (0.66, 0.72, 0.72), (0.88, 0.80, 0.68), (0.72, 0.76, 0.66), (0.82, 0.70, 0.62), (0.70, 0.71, 0.75)]
 
 
@@ -442,7 +449,7 @@ GROUND = COMMON + """
 #define SMP View.MaterialTextureBilinearWrapedSampler
 #define LAYER(I, T) { float2 u = WP.xy / T; b[I] = BC##I.Sample(SMP, u).rgb; n[I] = N##I.Sample(SMP, u).xy * 2 - 1; a[I] = A##I.Sample(SMP, u).rgb; }
 float3 b[5]; float2 n[5]; float3 a[5];
-LAYER(0, 310.0) LAYER(1, 270.0) LAYER(2, 420.0) LAYER(3, 240.0) LAYER(4, 230.0)
+LAYER(0, 310.0) LAYER(1, 270.0) LAYER(2, 420.0) LAYER(3, 190.0) LAYER(4, 230.0)
 float m1 = OQ::N(WP.xy / 640.0) * 0.6 + OQ::N(WP.xy / 170.0) * 0.4, m2 = OQ::N(WP.xy / 45.0), m3 = OQ::N(WP.xy / 12.0);
 float fine = (m2 - 0.5) * 0.7 + (m3 - 0.5) * 0.45;
 float3 c = b[0]; float2 nn = n[0]; float3 ar = a[0]; float w;
@@ -468,15 +475,7 @@ AO = ar.r;
 return float4(c, max(rough, 0.03));
 """
 
-WIND = COMMON + """
-// Whole tree bends with the gusts (red: how far up), branches nod on their own (green: phase).
-float gust = OQ::N(WP.xy / 2400.0 + T * float2(0.21, 0.13)) * 0.75 + 0.25 * sin(T * 1.7 + WP.x / 700.0);
-float3 dir = normalize(float3(0.86, 0.5, 0));
-float k = VC.r;
-float nod = sin(T * (2.1 + 1.6 * VC.g) + VC.g * 40.0 + WP.x / 90.0) * 0.6 + sin(T * (5.3 + VC.g * 3.0) + WP.y / 40.0) * 0.25;
-return dir * k * gust * 95.0 * Power + float3(0.25, -0.2, 1.0) * nod * saturate(k * 3.0) * (0.35 + gust) * 7.0 * Power;
-"""
-
+# Trees stand still: a swaying forest looked broken and had every shadow drawn anew in every frame.
 TUFT = COMMON + """
 float gust = OQ::N(WP.xy / 1300.0 + T * float2(0.3, 0.17));
 float h = saturate((WP.z - OP.z) / 60.0);
@@ -509,14 +508,14 @@ def scanned(name, masked=False, leaf=False):
         m.out(m.custom("return saturate(max(BC.r, max(BC.g, BC.b)) * 22.0);", F1, {"BC": t["BC"]}), P.MP_OPACITY_MASK)
     if leaf:
         m.out(m.custom("return BC * float3(0.55, 0.7, 0.3);", F3, {"BC": t["BC"]}), P.MP_SUBSURFACE_COLOR)
-        m.out(m.custom(TUFT, F3, {"WP": m.wp0(), "OP": m.node("ObjectPositionWS"), "T": m.node("Time"), "Power": m.scalar("Wind", 1.0)}), P.MP_WORLD_POSITION_OFFSET)
+        m.out(m.custom(TUFT, F3, {"WP": m.wp0(), "OP": m.node("ObjectPositionWS"), "T": m.node("Time"), "Power": m.scalar("Wind", 0.4)}), P.MP_WORLD_POSITION_OFFSET)
     return m.done()
 
 
 def nature_materials():
     m = Mat("M_FC_GroundMix")
     ins = {"WP": m.wp(), "VC": m.node("VertexColor"), "VN": m.node("VertexNormalWS"), "HM": m.tex("HM", "T_FC_Height", "h"), "T": m.node("Time")}
-    for i, s in enumerate(("Leaves", "Forest", "Asphalt", "Mud", "MossRock")):
+    for i, s in enumerate(("Leaves", "Forest", "Asphalt", "Gravel", "MossRock")):
         ins.update({"BC%d" % i: m.tex("BC%d" % i, "T_FC_%s_BC" % s, "c"), "N%d" % i: m.tex("N%d" % i, "T_FC_%s_N" % s, "n"), "A%d" % i: m.tex("A%d" % i, "T_FC_%s_ARM" % s, "m")})
     put(m.m, tangent_space_normal=False)
     c = m.custom(GROUND, F4, ins, (("Nrm", F3), ("AO", F1)))
@@ -531,6 +530,10 @@ def nature_materials():
         path = DST + "/Materials/" + name
         mi = EAL.load_asset(path) if EAL.does_asset_exist(path) else TOOLS.create_asset(name, DST + "/Materials", unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
         MEL.set_material_instance_parent(mi, load("Materials/M_FC_Scan" + ("Leaf" if slot in LEAFY else "") + ("Cut" if slot in CUT else "")))
+        if s == "root_cluster_01":                  # a one-sided shell: from behind only loose splinters were left
+            o = mi.get_editor_property("base_property_overrides"); o.set_editor_property("override_two_sided", True); o.set_editor_property("two_sided", True)
+            mi.set_editor_property("base_property_overrides", o)
+            MEL.set_material_instance_vector_parameter_value(mi, "Tint", unreal.LinearColor(0.46, 0.38, 0.32, 1))   # wet earth, not sandstone
         for p in ("BC", "N", "ARM"):
             if p in MODELS["textures"][s]:
                 MEL.set_material_instance_texture_parameter_value(mi, p, load("Textures/T_FC_%s_%s" % (slot, p)))
@@ -549,18 +552,49 @@ def nature_materials():
             put(nt, texture=load("Textures/T_FC_FirCards_N"))
             put(nt, sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
             m.out(m.custom("return normalize(float3(N.xy * 0.6, N.z));", F3, {"N": nt}), P.MP_NORMAL)
-        m.out(m.custom(WIND, F3, {"WP": m.wp0(), "VC": vc, "T": m.node("Time"), "Power": m.scalar("Wind", 1.0)}), P.MP_WORLD_POSITION_OFFSET)
         m.done()
-    m = Mat("M_FC_Bark", used_with_instanced_static_meshes=True)
-    t = {k: m.node("TextureSampleParameter2D", parameter_name=k) for k in ("BC", "N", "ARM")}
-    for k, kind in (("BC", "COLOR"), ("N", "NORMAL"), ("ARM", "MASKS")):
-        put(t[k], texture=load("Textures/T_FC_Bark_" + k))
-        put(t[k], sampler_type=getattr(unreal.MaterialSamplerType, "SAMPLERTYPE_" + kind))
-    m.out(m.custom("float h = WP.z - OP.z; float2 q = float2(WP.x + WP.y, h); float n = sin(q.x / 9.0 + sin(q.y / 31.0) * 2.0) * sin(q.y / 23.0 + sin(q.x / 13.0) * 1.7) * 0.5 + 0.5; float l = dot(BC.rgb, float3(0.3, 0.6, 0.1)); float g = saturate(saturate(1 - h / 220.0) * 0.9 + 0.10) * smoothstep(0.35, 0.8, n + l * 1.5); return lerp(BC.rgb, float3(0.42, 0.50, 0.20) * (l * 1.1 + 0.01), g) * 0.85;", F3, {"BC": t["BC"], "WP": m.wp(), "OP": m.node("ObjectPositionWS")}), P.MP_BASE_COLOR)
-    m.out(t["N"], P.MP_NORMAL)
-    m.out(m.mul(m.mask(t["ARM"], "g"), m.const(0.72)), P.MP_ROUGHNESS)
-    m.out(m.mask(t["ARM"], "r"), P.MP_AMBIENT_OCCLUSION)
-    m.out(m.custom(WIND, F3, {"WP": m.wp0(), "VC": m.node("VertexColor"), "T": m.node("Time"), "Power": m.scalar("Wind", 1.0)}), P.MP_WORLD_POSITION_OFFSET)
+    for bark, grey in (("M_FC_Bark", 0.0), ("M_FC_BarkBare", 1.0)):
+        m = Mat(bark, used_with_instanced_static_meshes=True)
+        t = {k: m.node("TextureSampleParameter2D", parameter_name=k) for k in ("BC", "N", "ARM")}
+        for k, kind in (("BC", "COLOR"), ("N", "NORMAL"), ("ARM", "MASKS")):
+            put(t[k], texture=load("Textures/T_FC_Bark_" + k))
+            put(t[k], sampler_type=getattr(unreal.MaterialSamplerType, "SAMPLERTYPE_" + kind))
+        m.out(m.custom("float h = (1.0 - UV.y) * 110.0; float q = UV.x * 6.2832; float n = sin(q * 2.0 + sin(h / 31.0) * 2.0) * sin(h / 23.0 + sin(q) * 1.7) * 0.5 + 0.5; float l = dot(BC.rgb, float3(0.3, 0.6, 0.1)); float g = saturate(saturate(1 - h / 220.0) * 0.9 + 0.10) * smoothstep(0.35, 0.8, n + l * 1.5); float3 b = lerp(BC.rgb, float3(0.62, 0.60, 0.57) * (l * 1.15 + 0.02), Grey); return lerp(b, float3(0.42, 0.50, 0.20) * (l * 1.1 + 0.01), g * lerp(1.0, 0.45, Grey)) * 0.85;", F3, {"BC": t["BC"], "UV": m.node("TextureCoordinate"), "Grey": m.const(grey)}), P.MP_BASE_COLOR)
+        m.out(t["N"], P.MP_NORMAL)
+        m.out(m.mul(m.mask(t["ARM"], "g"), m.const(0.72)), P.MP_ROUGHNESS)
+        m.out(m.mask(t["ARM"], "r"), P.MP_AMBIENT_OCCLUSION)
+        m.done()
+
+
+def flat_materials():
+    """Drawn pictures (papers, cloth, old paint), plain enamel and metal, spray paint, lit windows."""
+    for slot, (pic, tile, rough) in sorted(FLATS["PICTURES"].items()):
+        out = slot in ("Clapboard", "TrimWhite", "TarpGreen")
+        m = Mat("M_FC_" + slot)
+        t = m.node("TextureSampleParameter2D", parameter_name="BC", texture=load("Textures/T_FI_" + pic))
+        MEL.connect_material_expressions(m.node("TextureCoordinate", u_tiling=1.0 / (tile or 1), v_tiling=1.0 / (tile or 1)), "", t, "UVs")
+        m.out(m.custom(COMMON + ("float d = OQ::N(float2((WP.x + WP.y) / 16.0, WP.z / 260.0)) * 0.6 + OQ::N(WP.xy / 140.0 + WP.z / 170.0) * 0.4; float low = smoothstep(170.0, 0.0, WP.z + 60.0 * (d - 0.5)); "
+                       "return BC * lerp(0.74, 1.04, smoothstep(0.2, 0.7, d)) * lerp(float3(1, 1, 1), float3(0.50, 0.52, 0.42), low * 0.75);" if out else "return BC * (0.88 + 0.2 * OQ::N(WP.xy / 90.0 + WP.z / 70.0));"),
+                       F3, {"BC": t, "WP": m.wp()}), P.MP_BASE_COLOR)
+        m.out(m.const(rough * (0.8 if out else 1.0)), P.MP_ROUGHNESS)
+        m.out(m.const(0.35), P.MP_SPECULAR)
+        m.done()
+    for slot, (c, rough, metal) in sorted(FLATS["PLAIN"].items()):
+        m = Mat("M_FC_" + slot)
+        m.out(m.custom(COMMON + "float d = OQ::N(WP.xy / 31.0 + WP.z / 23.0) * 0.6 + OQ::N(WP.xy / 7.0 + WP.z / 9.0) * 0.4; return C * lerp(0.72, 1.06, d);", F3, {"C": m.vector("Colour", tuple(c) + (1,)), "WP": m.wp()}), P.MP_BASE_COLOR)
+        m.out(m.custom(COMMON + "return saturate(R + 0.28 * (OQ::N(WP.xy / 12.0 + WP.z / 17.0) - 0.35));", F1, {"R": m.const(max(rough, 0.05)), "WP": m.wp()}), P.MP_ROUGHNESS)
+        m.out(m.const(metal), P.MP_METALLIC)
+        m.done()
+    m = Mat("M_FC_Graffiti", blend_mode=unreal.BlendMode.BLEND_MASKED, opacity_mask_clip_value=0.4)
+    t = m.node("TextureSampleParameter2D", parameter_name="BC", texture=load("Textures/T_FI_Graffiti"))
+    m.out(t, P.MP_BASE_COLOR)
+    m.out(t, P.MP_OPACITY_MASK, "A")
+    m.out(m.const(0.5), P.MP_ROUGHNESS)
+    m.done()
+    m = Mat("M_FC_WindowGlow")                # a lamp somewhere behind a drawn blind
+    m.out(m.const(0.0), P.MP_BASE_COLOR)
+    m.out(m.custom(COMMON + "float f = 0.82 + 0.18 * sin(UV.x * 74.0 + 2.0 * OQ::N(UV * float2(9, 2))); float s = 1 - smoothstep(0.1, 1.0, length((UV - float2(0.55, 0.62)) * float2(1.0, 0.8)) * 1.3); return float3(1.0, 0.56, 0.22) * f * (0.25 + s) * Power;",
+                   F3, {"UV": m.uv(), "Power": m.scalar("Power", 2.2)}), P.MP_EMISSIVE_COLOR)
     m.done()
 
 
@@ -599,11 +633,21 @@ def do_materials():
         m.done()
     simple("M_FC_Dark", (0.012, 0.012, 0.012), 0.7)
     simple("M_FC_Dial", (0.62, 0.59, 0.48), 0.35, ((1.0, 0.86, 0.62), 0.03))
-    simple("M_FC_Fabric", (0.16, 0.045, 0.035), 0.55, two_sided=True)
+    m = Mat("M_FC_Fabric", two_sided=True)          # old upholstery: a colour per house, water stains, dust on top
+    m.out(m.custom(COMMON + "float v = frac(dot(OP.xy, float2(0.00137, 0.00191))) * 3.0; float3 c = v < 1 ? float3(0.055, 0.060, 0.040) : v < 2 ? float3(0.080, 0.050, 0.034) : float3(0.043, 0.053, 0.062); "
+                   "float2 p = float2(WP.x + WP.z * 0.7, WP.y - WP.z * 0.6); float a = OQ::N(p / 21.0) * 0.6 + OQ::N(p / 6.5) * 0.4; float stain = smoothstep(0.52, 0.60, OQ::N(p / 38.0 + 9.0)); "
+                   "float fine = OQ::N(p * 1.3); c *= lerp(0.55, 1.35, a) * lerp(0.82, 1.1, fine) * lerp(1.0, 0.5, stain); return lerp(c, float3(0.10, 0.095, 0.08), saturate(VN.z) * 0.35 * a);",
+                   F3, {"WP": m.wp(), "OP": m.node("ObjectPositionWS"), "VN": m.node("VertexNormalWS")}), P.MP_BASE_COLOR)
+    m.out(m.const(0.93), P.MP_ROUGHNESS)
+    m.out(m.const(0.2), P.MP_SPECULAR)
+    m.done()
     simple("M_FC_Lamp", (0.2, 0.2, 0.2), 0.3, ((1.0, 0.60, 0.27), 40.0))
 
     yield
     nature_materials()
+    if FLATS:
+        yield
+        flat_materials()
 
     fx = dict(blend_mode=unreal.BlendMode.BLEND_TRANSLUCENT, two_sided=True)
     yield
@@ -796,7 +840,7 @@ def place_lights(D):
         c = comp(a, unreal.SpotLightComponent)
         c.set_mobility(unreal.ComponentMobility.MOVABLE)
         post = l["kind"] == "post"
-        put(c, intensity_units=unreal.LightUnits.CANDELAS, intensity=95.0 if post else 60.0, attenuation_radius=1500.0 if post else 1100.0,
+        put(c, intensity_units=unreal.LightUnits.CANDELAS, intensity=260.0 if post else 160.0, attenuation_radius=1500.0 if post else 1100.0,
             outer_cone_angle=76.0, inner_cone_angle=30.0, source_radius=8.0, cast_shadows=post, volumetric_scattering_intensity=1.6,
             light_color=unreal.Color(r=255, g=176, b=92, a=255) if l["warm"] else unreal.Color(r=196, g=222, b=255, a=255),
             max_draw_distance=9000.0, max_distance_fade_range=1500.0)
@@ -809,27 +853,33 @@ def place_lights(D):
         f = finish(actors.spawn_actor_from_object(load("Meshes/SM_FC_Flame"), V(x, y, z - 22), R(rnd.uniform(0, 90))), "Flame_%d" % i, "ForestCity/Lights")
         put(f.static_mesh_component, cast_shadow=False, ld_max_draw_distance=9000.0, affect_distance_field_lighting=False)
         f.static_mesh_component.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+    for i, (x, y, z) in enumerate(D.get("room_lights", [])):
+        a = spawn(unreal.PointLight, "Room_%d" % i, "ForestCity/Lights", V(x, y, z))
+        c = comp(a, unreal.PointLightComponent)
+        c.set_mobility(unreal.ComponentMobility.MOVABLE)
+        put(c, intensity_units=unreal.LightUnits.CANDELAS, intensity=34.0, attenuation_radius=620.0, source_radius=12.0, cast_shadows=False, volumetric_scattering_intensity=0.4,
+            light_color=unreal.Color(r=255, g=178, b=98, a=255), max_draw_distance=5200.0, max_distance_fade_range=900.0)
     F = "ForestCity/Atmosphere"
-    moon = spawn(unreal.DirectionalLight, "Moon", F, V(0, 0, 6000), R(yaw=38, pitch=-47))
+    moon = spawn(unreal.DirectionalLight, "Moon", F, V(0, 0, 6000), R(yaw=38, pitch=-64))
     c = comp(moon, unreal.DirectionalLightComponent)
     c.set_mobility(unreal.ComponentMobility.MOVABLE)
-    put(c, intensity=1.7, light_color=unreal.Color(r=180, g=202, b=235, a=255), atmosphere_sun_light=False, volumetric_scattering_intensity=0.5)
+    put(c, intensity=1.5, light_source_angle=22.0, light_color=unreal.Color(r=228, g=231, b=235, a=255), forward_shading_priority=1, atmosphere_sun_light=False, volumetric_scattering_intensity=0.6)
     sky = spawn(unreal.SkyLight, "NightSky", F, V(0, 0, 6000))
     c = comp(sky, unreal.SkyLightComponent)
     c.set_mobility(unreal.ComponentMobility.MOVABLE)
     put(c, source_type=unreal.SkyLightSourceType.SLS_SPECIFIED_CUBEMAP, cubemap=EAL.load_asset("/Engine/EngineResources/GrayLightTextureCube") or EAL.load_asset("/Engine/MapTemplates/Sky/DaylightAmbientCubemap"),
-        intensity=2.4, light_color=unreal.Color(r=170, g=190, b=210, a=255), real_time_capture=False)
+        intensity=6.0, light_color=unreal.Color(r=224, g=228, b=230, a=255), real_time_capture=False)
     fog = spawn(unreal.ExponentialHeightFog, "RainFog", F, V(0, 0, 0))
     c = comp(fog, unreal.ExponentialHeightFogComponent)
-    put(c, fog_density=0.030, fog_height_falloff=0.08, fog_max_opacity=1.0, fog_inscattering_luminance=unreal.LinearColor(0.040, 0.050, 0.058, 1),
+    put(c, fog_density=0.030, fog_height_falloff=0.08, fog_max_opacity=1.0, fog_inscattering_luminance=unreal.LinearColor(0.72, 0.745, 0.76, 1),
         enable_volumetric_fog=True, volumetric_fog_scattering_distribution=0.35, volumetric_fog_distance=5500.0, volumetric_fog_extinction_scale=1.0,
-        volumetric_fog_albedo=unreal.Color(r=205, g=215, b=230, a=255))
+        volumetric_fog_albedo=unreal.Color(r=232, g=234, b=236, a=255))
     pp = spawn(unreal.PostProcessVolume, "PostProcess", F)
     pp.set_editor_property("unbound", True)
     s = pp.get_editor_property("settings")
-    for k, v in (("auto_exposure_method", unreal.AutoExposureMethod.AEM_HISTOGRAM), ("auto_exposure_min_brightness", -1.8), ("auto_exposure_max_brightness", 1.0), ("auto_exposure_bias", 0.0),
+    for k, v in (("auto_exposure_method", unreal.AutoExposureMethod.AEM_HISTOGRAM), ("auto_exposure_min_brightness", -1.0), ("auto_exposure_max_brightness", 5.0), ("auto_exposure_bias", 0.35),
                  ("auto_exposure_speed_up", 2.5), ("auto_exposure_speed_down", 1.2),
-                 ("color_saturation", unreal.Vector4(0.88, 0.90, 0.94, 1)), ("color_contrast", unreal.Vector4(1.0, 1.0, 1.0, 1)), ("bloom_intensity", 0.55),
+                 ("color_saturation", unreal.Vector4(0.74, 0.76, 0.80, 1)), ("color_contrast", unreal.Vector4(1.13, 1.13, 1.13, 1)), ("color_gain", unreal.Vector4(0.985, 1.0, 1.025, 1)), ("bloom_intensity", 0.55),
                  ("vignette_intensity", 0.5), ("film_grain_intensity", 0.18)):
         put(s, **{"override_" + k: True, k: v})
     pp.set_editor_property("settings", s)
@@ -907,7 +957,40 @@ def do_map():
     place_lights(D)
     yield
     place_zones(D)
+    for n in ("SM_FC_House9C2s", "SM_FC_House11C2s") if DST.endswith("/ForestCity") else ():      # the cabins the white houses replace
+        for q in ("Meshes/" + n, "Collision/" + n + "_COL"):
+            if EAL.does_asset_exist(DST + "/" + q):
+                log("old %s deleted: %s" % (n, EAL.delete_asset(DST + "/" + q)))
     log("saved: %s, actors %d" % (levels.save_current_level(), len(actors.get_all_level_actors())))
+
+
+def do_prune():
+    """The level as it is, minus what the plan no longer has (much quicker than building it again)."""
+    D = json.load(open(os.path.join(SRC, "fc_level.json")))
+    levels.load_level(MAP_PATH)
+    yield
+    key = lambda n, x, y: (n, round(x / 4), round(y / 4))
+    want = set()
+    for it in D["items"]:
+        for a in (-1, 0, 1):
+            for b in (-1, 0, 1):
+                want.add((it["mesh"], round(it["x"] / 4) + a, round(it["y"] / 4) + b))
+    gone, trees = [], []
+    for a in actors.get_all_level_actors():
+        label = str(a.get_actor_label())
+        if label.startswith("Forest_") and D["forest"].get("SM_FC_" + label[7:]) is not None:
+            c, rows = a.get_component_by_class(unreal.HierarchicalInstancedStaticMeshComponent), D["forest"]["SM_FC_" + label[7:]]
+            if c and c.get_instance_count() != len(rows):
+                trees.append("%s %d -> %d" % (label, c.get_instance_count(), len(rows)))
+                c.clear_instances()
+                c.add_instances([unreal.Transform(V(r[0], r[1], r[2]), R(r[3], r[4], r[5]), V(r[6], r[6], r[6])) for r in rows], False, True, False)
+        elif isinstance(a, unreal.StaticMeshActor) and a.static_mesh_component.static_mesh and str(a.get_folder_path()).endswith("/Blockages"):
+            l = a.get_actor_location()
+            if key(str(a.static_mesh_component.static_mesh.get_name()), l.x, l.y) not in want:
+                gone.append(a)
+    log("pruned %d: %s; %s" % (len(gone), sorted(str(a.get_actor_label()) for a in gone), trees))
+    actors.destroy_actors(gone)
+    log("saved: %s" % levels.save_current_level())
 
 
 def write_log():

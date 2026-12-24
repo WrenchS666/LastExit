@@ -714,19 +714,20 @@ def house(spec):
         slab_holes(m, T, T, w - T, d - T, f * FLOOR_H - 25, f * FLOOR_H, [sw], "FloorWood" if f % 2 else "FloorTile")
     for f in range(F):
         stairs(m, w, f)
-    sx = stair_origin(w)[0]
-    py = d * 0.5
-    for f in range(F):
-        z0, z1 = f * FLOOR_H, (f + 1) * FLOOR_H - 25
-        cur = T
-        for c in (w * 0.25, w * 0.5):
-            m.box(cur, py - 6, z0, c - 60, py + 6, z1, "InteriorWall")
-            m.box(c - 60, py - 6, z0 + 230, c + 60, py + 6, z1, "InteriorWall")
-            cur = c + 60
-        m.box(cur, py - 6, z0, sx - 14, py + 6, z1, "InteriorWall")
-        keep = [(w * 0.5 - 100, 0, w * 0.5 + 100, d), (w * 0.25 - 80, py - 130, w * 0.25 + 80, py + 130), (sx - 130, 0, w, d)]
-        furnish(m, T + 40, T + 120, w * 0.5 - 100, py - 40, z0, rnd, list(keep))
-        furnish(m, T + 40, py + 40, w * 0.5 - 100, d - T - 120, z0, rnd, list(keep))
+    if not spec.get("flat"):                    # flats of their own: interior.py
+        sx = stair_origin(w)[0]
+        py = d * 0.5
+        for f in range(F):
+            z0, z1 = f * FLOOR_H, (f + 1) * FLOOR_H - 25
+            cur = T
+            for c in (w * 0.25, w * 0.5):
+                m.box(cur, py - 6, z0, c - 60, py + 6, z1, "InteriorWall")
+                m.box(c - 60, py - 6, z0 + 230, c + 60, py + 6, z1, "InteriorWall")
+                cur = c + 60
+            m.box(cur, py - 6, z0, sx - 14, py + 6, z1, "InteriorWall")
+            keep = [(w * 0.5 - 100, 0, w * 0.5 + 100, d), (w * 0.25 - 80, py - 130, w * 0.25 + 80, py + 130), (sx - 130, 0, w, d)]
+            furnish(m, T + 40, T + 120, w * 0.5 - 100, py - 40, z0, rnd, list(keep))
+            furnish(m, T + 40, py + 40, w * 0.5 - 100, d - T - 120, z0, rnd, list(keep))
     flat_roof(m, w, d, H, rnd, 100, hatch=sw, gaps=spec.get("gaps", ()), slot=st["slot"])
     penthouse(m, w, d, H, st["slot"], rnd)
     return m

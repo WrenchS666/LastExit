@@ -5,7 +5,7 @@ LAST EXIT - pistol, storm and generator sounds, cut from recordings (nothing her
 
 recordings_dir holds the originals side by side (sources and licences: Docs/ThirdPartyAssets.md):
   X_*.wav                     Walther PPQ 9 mm, The Free Firearm Sound Library (CC0)
-  loop_rain, sfx100v2_thunder_01   rubberduck, OpenGameArt (CC0)
+  sfx100v2_thunder_01   rubberduck, OpenGameArt (CC0)
   everything else             The FilmCow Royalty Free Sound Effects Library
 """
 import os
@@ -113,15 +113,7 @@ def pistol(out):
 
 
 def storm(out):
-    rain = load("loop_rain")
-    pour = band(load("shower"), 500, 9000)
-    rain /= rain.std(); pour /= pour.std()
-    save(out, "S_Rain_Outside", weave([rain, speed(rain, 0.94), rain, speed(rain, 1.05)], 24) + 0.22 * weave([pour, speed(pour, .8)], 24), 0.8)
-    # Indoors the roof takes the top; what is left are drops coming through somewhere.
-    drip = band(load("ambience - dripping water 1"), 350, 7000)[:24 * SR]
-    roof = weave([band(rain, 90, 900), band(speed(rain, .8), 90, 900)], 24)
-    drip = weave([drip], 24, 4.8)
-    save(out, "S_Rain_Inside", roof / roof.std() + 0.5 * drip / drip.std(), 0.7)
+    # The rain itself: Tools/make_rain_sounds.py
     clap = load("sfx100v2_thunder_01")
     clap = clap[max(onset(clap, .1) - int(.05 * SR), 0):]
     clap = clap * np.minimum(np.linspace(6, 0, len(clap)), 1)

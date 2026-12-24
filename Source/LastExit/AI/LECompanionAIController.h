@@ -11,11 +11,12 @@ class ALECharacter;
  * Server-side brain of an AI teammate (an ALECharacter with the same GASP animation, body and parkour as a player).
  *
  * Default behaviour: FOLLOW the leader - keeps a spot ~2.5 m behind and to the side of them, runs, and sprints when it
- * falls behind or the leader sprints. Orders (keys 1-4 on the leader's machine, server RPC on ALECharacter):
+ * falls behind or the leader sprints. Orders (keys 1-5 on the leader's machine, server RPC on ALECharacter):
  *   1 MOVE HERE  go to the point the leader looks at, wait there MoveHereWaitTime, come back
  *   2 HOLD       stay where it is for HoldTime (or until the next order), then follow again
  *   3 REGROUP    sprint straight back to the leader
  *   4 DISTRACT   run to the looked-at point, make noise there (zombies hear it), then sprint back
+ *   5 REVIVE     sprint to the leader when they are down (else the nearest downed teammate) and get them up
  * Every order ends by itself and the teammate returns to following. Blocked by a low obstacle it tries the same
  * vault / mantle a player would (ULEParkourComponent::TryTraversal). It never teleports.
  */
@@ -69,6 +70,8 @@ protected:
 
 private:
 	void Think();
+	void ThinkRevive(ALECharacter* Me, ALECharacter* Lead, double Now);
+	ALECharacter* FindDowned(const ALECharacter* Me, ALECharacter* Lead) const;
 	void ThinkFollow(ALECharacter* Me, ALECharacter* Lead, bool bHurry);
 	bool MoveTowards(const FVector& Goal, float Acceptance, bool bSprint);
 	void StopMoving();
@@ -77,6 +80,8 @@ private:
 	FVector ProjectToNav(const FVector& Point, bool& bOk) const;
 
 	TWeakObjectPtr<ALECharacter> Leader;
+	TWeakObjectPtr<ALECharacter> Patient;
+	bool bWasDown = false;
 	ELECompanionOrder Order = ELECompanionOrder::Follow;
 	FVector OrderTarget = FVector::ZeroVector;
 	double OrderTime = 0.0;

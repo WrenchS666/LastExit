@@ -18,12 +18,14 @@ Movement beats firepower.
 | Zombie performance: distance LOD for AI / movement / network, players-only sight, de-duplicated paths, dormancy, 4 mesh LODs, client shadow culling | implemented, measured (Docs/AI_Design.md) |
 | Zombie hit reactions: procedural directional flinch + directional / heavy clips, stagger, replicated state | implemented, tested on a 2-player listen server |
 | Teams (4 × 3, configurable), team spawns, teammate HUD, team messages | implemented |
-| Main menu, host / join (local network or address), lobby with squads, settings, HUD, scores, results | implemented |
+| Main menu, host / join (Steam, local network or address), choice of map, lobby with squads, settings, HUD, scores, results | implemented |
 | Match phases + helicopter extraction + victory | implemented (graybox helicopter) |
-| Main map `L_Grayhollow` (4 teams, night storm) + movement gym generators | implemented (`Tools/forestcity/`, `Tools/build_traversal_gym.py`) |
+| Map `L_Grayhollow` (4 teams, overcast dusk, white veranda houses, furnished rooms) + movement gym generators | implemented (`Tools/forestcity/`, `Tools/build_traversal_gym.py`) |
+| Map `L_Chinatown` (1990s, night, rain, neon), picked in the menu | implemented (`Tools/chinatown/`) |
+| Horde waves (warning, surge, calm; bigger each time) | implemented, tested with two game instances (`AI/LEHordeDirector`) |
 | Sound: zombie voices, footsteps by surface, forest, storm, pistol | implemented (`Docs/Sound.md`) |
 | Pistol with weapon light (stuns zombies, never kills them), kick, grapple hook | implemented, tested (`Docs/Weapons.md`) |
-| Revive | not started — see `Docs/DevelopmentRoadmap.md` |
+| Revive (player and AI teammate) | implemented, not play-tested yet |
 
 ## Requirements
 * Windows 10/11, Unreal Engine **5.8** (Epic launcher build), Visual Studio 2022 with *Game development with C++*.

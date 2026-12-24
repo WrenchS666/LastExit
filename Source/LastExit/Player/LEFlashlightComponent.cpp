@@ -122,7 +122,16 @@ void ULEFlashlightComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	// A camera would stop down on something close; the exposure here is too slow for that, so the lamp gives way instead.
 	const FVector End = Eye + Aim.Vector() * 530.0;
 	const bool bHit = GetWorld()->SweepSingleByChannel(Hit, Eye, End, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(14.f), Params);
-	const float Near = bHit ? FMath::Clamp((Hit.Distance - 30.f) / 500.f, 0.f, 1.f) : 1.f;
+	float Closest = bHit ? Hit.Distance : 530.f;
+	for (const double Side : { -9.0, 9.0 }) // the bright middle of the beam is wider than one line: a trunk just beside it counts too
+	{
+		FHitResult Beside;
+		if (GetWorld()->LineTraceSingleByChannel(Beside, Eye, Eye + (Aim + FRotator(0.0, Side, 0.0)).Vector() * 530.0, ECC_Camera, Params))
+		{
+			Closest = FMath::Min(Closest, FMath::Lerp(530.f, Beside.Distance, 0.8f));
+		}
+	}
+	const float Near = FMath::Clamp((Closest - 30.f) / 500.f, 0.f, 1.f);
 	Dim = FMath::FInterpTo(Dim, FMath::Max(bHit && Cast<APawn>(Hit.GetActor()) ? 0.11f : 0.012f, FMath::Pow(Near, 1.9f)), DeltaTime, 9.f);
 	Light->SetIntensity(Intensity * Dim);
 }

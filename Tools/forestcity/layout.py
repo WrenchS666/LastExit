@@ -18,6 +18,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kit  # noqa: E402
+import porch
 import landmarks  # noqa: E402
 import sites  # noqa: E402
 
@@ -50,7 +51,7 @@ def catalogue():
                 SHELLS["SM_FC_%s%d%s" % (style.capitalize(), w // 100, corner)] = dict(w=w, d=DEPTH, floors=r.randint(*floors), style=style, corner=corner, roof=r.choice(roofs), seed=seed, lit=0.0,
                                                                                       ground=g if w >= 900 or g != "garage" else "door")
     for i, (w, F, corner, style) in enumerate(((900, 3, "", "plaster"), (1000, 4, "", "modern"), (1100, 3, "", "brick"), (1200, 4, "", "brick"), (1000, 3, "L", "brick"), (1000, 4, "R", "plaster"),
-                                               (1200, 4, "L", "modern"), (1200, 3, "R", "brick"), (900, 2, "C", "siding"), (1100, 2, "C", "siding"))):
+                                               (1200, 4, "L", "modern"), (1200, 3, "R", "brick"))):
         ops = {"f": [], "b": [], "l": [], "r": []}
         for f in range(F):
             for u in (w * 0.2, w * 0.5, w * 0.8):
@@ -61,7 +62,17 @@ def catalogue():
                 ops["l"] += [dict(floor=f, u=250, kind="window", glass=f == 1), dict(floor=f, u=850, kind="window", glass=f == 2)]
             if corner in ("R", "C"):
                 ops["r"] += [dict(floor=f, u=170, kind="window", glass=f == 2), dict(floor=f, u=920, kind="window", glass=False)]
-        HOUSES["SM_FC_House%d%s%d%s" % (w // 100, corner, F, "s" if style == "siding" else "")] = dict(w=w, d=DEPTH, floors=F, style=style, corner=corner, openings=ops, seed=900 + i * 13, sign=(i * 5) % 14 if i % 2 and corner != "C" else None)
+        HOUSES["SM_FC_House%d%s%d%s" % (w // 100, corner, F, "s" if style == "siding" else "")] = dict(w=w, d=DEPTH, floors=F, style=style, corner=corner, openings=ops, flat=True, seed=900 + i * 13, sign=(i * 5) % 14 if i % 2 and corner != "C" else None)
+    # white weatherboard houses with a veranda in the woods (porch.py); W: with a closed gabled wing
+    for i, (name, w, wing, works) in enumerate((("Farm9", 900, False, False), ("Farm11", 1100, False, False), ("Farm9W", 900, True, False), ("Farm11W", 1100, True, True))):
+        ops = {"f": [], "b": [], "l": [], "r": []}
+        for f in range(2):
+            for u in (w * .2, w * .5, w * .8):
+                ops["f"].append(dict(floor=f, u=u, kind="door" if f == 0 and u == w * .5 else "window", glass=False))
+                if u != w * .2 or f: ops["b"].append(dict(floor=f, u=u, kind="door" if f == 0 and u == w * .5 else "window", glass=False))
+            ops["l"] += [dict(floor=f, u=250, kind="window", glass=False), dict(floor=f, u=850, kind="window", glass=False)]
+            if not wing: ops["r"] += [dict(floor=f, u=170, kind="window", glass=False), dict(floor=f, u=920, kind="window", glass=False)]
+        HOUSES["SM_FC_" + name] = dict(w=w, d=DEPTH, floors=2, style="farm", corner="C", openings=ops, flat=True, seed=4242 + i * 17, wing=wing, works=works, roof="gable")
     for i, (F, style) in enumerate(((3, "plaster"), (4, "brick"))):
         PASSAGES["SM_FC_Passage%d" % F] = (300, F, style, 60 + i)
 
@@ -87,11 +98,12 @@ def steel_gate():
 
 
 KIT_PROPS["SM_FC_SteelGate"] = steel_gate
+KIT_PROPS.update({"SM_FC_TarpFenceA": lambda: porch.tarp_fence(1), "SM_FC_TarpFenceB": lambda: porch.tarp_fence(2), "SM_FC_TarpFenceC": lambda: porch.tarp_fence(3), "SM_FC_Lumber": porch.lumber, "SM_FC_SlabsA": lambda: porch.slabs(1), "SM_FC_SlabsB": lambda: porch.slabs(2)})
 
 
 class Level:
     def __init__(self):
-        for k in ("items", "ladders", "glass", "lamps", "spawns", "zones", "stations", "gates", "fires", "bridges", "buildings", "slabs", "clear"):
+        for k in ("items", "ladders", "glass", "lamps", "spawns", "zones", "stations", "gates", "fires", "bridges", "buildings", "slabs", "clear", "room_lights", "yards", "taken"):
             setattr(self, k, [])
 
     def put(self, mesh, x, y, z=0.0, yaw=0.0, tint=None, tags=(), folder="Props", pitch=0.0, roll=0.0, scale=1.0, ground=False):
@@ -134,6 +146,23 @@ def fill(length, rnd):
     raise RuntimeError("cannot fill %s" % length)
 
 
+def seg(p, a, b):
+    """Distance of p to the line from a to b."""
+    dx, dy = b[0] - a[0], b[1] - a[1]; t = max(0, min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / ((dx * dx + dy * dy) or 1))); return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+
+
+def taken_ground(L, x, y):
+    """Is there a road, a block, a landmark, a spawn or another house at this world position (cm)?"""
+    m = max(abs(x), abs(y))
+    if m > E - 500 or m < 3700: return True
+    for k in range(4):
+        px, py = rot(x, y, 4 - k); px, py = (px + HALF) / 100, (py - 3400) / 100
+        if any(x0 - 2 < px < x1 + 2 and y0 - 2 < py < y1 + 2 for (x0, y0, x1, y1, *_r) in BLOCKS + [SITE]): return True
+        if any(seg((px, py), r, s) < wd / 2 + 1 for (r, s, wd) in ROADS): return True
+        if any(math.dist((px, py), s) < 4 for s in SPAWNS): return True
+    return any((x - a) ** 2 + (y - b) ** 2 < 260 ** 2 for a, b in L.taken)
+
+
 def local_to_world(b, lx, ly):
     a = math.radians(b["yaw"])
     return b["x"] + lx * math.cos(a) - ly * math.sin(a), b["y"] + lx * math.sin(a) + ly * math.cos(a)
@@ -155,6 +184,11 @@ def place_building(L, name, x, y, yaw, rnd, folder, z=PAVE):
         for f in range(F):
             cx, cy = local_to_world(b, w / 2, DEPTH / 2)
             L.zones.append(dict(area="Apartment", x=cx, y=cy, z=z + f * FLOOR_H + 120, yaw=yaw, ex=w / 2 - 120, ey=DEPTH / 2 - 120, pop=1 if (f + w // 100) % 2 else 2, max=3))
+            if spec.get("flat"):                  # the furnished flat (interior.py, build_interiors.py), drawn only from near
+                full = "%s_I%d" % (name, f); L.put(full, x, y, z, yaw, folder="Interiors"); L.items[-1]["cull"] = 4200
+                import interior as IN
+                for lx, ly, lz in IN.interior(spec, f)[2]: gx, gy = local_to_world(b, lx, ly); L.room_lights.append((gx, gy, z + lz))
+                continue
             # what people left behind, scanned: along the party walls, out of the way
             for _ in range(2):
                 m = rnd.choice(("Carton", "Chair", "PlasticCrate", "TrashBag", "Carton", "CrateC"))
@@ -204,20 +238,26 @@ def quarter(L, k):
             L.zones.append(zone(Q, "Alley", (x0 + x1) / 2, gm, (x1 - x0) / 2 - 2, 1.0, 1 + same.randrange(2), 3))
             for _ in range(7):
                 Q.put(rnd.choice(("TrashBag", "TrashBag", "TrashCan", "Tyre", "Carton", "PlasticCrate", "FernC", "BarrelB")), rnd.uniform(x0 + 3, x1 - 3), gm + rnd.choice((-1, 1)) * ((g1 - g0) / 2 - .4), PAVE, rnd.uniform(0, 360), folder="Yards")
-    # houses among the trees
+    # white houses among the trees: a closed wing and a building site where there is room for it
     for i, (X, Y, yaw) in enumerate(CABINS):
-        name = ("SM_FC_House9C2s", "SM_FC_House11C2s")[(i + k) % 2]
-        w = HOUSES[name]["w"] / 100
-        yaw += rnd.uniform(-9, 9)
-        a = math.radians(yaw)
-        px, py = Q.w(X - w / 2 * math.cos(a) + 5.5 * math.sin(a), Y + 5.5 - w / 2 * math.sin(a) - 5.5 * math.cos(a))
-        b = place_building(L, name, px, py, yaw + 90 * k, rnd, "Cabins", 0)
-        cx, cy = local_to_world(b, w * 50, DEPTH / 2)
-        L.clear.append((cx, cy, 950))
-        for (m, lx, ly) in rnd.sample((("PicnicTable", -260, -260), ("CrateA", w * 100 + 120, 300), ("BarrelB", w * 100 + 90, 60), ("Tyre", -90, 700), ("Propane", w * 100 + 60, 800), ("HandTruck", -120, 200), ("Bench", w * 50 + 260, -120), ("FirePit", w * 50 - 100, -420)), 4):
-            x, y = local_to_world(b, lx, ly)
-            L.put(m, x, y, 0, yaw + rnd.uniform(-20, 20), folder="Cabins", ground=True)
-        L.zones.append(dict(area="Shanty", x=cx, y=cy, z=130, yaw=b["yaw"], ex=w * 50 + 450, ey=1000, pop=2, max=4))
+        best = None; order = (("SM_FC_Farm11W", "SM_FC_Farm9W") if (i + k) % 2 else ("SM_FC_Farm9W", "SM_FC_Farm11W")) + ("SM_FC_Farm9", "SM_FC_Farm11")
+        for t in range(900):                                    # the nearest free spot; the first tries want a wing
+            far = 1.5 + t % 300 * .06; ang = rnd.uniform(0, 6.283); X1, Y1, yaw1 = X + far * math.cos(ang), Y + far * math.sin(ang), yaw + rnd.uniform(-12, 12)
+            name = order[t // 300 if t < 600 else 2 + t % 2]; spec = HOUSES[name]; w = spec["w"] / 100; W = w + 6.8 if spec["wing"] else w; a = math.radians(yaw1)
+            at = lambda lx, ly, w=w, a=a, X1=X1, Y1=Y1: (X1 + (lx - w / 2) * math.cos(a) - (ly - 5.5) * math.sin(a), Y1 + (lx - w / 2) * math.sin(a) + (ly - 5.5) * math.cos(a))
+            pts = [Q.w(*at(x, y)) for x in (-.6, W * .25, W * .5, W * .75, W + .6) for y in (-4.4, -2, 1, 4, 8, 12.4)]
+            if not any(taken_ground(L, *p) for p in pts): best = (name, a, yaw1, at, pts); break
+        if not best: print("no room for cabin", k, i); continue
+        name, a, yaw, at, pts = best; spec = HOUSES[name]; w = spec["w"] / 100; W = w + 6.8 if spec["wing"] else w
+        L.taken += pts; px, py = Q.w(*at(0, 0)); b = place_building(L, name, px, py, yaw + 90 * k, rnd, "Cabins", porch.LIFT); w *= 100; W *= 100
+        cx, cy = local_to_world(b, w / 2, DEPTH / 2); L.clear.append((cx, cy, 950)); L.yards.append([(*local_to_world(b, lx, ly), r) for lx, ly, r in ((w / 2, -330, 620), (W * .8, -420, 520), (w * .1, -420, 470), (w / 2, 1320, 330))])
+        if spec["wing"]: L.clear.append((*local_to_world(b, w + 320, 200), 800))
+        yard = [("TarpFenceA", -190, -560, 14), ("TarpFenceB", 190, -640, -4), ("Lumber", W + 260, -260, 80), ("SlabsA", w * .5 + 420, -760, 20), ("SlabsB", -330, 130, 70), ("CrateA", w - 80, -400, 24), ("BarrelB", -110, 60, 0), ("HandTruck", -120, 560, 20), ("PicnicTable", w * .5 - 420, 1500, 10)]
+        if spec["works"]: yard += [("TarpFenceC", w + 330, -640, 3), ("TarpFenceA", w + 700, -600, -8), ("RubblePile", W + 330, 420, 0)]
+        elif spec["wing"]: yard += [("TarpFenceC", W + 90, -480, 60)]
+        for (m, lx, ly, q) in rnd.sample(yard[:9], 6) + yard[9:]:
+            x, y = local_to_world(b, lx, ly); L.put(m, x, y, 0, b["yaw"] + q + rnd.uniform(-6, 6), folder="Cabins", ground=True)
+        L.zones.append(dict(area="Shanty", x=cx, y=cy, z=130, yaw=b["yaw"], ex=w / 2 + 450, ey=1000, pop=2, max=4))
     # landmark with the generator
     x0, y0, x1, y1 = SITE
     name, fn, dims = SITE_BUILDERS[k]
@@ -385,7 +425,7 @@ def build_level():
 
 def all_meshes(L=None):
     out = {n: (lambda s=s: kit.shell(s)) for n, s in SHELLS.items()}
-    out.update({n: (lambda s=s: kit.house(s)) for n, s in HOUSES.items()})
+    out.update({n: (lambda s=s: porch.farmhouse(s) if s["style"] == "farm" else kit.house(s)) for n, s in HOUSES.items()})
     out.update({n: (lambda a=a: sites.passage(*a)) for n, a in PASSAGES.items()})
     out.update({n: (lambda f=f: f()[0]) for n, f, _ in SITE_BUILDERS})
     out["SM_FC_Hospital"] = lambda: sites.exit_building()[0]
@@ -408,7 +448,7 @@ def main(out):
     L = build_level(); fns = all_meshes(L)
     models = json.load(open(os.path.join(out, "fbx", "models.json")))
     kitted = sorted({i["mesh"] for i in L.items if i["mesh"] in fns} | {g["mesh"] for g in L.gates})
-    missing = {i["mesh"] for i in L.items} - set(kitted) - set(models)
+    missing = {i["mesh"] for i in L.items if "_I" not in i["mesh"]} - set(kitted) - set(models)
     assert not missing, missing
     cache = {n: fns[n]() for n in kitted}
     # ---- roofs seen from above, 15 cm a pixel
@@ -440,6 +480,8 @@ def main(out):
             for a, b in zip(t, t[1:]): cv2.line(trail, m(*Q.w(*a)), m(*Q.w(*b)), 255, 7, cv2.LINE_AA, 4)
         x0, y0, x1, y1 = SITE
         a, b = Q.w(x0, y0), Q.w(x1, y1); cv2.rectangle(flat, m(min(a[0], b[0]), min(a[1], b[1])), m(max(a[0], b[0]), max(a[1], b[1])), 255, -1, cv2.LINE_8, 4)
+    for y in L.yards:                                                                     # gravel round the houses
+        for (px_, py_, r_) in y: cv2.circle(trail, m(px_, py_), int(r_ / 25 * 16), 255, -1, cv2.LINE_AA, 4)
     cv2.rectangle(flat, m(-3300, -3300), m(3300, 3300), 255, -1, cv2.LINE_8, 4)
     cv2.rectangle(road, m(-2990, -2990), m(2990, 2990), 200, -1, cv2.LINE_8, 4)
     f2 = cv2.resize(foot, (int(2 * E / 25),) * 2, interpolation=cv2.INTER_AREA); o = int((OUTER - E) / 25); flat[o:o + f2.shape[0], o:o + f2.shape[1]] |= (f2 > 0).astype(np.uint8) * 255
@@ -497,22 +539,40 @@ def main(out):
     def tree_ok(x, y, r):
         w, d, t = at(wall, x, y), at(rd, x, y), at(dt, x, y)
         return (w > 2.0) & (t > 1.7) & (at(keep, x, y) == 0) & (at(flat, x, y) == 0) & ((d > 2.2) | (r.random(len(x)) < .012)) & (r.random(len(x)) < np.clip(.22 + (np.minimum(w, d * 1.4) - 2) / 9, 0, 1)) & ~comp(x, y)
-    tx, ty = scatter(["FirA", "FirB", "FirC", "FirD", "Snag"], 60000, 400, lambda x, y, r: tree_ok(x, y, r) & inside(x, y), (.8, 1.22), 1, 12, 2.2, [.24, .24, .24, .20, .08], E - 80)
-    scatter(["FirA", "FirB", "FirC", "FirD"], 60000, 560, lambda x, y, r: ~inside(x, y), (.9, 1.35), 2, 12, 2, [.4, .2, .3, .1])
-    young = lambda x, y, r: tree_ok(x, y, r) & inside(x, y) & (r.random(len(x)) < .5)
+    tx, ty = scatter(["BareA", "BareB", "BareC", "FirA", "FirB", "FirD", "Snag"], 60000, 430, lambda x, y, r: tree_ok(x, y, r) & inside(x, y), (.8, 1.22), 1, 12, 2.2, [.27, .25, .23, .07, .07, .05, .06], E - 80)
+    scatter(["FirA", "FirB", "FirC", "BareA", "BareC"], 60000, 560, lambda x, y, r: ~inside(x, y), (.9, 1.35), 2, 12, 2, [.2, .1, .1, .3, .3])
+    young = lambda x, y, r: tree_ok(x, y, r) & inside(x, y) & (r.random(len(x)) < .22)
     scatter(["FirYoung"], 16000, 330, young, (.35, 1.1), 3, 5, 3)
     canopy = np.zeros((big, big), np.uint8)
     for x, y in zip(tx, ty): cv2.circle(canopy, m(x, y), int(420 / 25 * 16), 1, -1, cv2.LINE_8, 4)
     soft = lambda x, y, r: (at(f3, x, y) == 0) & (at(rd, x, y) > .4) & (at(dt, x, y) > .7) & inside(x, y) & ~comp(x, y)
-    scatter(["FernA", "FernB", "FernC"], 90000, 95, lambda x, y, r: soft(x, y, r) & (at(canopy, x, y) > 0) & (r.random(len(x)) < .55), (.75, 1.5), 4, 2, 6, [.4, .35, .25])
-    scatter(["Grass", "GrassDry", "Nettles", "Periwinkle"], 260000, 62, lambda x, y, r: soft(x, y, r) & (r.random(len(x)) < np.where(at(canopy, x, y) > 0, .16, .75)), (.8, 1.6), 5, 1, 4, [.45, .33, .19, .03])
+    scatter(["FernA", "FernB", "FernC"], 90000, 95, lambda x, y, r: soft(x, y, r) & (at(canopy, x, y) > 0) & (r.random(len(x)) < .15), (.7, 1.25), 4, 2, 6, [.4, .35, .25])
+    scatter(["Grass", "GrassDry", "Nettles", "Periwinkle"], 260000, 62, lambda x, y, r: soft(x, y, r) & (r.random(len(x)) < np.where(at(canopy, x, y) > 0, .22, .62)), (.8, 1.6), 5, 1, 4, [.14, .82, .03, .01])
     scatter(["Grass", "GrassDry", "FernC"], 90000, 70, lambda x, y, r: (at(f3, x, y) == 0) & (at(rd, x, y) <= .4) & (r.random(len(x)) < .30) & ~comp(x, y), (.45, 1.0), 6, 1, 3, [.5, .4, .1])      # through the asphalt
-    scatter(["Grass", "Nettles", "FernB", "ShrubB"], 200000, 70, lambda x, y, r: (at(f3, x, y) == 0) & (at(wall, x, y) < 1.3) & (r.random(len(x)) < .5) & inside(x, y), (.7, 1.3), 7, 1, 4, [.45, .25, .2, .1])
+    scatter(["Grass", "Nettles", "FernB", "ShrubB"], 200000, 70, lambda x, y, r: (at(f3, x, y) == 0) & (at(wall, x, y) < 1.3) & (r.random(len(x)) < np.where(at(dt, x, y) < .7, .05, .4)) & inside(x, y), (.7, 1.3), 7, 1, 4, [.45, .25, .2, .1])
     scatter(["ShrubA", "ShrubB"], 9000, 210, lambda x, y, r: soft(x, y, r) & (at(wall, x, y) > 1) & (r.random(len(x)) < .5), (.9, 1.7), 8, 6, 5)
     scatter(["RockA", "RockB", "RockC", "RockD", "RockE", "RockF", "RockG", "Boulder"], 2600, 900, lambda x, y, r: soft(x, y, r) & tree_ok(x, y, r), (.55, 1.25), 9, 14, 10)
     scatter(["LogA", "LogB", "StumpA", "StumpB"], 2600, 800, lambda x, y, r: soft(x, y, r) & tree_ok(x, y, r), (.8, 1.25), 10, 4, 3)
     scatter(["Twigs", "BarkBits"], 14000, 230, lambda x, y, r: soft(x, y, r) & (at(canopy, x, y) > 0) & (r.random(len(x)) < .5), (.8, 1.5), 11, 0, 4)
     scatter(["CliffA", "CliffB"], 900, 1500, lambda x, y, r: ~inside(x, y) & (np.maximum(np.abs(x), np.abs(y)) < E + 3300), (.9, 1.6), 12, 90, 6)
+    # ---- nothing may stand in a room or reach through a wall
+    tall = cv2.resize((roof > 150).astype(np.uint8), f2.shape[::-1], interpolation=cv2.INTER_AREA); house = np.zeros((big, big), np.uint8); house[o:o + f2.shape[0], o:o + f2.shape[1]] = tall > 0
+    free = cv2.distanceTransform((house == 0).astype(np.uint8), cv2.DIST_L2, 5) * 25                    # centimetres to the next building
+    room = lambda x, y: float(at(free, np.array([x]), np.array([y]))[0])
+    REACH = {"BareA": 330, "BareB": 300, "BareC": 340, "FirA": 340, "FirB": 270, "FirC": 350, "FirD": 260, "FirYoung": 160, "Snag": 120}          # longest branches
+    cut = {}
+    for n, reach in REACH.items():
+        rows_ = inst.get("SM_FC_" + n, []); ok_ = [r for r in rows_ if room(r[0], r[1]) > reach * r[6]]
+        cut[n] = len(rows_) - len(ok_); inst["SM_FC_" + n] = ok_
+    gone = set()
+    for i, it in enumerate(L.items):
+        if it["mesh"] == "SM_FC_Roots":                                                                  # fallen tree, its roots, a log beside it
+            t = L.items[i - 1]; a = math.radians(t["yaw"]); H = {"Snag": 1350, "FirD": 1850}[t["mesh"][6:]]
+            if min([room(t["x"] + math.cos(a) * H * k / 12, t["y"] + math.sin(a) * H * k / 12) for k in range(13)]) < 60 or room(it["x"], it["y"]) < 190: gone |= {i - 1, i}
+            q = L.items[i + 1]; b = math.radians(q["yaw"])
+            if min(room(q["x"] + math.cos(b) * k, q["y"] + math.sin(b) * k) for k in (-250, -120, 0, 120, 250)) < 40: gone.add(i + 1)
+    L.items = [it for i, it in enumerate(L.items) if i not in gone]
+    print("taken out: trees that reached into buildings %s, parts of fallen trees %d" % (cut, len(gone)))
     # ---- height map for the rain: ground or roof, whatever is higher
     ZE = cv2.resize(Z[int((OUTER - E) / 100):int((OUTER + E) / 100) + 1, int((OUTER - E) / 100):int((OUTER + E) / 100) + 1], (N, N), interpolation=cv2.INTER_LINEAR)
     hm = np.maximum(roof, ZE); v = np.clip(hm / 4000 * 65535, 0, 65535).astype(np.uint16)
@@ -532,7 +592,7 @@ def main(out):
     for s in L.stations: cv2.drawMarker(im, P(s["x"], s["y"]), (0, 255, 255), cv2.MARKER_STAR, 34, 4)
     for q in L.gates: cv2.circle(im, P(q["x"], q["y"]), 9, (0, 140, 255), -1)
     cv2.imwrite(os.path.join(out, "fc_plan.png"), im)
-    json.dump(dict(items=L.items, ladders=L.ladders, glass=L.glass, lamps=L.lamps, spawns=L.spawns, zones=L.zones, stations=L.stations, gates=L.gates, fires=L.fires, extraction=L.extraction, forest=inst, half=E, height_max=4000.0),
+    json.dump(dict(items=L.items, ladders=L.ladders, glass=L.glass, lamps=L.lamps, spawns=L.spawns, zones=L.zones, stations=L.stations, gates=L.gates, fires=L.fires, room_lights=L.room_lights, extraction=L.extraction, forest=inst, half=E, height_max=4000.0),
               open(os.path.join(out, "fc_level.json"), "w"))
     print("items %d, buildings %d (houses %d), ladders %d, glass %d, zones %d (population %d), terrain up to %.1f m" % (len(L.items), len(L.buildings), sum(b["kind"] == "house" for b in L.buildings), len(L.ladders), len(L.glass), len(L.zones), sum(z["pop"] for z in L.zones), Z.max() / 100))
     print("forest", {n[6:]: len(r) for n, r in inst.items()}, sum(len(r) for r in inst.values()))

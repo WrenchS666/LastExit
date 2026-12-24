@@ -204,7 +204,7 @@ PROPS = {
     "RockE": ("rock_moss_set_02", "rock10", 1600, 1, "hull", {}), "RockF": ("rock_moss_set_02", "rock11", 1600, 1, "hull", {}), "RockG": ("rock_moss_set_02", "rock13", 1600, 1, "hull", {}), "Boulder": ("boulder_01", None, 2400, 1.5, "hull", {}),
     "CliffA": ("rock_face_01", None, 5000, 1.6, "hull", {}), "CliffB": ("rock_face_02", None, 4500, 1.8, "hull", {}),
     "LogA": ("dead_tree_trunk", None, 2200, 1.7, B, {}), "LogB": ("dead_tree_trunk_02", None, 3000, 1.35, "hull", {}), "StumpA": ("tree_stump_01", None, 2200, 1, "hull", {}), "StumpB": ("tree_stump_02", None, 2200, 1, "hull", {}),
-    "Roots": ("root_cluster_01", None, 5000, 1, None, {}), "Twigs": ("dry_branches_medium_01", None, 1500, 1.3, None, {"spread": .5}),
+    "Roots": ("root_cluster_01", None, 5000, 1, "hull", {}), "Twigs": ("dry_branches_medium_01", None, 1500, 1.3, None, {"spread": .5}),
     "FernA": ("fern_02", "_b", 1200, 1.7, None, {"leaf": 1}), "FernB": ("fern_02", "_c", 1100, 1.5, None, {"leaf": 1}), "FernC": ("fern_02", "_d", 700, 1.5, None, {"leaf": 1}),
     "ShrubA": ("shrub_02", "_b", 3000, 1, None, {"leaf": 1}), "ShrubB": ("shrub_02", "_d", 3000, .9, None, {"leaf": 1}),
     "Car": ("covered_car", None, 5200, 1, "car", {}), "Tyre": ("old_tyre", None, 700, 1, None, {}),
@@ -342,6 +342,40 @@ def props():
         info[out] = dict(kind="tuft", lods=lods, screens=[1.0, .12], col=False, leaf=True, slots=[x.name for x in o.data.materials]); print(out, lods)
 
 
+def bare_tree(name, seed, H, r, first, keep):
+    """Leafless broadleaf: every limb a tapering bent tube that forks. keep: how thin a twig still gets drawn (m)."""
+    g = np.random.default_rng(seed); V, F, UV, N, C = [], [], [], [], []
+    def limb(p, d, L, r0, depth):
+        k = max(3, 11 - 2 * depth) if keep < .02 else max(3, 7 - 2 * depth); n = max(2, int(L / (.55 if depth else .9))); r1 = r0 * (.42 if depth else .30); pts, q, e = [p], p.copy(), d.copy()
+        for i in range(n): e = e + g.normal(0, .085 + .035 * depth, 3) + np.array([0, 0, .055 if depth else .02]); e /= np.linalg.norm(e); q = q + e * L / n; pts.append(q)
+        if r0 > keep:
+            full, m0 = pts, n
+            if keep > .02 and n > 2: pick = sorted(set(list(range(0, n, 2)) + [n])); pts = [pts[i] for i in pick]; n = len(pts) - 1
+            base = len(V); up = np.array([0, 0, 1.]) if abs(d[2]) < .9 else np.array([1., 0, 0]); a = np.cross(d, up); a /= np.linalg.norm(a); rep = max(1, round(6.28 * r0 / .9))
+            for i, c in enumerate(pts):
+                t = pts[min(i + 1, n)] - pts[max(i - 1, 0)]; t /= np.linalg.norm(t); a = a - t * a.dot(t); a /= np.linalg.norm(a); b = np.cross(t, a); rr = (r0 + (r1 - r0) * i / n) * (1 + (.55 if not depth and i == 0 else 0))
+                for j in range(k + 1): w = j / k * 2 * math.pi; o = a * math.cos(w) + b * math.sin(w); V.append(c + o * rr); N.append(o); C.append((0, 0, 1, 1))
+            for i in range(n):
+                for j in range(k): q0 = base + i * (k + 1) + j; F.append((q0, q0 + 1, q0 + k + 2, q0 + k + 1)); v0, v1 = i * L / n / 1.1, (i + 1) * L / n / 1.1; UV.extend([(j / k * rep, v0), ((j + 1) / k * rep, v0), ((j + 1) / k * rep, v1), (j / k * rep, v1)])
+            pts, n = full, m0
+        if depth >= 4 or L < .35: return
+        m = int(L / (.95, .60, .42, .34)[min(depth, 3)] * (1 - (first if not depth else .22))); a0 = g.uniform(0, 6.28)
+        for i in range(m):
+            s = (first if not depth else .22) + (1 - (first if not depth else .22)) * (i + g.uniform(.2, .8)) / m; x = s * n; j = min(int(x), n - 1); c = pts[j] + (pts[j + 1] - pts[j]) * (x - j); t = pts[j + 1] - pts[j]; t /= np.linalg.norm(t); a0 += 2.4 + g.uniform(-.5, .5)
+            u = np.cross(t, [0, 0, 1.]) if abs(t[2]) < .95 else np.array([1., 0, 0]); u /= np.linalg.norm(u); v = np.cross(t, u); w = u * math.cos(a0) + v * math.sin(a0); an = math.radians(g.uniform(32, 58)); rr = (r0 + (r1 - r0) * s)
+            limb(c, t * math.cos(an) + w * math.sin(an), L * (.52 if not depth else .56) * (1.15 - .75 * s) * g.uniform(.75, 1.15), rr * g.uniform(.38, .58), depth + 1)
+        limb(pts[-1], e, L * .34, r1, depth + 1)
+    limb(np.array([0, 0, -.3]), np.array([0, 0, 1.]), H * .72, r, 0)
+    return mesh_object(name, V, F, [0] * len(F), UV, ["BarkBare"], N, C)
+
+
+def bare():
+    for i, (n, H, r, first) in enumerate((("BareA", 15.0, .22, .26), ("BareB", 12.0, .17, .20), ("BareC", 18.0, .27, .36))):
+        name = "SM_FC_" + n; count = []
+        for q, keep in enumerate((.0030, .0085, .021, .034)): clean(); o = bare_tree(name + ("_LOD%d" % q if q else ""), 60 + i, H, r, first, keep) if q < 1 else bare_tree(name + "_LOD%d" % q, 60 + i, H, r, first, keep); count.append(len(o.data.polygons) * 2); export([o], o.name)
+        clean(); box_col(name, [("c", 0, 0, -.3, r * 1.12, 9.3)]); info[name] = dict(kind="tree", lods=count, screens=[1.0, .55, .28, .13], H=H); print(name, count)
+
+
 def terrain():
     """The ground of layout.py: 8 x 8 pieces, paint in the vertex colours (road, trail, moss, wet)."""
     z = np.load(os.path.join(os.path.dirname(FBX.rstrip("/")), "terrain.npz")); Z, C, half = z["Z"] / 100, z["C"], float(z["half"]) / 100
@@ -363,5 +397,6 @@ def terrain():
 
 if WHAT == "terrain": terrain()
 if WHAT in ("trees", "all"): trees()
+if WHAT in ("bare", "all"): bare()
 if WHAT in ("props", "all"): props()
 json.dump(info, open(INFO, "w"), indent=1)

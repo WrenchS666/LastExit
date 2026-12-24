@@ -171,6 +171,7 @@ void ALEGameMode::BeginPlay()
 	if (HordeDirector && ZombieLevel != 1)
 	{
 		const float Scale = ZombieLevel == 0 ? 0.5f : 1.6f;
+		HordeDirector->SurgeScale = ZombieLevel == 0 ? 0.6f : 1.35f;
 		HordeDirector->BaseActive = FMath::RoundToInt(HordeDirector->BaseActive * Scale);
 		HordeDirector->ActivePerPlayer = FMath::RoundToInt(HordeDirector->ActivePerPlayer * Scale);
 	}

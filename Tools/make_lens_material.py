@@ -1,5 +1,5 @@
 """
-LAST EXIT - creates /Game/LastExit/PostProcess/M_BodycamLens (barrel distortion post-process material) if it is missing.
+LAST EXIT - creates /Game/LastExit/PostProcess/M_BodycamLens (barrel distortion post-process material) or brings it up to date.
 Unreal Editor Python:  py "<ProjectDir>/Tools/make_lens_material.py"
 """
 import unreal
@@ -12,18 +12,27 @@ LENS_HLSL = """
 float2 c = VUV - 0.5;
 float r2 = dot(c, c);
 float2 suv = 0.5 + c * (1.0 + K * r2) / (1.0 + K * 0.5);
-float2 buv = ViewportUVToBufferUV(suv);
-return SceneTextureLookup(buv, 14, false).rgb;
+// A cheap wide lens: sharp in the middle, smeared outwards towards the rim, colours drifting apart a little there.
+float edge = smoothstep(0.10, 0.46, r2);
+float3 sum = 0; float3 w = 0;
+for (int i = 0; i < 9; i++)
+{
+	float t = (i - 4) / 4.0;
+	float2 q = clamp(suv + c * t * edge * 0.030 + float2(-c.y, c.x) * t * edge * 0.006, 0.001, 0.999);
+	float3 k = float3(1.0 + 0.5 * t, 1.0 - 0.3 * abs(t), 1.0 - 0.5 * t);
+	sum += SceneTextureLookup(ViewportUVToBufferUV(q), 14, false).rgb * k; w += k;
+}
+return sum / w;
 """
 
 
 def ensure_lens_material():
     path = LENS_DIR + "/" + LENS_NAME
-    if EAL.does_asset_exist(path):
-        unreal.log("LastExit: lens material exists, leaving it unchanged.")
-        return
     tools = unreal.AssetToolsHelpers.get_asset_tools()
-    mat = tools.create_asset(LENS_NAME, LENS_DIR, unreal.Material, unreal.MaterialFactoryNew())
+    mat = EAL.load_asset(path) if EAL.does_asset_exist(path) else None
+    if mat:
+        unreal.MaterialEditingLibrary.delete_all_material_expressions(mat)
+    mat = mat or tools.create_asset(LENS_NAME, LENS_DIR, unreal.Material, unreal.MaterialFactoryNew())
     mat.set_editor_property("material_domain", unreal.MaterialDomain.MD_POST_PROCESS)
     try:
         mat.set_editor_property("blendable_location", unreal.BlendableLocation.BL_SCENE_COLOR_AFTER_TONEMAPPING)

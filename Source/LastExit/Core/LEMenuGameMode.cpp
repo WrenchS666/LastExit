@@ -47,8 +47,9 @@ void ALEMenuHUD::BeginPlay()
 	{
 		Root = SNew(SLERoot).Owner(this).InGame(false);
 		Player->ViewportClient->AddViewportWidgetContent(Root.ToSharedRef(), 20);
-		if (const ULEUserSettings* Settings = ULEUserSettings::Get())
+		if (ULEUserSettings* Settings = ULEUserSettings::Get())
 		{
+			Settings->CheckHardware();
 			Settings->ApplyVolume(GetWorld());
 		}
 	}
@@ -77,13 +78,13 @@ namespace LEMenuShots
 		const TCHAR* Place;
 	};
 
-	// L_Grayhollow; heights are absolute.
+	// L_Chinatown; heights are absolute.
 	const FShot Shots[] = {
-		{ FVector(-4560, 7480, 190), FVector(-4420, 7640, 240), FRotator(37, 48, 0), FRotator(33, 51, 0), 15.f, TEXT("CLOCK TOWER") },
-		{ FVector(-11150, 6560, 185), FVector(-10350, 6590, 200), FRotator(2, 1, 0), FRotator(3, -1, 0), 16.f, TEXT("MILL STREET") },
-		{ FVector(-4900, 3900, 1500), FVector(-4100, 3250, 2150), FRotator(6, -39, 0), FRotator(4, -39, 0), 17.f, TEXT("HOSPITAL") },
-		{ FVector(-6000, 6050, 640), FVector(-5760, 6290, 820), FRotator(16, 50, 0), FRotator(13, 50, 0), 15.f, TEXT("TOWN SQUARE") },
-		{ FVector(-3900, 9050, 1885), FVector(-3840, 9030, 1890), FRotator(2, -43, 0), FRotator(2, -36, 0), 13.f, TEXT("BELFRY") },
+		{ FVector(-8700, 6400, 190), FVector(-7900, 6420, 215), FRotator(5, 0, 0), FRotator(7, 2, 0), 16.f, TEXT("NEON STREET") },
+		{ FVector(-6500, 6380, 200), FVector(-6250, 6400, 250), FRotator(12, 1, 0), FRotator(15, 0, 0), 15.f, TEXT("DRAGON GATE") },
+		{ FVector(-1900, -2600, 420), FVector(-1500, -2650, 520), FRotator(24, 52, 0), FRotator(26, 60, 0), 15.f, TEXT("GOLDEN DRAGON HOTEL") },
+		{ FVector(-9000, 9600, 175), FVector(-8300, 9600, 195), FRotator(5, 0, 0), FRotator(7, -3, 0), 15.f, TEXT("BACK STREET") },
+		{ FVector(-600, 6400, 980), FVector(-300, 6400, 880), FRotator(-14, 0, 0), FRotator(-10, 0, 0), 14.f, TEXT("LANTERN ROW") },
 	};
 }
 

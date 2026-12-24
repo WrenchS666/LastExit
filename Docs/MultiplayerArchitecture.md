@@ -46,4 +46,9 @@ traversal request is rejected and corrected. Details: MovementSystem.md.
 ## Known gaps
 * Approximate location is replicated to everyone (not just teammates). A per-team replication condition or
   the Replication Graph is planned before public tests.
-* No online subsystem / sessions yet (direct IP only).
+
+## Lessons from the first match over Steam (24 Dec 2026)
+* `SteamSocketsNetDriver` does not inherit the `IpNetDriver` rates: unset it means 15 KB/s per player, `RelevantTimeout` 0 and
+  `SpawnPrioritySeconds` 0. `DefaultEngine.ini` sets them now ("Client netspeed is ..." in the host's log shows the result).
+* Never keep a loaded asset or Blueprint struct in a plain `static` pointer: it is collected on the way to the next map
+  (crash in `EvaluateTraversalChooser` on the first jump of the second match). Hold it in a `UPROPERTY`.

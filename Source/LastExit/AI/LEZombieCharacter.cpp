@@ -182,12 +182,18 @@ ALEZombieCharacter::ALEZombieCharacter(const FObjectInitializer& ObjectInitializ
 	RunAnim = ZombieAnim(TEXT("A_Z_Run"));
 	// Speeds the gaits are made for (clips.py: planted feet move back at exactly this speed). A zombie only gets a walk
 	// whose speed range covers its own wander speed.
-	WalkAnims.Add(ZombieAnim(TEXT("A_Z_Walk_C")));       WalkAnimSpeeds.Add(108.f);
-	WalkAnims.Add(ZombieAnim(TEXT("A_Z_Walk_A")));       WalkAnimSpeeds.Add(54.f);
-	WalkAnims.Add(ZombieAnim(TEXT("A_Z_Walk_B")));       WalkAnimSpeeds.Add(34.f);
+	// Recorded people (Tools/zombie/recorded.py): dragging a leg, arms out, the classic, hurt, stiff, limping, drunk.
+	const TPair<const TCHAR*, float> Walks[] = { { TEXT("A_Z_Walk_A"), 48.f }, { TEXT("A_Z_Walk_B"), 40.f }, { TEXT("A_Z_Walk_C"), 71.f }, { TEXT("A_Z_Walk_D"), 42.f }, { TEXT("A_Z_Walk_E"), 71.f }, { TEXT("A_Z_Walk_F"), 109.f }, { TEXT("A_Z_Walk_G"), 37.f } };
+	for (const TPair<const TCHAR*, float>& Walk : Walks)
+	{
+		WalkAnims.Add(ZombieAnim(Walk.Key));
+		WalkAnimSpeeds.Add(Walk.Value);
+	}
+	RunAnims.Add(ZombieAnim(TEXT("A_Z_Run")));   RunAnimSpeeds.Add(394.f);
+	RunAnims.Add(ZombieAnim(TEXT("A_Z_Run_B"))); RunAnimSpeeds.Add(392.f);
 	JogAnim = ZombieAnim(TEXT("A_Z_Jog"));
-	JogAnimSpeed = 295.f;
-	RunAnimSpeed = 450.f;
+	JogAnimSpeed = 262.f;
+	RunAnimSpeed = 394.f;
 	TurnAnim = ZombieAnim(TEXT("A_Z_Turn"));
 	AlertAnims.Add(ZombieAnim(TEXT("A_Z_Alert_A")));
 	AlertAnims.Add(ZombieAnim(TEXT("A_Z_Alert_B")));
@@ -214,8 +220,8 @@ ALEZombieCharacter::ALEZombieCharacter(const FObjectInitializer& ObjectInitializ
 	ScreamAnim = ZombieAnim(TEXT("A_Z_Scream"));
 
 	// Each get-up starts in exactly the pose its fall ends in. The direction a fall travels picks it.
-	Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Back"), -1.f, TEXT("A_Z_GetUp_Back"), 1.15f, true));
-	Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Front"), -1.f, TEXT("A_Z_GetUp_Front"), 1.15f, false));
+	Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Back"), -1.f, TEXT("A_Z_GetUp_Back"), 1.25f, true));
+	Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Front"), -1.f, TEXT("A_Z_GetUp_Front"), 1.2f, false));
 	Knockdowns.Add(MakeKnockdown(TEXT("A_Z_Fall_Side"), -1.f, TEXT("A_Z_GetUp_Side"), 1.1f, false));
 	for (FLEZombieKnockdownDef& Def : Knockdowns)
 	{
@@ -316,7 +322,7 @@ void ALEZombieCharacter::SetupVisuals()
 	LoadOptional(RunAnim);
 	LoadOptional(JogAnim);
 	LoadOptional(TurnAnim);
-	for (const TArray<TSoftObjectPtr<UAnimSequenceBase>>* Set : { &IdleAnims, &WalkAnims, &AlertAnims, &DeathAnims, &HitAnims, &HeavyHitAnims, &FeedingAnims })
+	for (const TArray<TSoftObjectPtr<UAnimSequenceBase>>* Set : { &IdleAnims, &WalkAnims, &RunAnims, &AlertAnims, &DeathAnims, &HitAnims, &HeavyHitAnims, &FeedingAnims })
 	{
 		for (const TSoftObjectPtr<UAnimSequenceBase>& Anim : *Set) { LoadOptional(Anim); }
 	}
@@ -385,8 +391,10 @@ void ALEZombieCharacter::ApplyVariant()
 	Anim->WalkAnimSpeed = WalkPick != INDEX_NONE && WalkAnimSpeeds.IsValidIndex(WalkPick) ? WalkAnimSpeeds[WalkPick] : WalkAnimSpeed;
 	Anim->JogSequence = LoadOptional(JogAnim);
 	Anim->JogAnimSpeed = JogAnimSpeed;
-	Anim->RunSequence = LoadOptional(RunAnim);
-	Anim->RunAnimSpeed = RunAnimSpeed;
+	const int32 RunPick = RunAnims.Num() > 0 ? VariantSeed % RunAnims.Num() : INDEX_NONE;
+	UAnimSequenceBase* OwnRun = RunPick != INDEX_NONE ? LoadOptional(RunAnims[RunPick]) : nullptr;
+	Anim->RunSequence = OwnRun ? OwnRun : LoadOptional(RunAnim);
+	Anim->RunAnimSpeed = OwnRun ? RunAnimSpeeds[RunPick] : RunAnimSpeed;
 	Anim->TurnSequence = LoadOptional(TurnAnim);
 	Anim->TurnAnimYawRate = TurnAnimYawRate;
 	Anim->SetPersonality(Look, FMath::Max(WanderSpeed * 1.35f, 60.f));

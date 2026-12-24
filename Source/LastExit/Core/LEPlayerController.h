@@ -84,7 +84,7 @@ public:
 
 	virtual void ClientWasKicked_Implementation(const FText& KickReason) override;
 
-	/** AI teammate order (keys 1-4 on the owning machine) with the point the player looked at. */
+	/** AI teammate order (keys 1-5 on the owning machine) with the point the player looked at. */
 	UFUNCTION(Server, Reliable)
 	void Server_CompanionOrder(uint8 OrderKey, FVector_NetQuantize Target);
 

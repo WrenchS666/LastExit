@@ -33,11 +33,19 @@ public class LastExit : ModuleRules
 			"SlateCore",
 			"ApplicationCore",
 			"MoviePlayer",
+			"OnlineBase",
 			"OnlineSubsystem",
 			"OnlineSubsystemUtils",
 			"Sockets",
-			"RenderCore"
+			"RenderCore",
+			"RHI"
 		});
+
+		// Tells Steam which application this is (a Shipping build does not write the file itself).
+		if (Target.Type == TargetType.Game && Target.Platform == UnrealTargetPlatform.Win64)
+		{
+			RuntimeDependencies.Add("$(TargetOutputDir)/steam_appid.txt", System.IO.Path.Combine(ModuleDirectory, "steam_appid.txt"), StagedFileType.NonUFS);
+		}
 
 		// Allows includes such as "Core/LETypes.h" from anywhere in the module.
 		PublicIncludePaths.Add(ModuleDirectory);

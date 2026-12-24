@@ -47,6 +47,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "LastExit|Power") int32 GetPowerRequired() const { return PowerRequired; }
 	UFUNCTION(BlueprintPure, Category = "LastExit|Power") bool HasPower() const { return PowerRunning >= PowerRequired; }
 
+	/** The horde: 0 calm, 1 it is coming, 2 it is here; which one it is, and seconds until the phase ends. */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Horde") int32 GetSurgePhase() const { return SurgePhase; }
+	UFUNCTION(BlueprintPure, Category = "LastExit|Horde") int32 GetSurgeWave() const { return SurgeWave; }
+	UFUNCTION(BlueprintPure, Category = "LastExit|Horde") float GetSurgeSeconds() const;
+
 	/** The match waits in the lobby: nobody has a body yet, squads can be changed. */
 	UFUNCTION(BlueprintPure, Category = "LastExit|Lobby") bool IsInLobby() const { return bInLobby; }
 	UFUNCTION(BlueprintPure, Category = "LastExit|Lobby") const FString& GetMatchName() const { return MatchName; }
@@ -61,6 +66,7 @@ public:
 	void SetLobby(bool bNew) { bInLobby = bNew; ForceNetUpdate(); }
 	void SetMatchInfo(const FString& Name, int32 InPlayersPerTeam, bool bMates, uint8 Zombies) { MatchName = Name; PlayersPerTeam = InPlayersPerTeam; bCompanions = bMates; ZombieLevel = Zombies; }
 	void SetPower(int32 Running, int32 Required) { PowerRunning = Running; PowerRequired = Required; ForceNetUpdate(); }
+	void SetSurge(uint8 Phase, uint8 Wave, float Seconds);
 	void SetMatchPhase(ELEMatchPhase NewPhase, float Duration);
 	void SetWinningTeam(uint8 TeamId) { WinningTeam = TeamId; }
 	void SetNumTeams(int32 InNumTeams) { NumTeams = InNumTeams; }
@@ -105,6 +111,15 @@ protected:
 
 	UPROPERTY(Replicated)
 	float MatchEndServerTime = -1.f;
+
+	UPROPERTY(Replicated)
+	uint8 SurgePhase = 0;
+
+	UPROPERTY(Replicated)
+	uint8 SurgeWave = 0;
+
+	UPROPERTY(Replicated)
+	float SurgeEndServerTime = -1.f;
 
 	UPROPERTY(Replicated)
 	int32 PowerRunning = 0;

@@ -102,6 +102,7 @@ private:
 	/** What each menu entry does, shown while it is lit. */
 	TArray<TPair<TSharedPtr<SWidget>, const TCHAR*>> MenuNotes;
 	FLEHostOptions HostOptions;
+	void ChooseMap(int32 Map);
 	FString Address;
 	int32 SettingsTab = 0;
 	uint32 ServersShown = 0;

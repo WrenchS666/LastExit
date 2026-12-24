@@ -54,3 +54,24 @@ Esc / P / Start: menu. Tab / View: scores. Enter: squad chat. In the editor Esc 
 `key <Down|Enter|...>`, `run <file>` (lines `<seconds> <command>`).
 `le.HUD.Debug 1`: movement readout. `le.HUD.Show 0`: nothing on the picture.
 Test: `Tools/run_menu_test.py`.
+
+## Playing with friends elsewhere (Steam)
+
+With the Steam client running, HOST MATCH opens a Steam lobby and the traffic goes through Steam's network (`SteamSocketsNetDriver`):
+no open port, no VPN. Friends see it under JOIN MATCH, or type the STEAM CODE from the lobby. Without Steam, or with "ADDRESS ONLY",
+everything is as before (`IpNetDriver`, port 7777). App id 480 is Valve's public test application; a release needs its own
+(`steam_appid.txt`, `DefaultEngine.ini`). `-nosteam` on the command line turns it off. Two games with one Steam account cannot see each
+other's lobby: test with two accounts.
+
+## Revive (key 5)
+
+0 HP = down: crawling, ignored by zombies. **5** (d-pad down on a gamepad while somebody is down) gets people up again:
+
+- **You are down:** your AI teammate sprints to you, kneels and gets you up (4 s, 50 HP, 2.5 s without damage).
+- **The AI teammate is down:** stand next to it, press 5 and stay within 2.3 m for 4 s.
+- **Another player of the squad is down:** your AI teammate goes to the nearest one.
+
+Leaving, being knocked over or a wall in between stops it. Server-side: `ALECharacter::StartReviveBy / UpdateRevive`, order
+`ELECompanionOrder::Revive`. Test: `le.Test.Down me|mate|all`, then `le.Companion.Order 5`.
+
+The host's lobby has **INVITE STEAM FRIEND** (Steam overlay, friend list) next to the Steam code.

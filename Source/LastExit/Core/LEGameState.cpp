@@ -22,6 +22,9 @@ void ALEGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME(ALEGameState, PlayersPerTeam);
 	DOREPLIFETIME(ALEGameState, MatchStartServerTime);
 	DOREPLIFETIME(ALEGameState, MatchEndServerTime);
+	DOREPLIFETIME(ALEGameState, SurgePhase);
+	DOREPLIFETIME(ALEGameState, SurgeWave);
+	DOREPLIFETIME(ALEGameState, SurgeEndServerTime);
 	DOREPLIFETIME(ALEGameState, PowerRunning);
 	DOREPLIFETIME(ALEGameState, PowerRequired);
 	DOREPLIFETIME(ALEGameState, ExtractionZone);
@@ -34,6 +37,19 @@ float ALEGameState::GetPhaseTimeRemaining() const
 		return -1.f;
 	}
 	return FMath::Max(0.f, PhaseEndServerTime - static_cast<float>(GetServerWorldTimeSeconds()));
+}
+
+void ALEGameState::SetSurge(uint8 Phase, uint8 Wave, float Seconds)
+{
+	SurgePhase = Phase;
+	SurgeWave = Wave;
+	SurgeEndServerTime = static_cast<float>(GetServerWorldTimeSeconds()) + Seconds;
+	ForceNetUpdate();
+}
+
+float ALEGameState::GetSurgeSeconds() const
+{
+	return SurgeEndServerTime < 0.f ? 0.f : FMath::Max(0.f, SurgeEndServerTime - static_cast<float>(GetServerWorldTimeSeconds()));
 }
 
 float ALEGameState::GetMatchSeconds() const

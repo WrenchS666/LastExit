@@ -4,6 +4,7 @@
 #include "Core/LEGameState.h"
 #include "Core/LEPlayerController.h"
 #include "Core/LEPlayerState.h"
+#include "Core/LESessionSubsystem.h"
 #include "Core/LEUserSettings.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -75,12 +76,12 @@ void SLEHudView::Tick(const FGeometry& G, const double Now, const float DeltaTim
 		const bool bOurs = Self && Caller == Self->GetTeamId();
 		if (Phase == ELEMatchPhase::InProgress)
 		{
-			Say(FString(TEXT("GET OUT OF GRAYHOLLOW")), GS->GetPowerRequired() > 0 ? FString(TEXT("Start the generators. Then the hospital roof.")) : FString(), Bone, 5.f);
+			Say(FString(TEXT("GET OUT OF ")) + LEMaps::Of(GS->GetWorld()).Title, GS->GetPowerRequired() > 0 ? FString::Printf(TEXT("Start the generators. Then the %s roof."), *FString(LEMaps::Of(GS->GetWorld()).ExitBuilding).ToLower()) : FString(), Bone, 5.f);
 			LEPlayInterfaceSound(TEXT("Start"));
 		}
 		else if (Phase == ELEMatchPhase::ExtractionAvailable && LastPhase == ELEMatchPhase::InProgress)
 		{
-			Say(FString(TEXT("EXTRACTION OPEN")), FString(TEXT("Your whole squad on the hospital roof calls the helicopter.")), Exit, 5.f);
+			Say(FString(TEXT("EXTRACTION OPEN")), FString::Printf(TEXT("Your whole squad on the %s roof calls the helicopter."), *FString(LEMaps::Of(GS->GetWorld()).ExitBuilding).ToLower()), Exit, 5.f);
 			LEPlayInterfaceSound(TEXT("Alert"));
 		}
 		else if (Phase == ELEMatchPhase::ExtractionAvailable)
@@ -98,10 +99,24 @@ void SLEHudView::Tick(const FGeometry& G, const double Now, const float DeltaTim
 	if (LastPower >= 0 && GS->GetPowerRunning() > LastPower && Phase == ELEMatchPhase::InProgress)
 	{
 		Say(FString::Printf(TEXT("%s  %d / %d"), TEXT("GENERATOR RUNNING"), GS->GetPowerRunning(), GS->GetPowerRequired()),
-			GS->HasPower() ? FString(TEXT("The hospital gates are open.")) : FString(), Amber);
+			GS->HasPower() ? FString::Printf(TEXT("The %s gates are open."), *FString(LEMaps::Of(GS->GetWorld()).ExitBuilding).ToLower()) : FString(), Amber);
 		LEPlayInterfaceSound(TEXT("Start"));
 	}
 	LastPower = GS->GetPowerRunning();
+	const int32 Surge = GS->GetSurgePhase();
+	if (LastSurge >= 0 && Surge != LastSurge)
+	{
+		if (Surge == 1)
+		{
+			Say(FString(TEXT("THEY ARE COMING")), FString::Printf(TEXT("Horde %d. Get off the street or keep moving."), GS->GetSurgeWave()), Red, 5.f);
+			LEPlayInterfaceSound(TEXT("Alert"));
+		}
+		else if (Surge == 0)
+		{
+			Say(FString(TEXT("IT IS QUIET AGAIN")), FString(TEXT("Not for long.")), Bone, 4.f);
+		}
+	}
+	LastSurge = Surge;
 	LastPhase = Phase;
 	bPhaseKnown = true;
 
@@ -121,6 +136,7 @@ void SLEHudView::Tick(const FGeometry& G, const double Now, const float DeltaTim
 	}
 	NextLook = Now + 0.08;
 	Prompt.Reset();
+	PromptKey = TEXT("E");
 	bHookPoint = false;
 	Companion.Reset();
 	if (!Me)
@@ -139,7 +155,15 @@ void SLEHudView::Tick(const FGeometry& G, const double Now, const float DeltaTim
 	{
 		return;
 	}
-	if (const ALEButton* Button = Me->FindInteractTarget())
+	if (const ALECharacter* Mate = Companion.Get(); Mate && Me->CanRevive(Mate))
+	{
+		if (Mate->GetReviveProgress() <= 0.f)
+		{
+			Prompt = TEXT("REVIVE TEAMMATE");
+			PromptKey = TEXT("5");
+		}
+	}
+	else if (const ALEButton* Button = Me->FindInteractTarget())
 	{
 		const ALEPowerStation* Station = Cast<ALEPowerStation>(Button);
 		if (!Station)
@@ -269,7 +293,7 @@ void SLEHudView::PaintObjective(const FFrame& F) const
 		}
 		else
 		{
-			Line = FString(TEXT("REACH THE HOSPITAL ROOF"));
+			Line = FString::Printf(TEXT("REACH THE %s ROOF"), LEMaps::Of(F.GS->GetWorld()).ExitBuilding);
 			Side = Left > 0.f ? FString(TEXT("OPENS IN ")) + Clock(Left) : FString();
 		}
 		break;
@@ -290,6 +314,12 @@ void SLEHudView::PaintObjective(const FFrame& F) const
 	}
 	const float X = F.W * 0.5f;
 	float Y = EdgeY - 6.f;
+	if (F.GS->GetSurgePhase() > 0)
+	{
+		const bool bHere = F.GS->GetSurgePhase() == 2;
+		const float Pulse = 0.82f + 0.18f * FMath::Sin(static_cast<float>(FPlatformTime::Seconds()) * (bHere ? 5.f : 9.f));
+		F.P.Text(bHere ? FString::Printf(TEXT("HORDE %d   %s"), F.GS->GetSurgeWave(), *Clock(F.GS->GetSurgeSeconds())) : FString(TEXT("HORDE INCOMING")), X, Y + 64.f, Font(EFace::Bold, 22.f, 40), A(FLinearColor(1.f, 0.16f, 0.09f), Pulse), 0.5f, true);
+	}
 	F.P.Text(Line, X, Y, Font(EFace::Bold, 26.f, 20), C, 0.5f, true);
 	Y += 44.f;
 	const int32 Need = F.GS->GetPowerRequired();
@@ -331,8 +361,8 @@ void SLEHudView::PaintSquad(const FFrame& F) const
 	const ALECharacter* Mate = Companion.Get();
 	if (Mate && F.Me)
 	{
-		static const TCHAR* Orders[] = { TEXT("FOLLOWING"), TEXT("MOVING"), TEXT("HOLDING"), TEXT("REGROUPING"), TEXT("DISTRACTING"), TEXT("COMING BACK") };
-		const int32 I = FMath::Clamp(static_cast<int32>(Mate->GetCompanionOrderState()), 0, 5);
+		static const TCHAR* Orders[] = { TEXT("FOLLOWING"), TEXT("MOVING"), TEXT("HOLDING"), TEXT("REGROUPING"), TEXT("DISTRACTING"), TEXT("COMING BACK"), TEXT("REVIVING") };
+		const int32 I = FMath::Clamp(static_cast<int32>(Mate->GetCompanionOrderState()), 0, 6);
 		const float D = FVector::Dist(Mate->GetActorLocation(), F.Me->GetActorLocation()) / 100.f;
 		Rows.Add({ FString(TEXT("AI TEAMMATE")), (Mate->IsDowned() ? FString(TEXT("DOWN")) : FString(Orders[I])) + TEXT("  ") + Metres(D), Mate->IsDowned() ? Red : Bone, A(Bone, 0.7f) });
 	}
@@ -347,7 +377,7 @@ void SLEHudView::PaintSquad(const FFrame& F) const
 	}
 	if (Mate)
 	{
-		F.P.Text(FString(TEXT("[1] MOVE  [2] HOLD  [3] REGROUP  [4] DISTRACT")), EdgeX + 14.f, Y + 1.f, Font(EFace::Mono, 12.f), A(Bone, 0.8f), 0.f, true);
+		F.P.Text(FString(TEXT("[1] MOVE  [2] HOLD  [3] REGROUP  [4] DISTRACT  [5] REVIVE")), EdgeX + 14.f, Y + 1.f, Font(EFace::Mono, 12.f), A(Bone, 0.8f), 0.f, true);
 	}
 }
 
@@ -537,7 +567,7 @@ void SLEHudView::PaintCentre(const FFrame& F) const
 		F.P.Slab(X0, Y0, 38.f, 38.f, Bone);
 		FPainter On = F.P;
 		On.Layer++;
-		On.Text(TEXT("E"), X0 + 19.f, Y0 + (38.f - Measure(TEXT("E"), Big).Y) * 0.5f, Big, Ink, 0.5f);
+		On.Text(PromptKey, X0 + 19.f, Y0 + (38.f - Measure(PromptKey, Big).Y) * 0.5f, Big, Ink, 0.5f);
 		F.P.Text(Prompt, X0 + 50.f, Y0 + (38.f - Measure(Prompt, Big).Y) * 0.5f, Big, Bone, 0.f, true);
 	}
 	if (F.GS->GetMatchPhase() == ELEMatchPhase::Starting)
@@ -549,7 +579,28 @@ void SLEHudView::PaintCentre(const FFrame& F) const
 	if (F.Me && F.Me->IsDowned())
 	{
 		F.P.Text(FString(TEXT("YOU ARE DOWN")), X, F.H * 0.60f, Font(EFace::Heavy, 46.f, 20), Red, 0.5f, true);
-		F.P.Text(FString(TEXT("You can only crawl. Zombies lose interest.")), X, F.H * 0.60f + 74.f, Font(EFace::Semi, 17.f), Bone, 0.5f, true);
+		const ALECharacter* Mate = Companion.Get();
+		const bool bMateUp = Mate && !Mate->IsDowned();
+		if (F.Me->GetReviveProgress() <= 0.f)
+		{
+			F.P.Text(FString(!bMateUp ? TEXT("You can only crawl. Zombies lose interest.") : Mate->GetCompanionOrderState() == ELECompanionOrder::Revive
+				? TEXT("Your teammate is on the way.") : TEXT("Press 5: your teammate gets you back up.")), X, F.H * 0.60f + 74.f, Font(EFace::Semi, 17.f), Bone, 0.5f, true);
+		}
+	}
+	// Somebody is being helped up: the player, or their teammate by the player.
+	{
+		const ALECharacter* Mate = Companion.Get();
+		const bool bMe = F.Me && F.Me->GetReviveProgress() > 0.f;
+		const float Part = bMe ? F.Me->GetReviveProgress() : F.Me && Mate && F.Me->CanRevive(Mate) ? Mate->GetReviveProgress() : 0.f;
+		if (Part > 0.f)
+		{
+			const float BW = 320.f, BY = F.H * 0.60f + 78.f;
+			F.P.Text(FString(bMe ? TEXT("GETTING YOU UP") : TEXT("REVIVING  -  STAY CLOSE")), X, BY, Font(EFace::MonoBold, 13.f, 60), Bone, 0.5f, true);
+			F.P.Box(X - BW * 0.5f, BY + 26.f, BW, 6.f, A(Ink, 0.7f));
+			FPainter On = F.P;
+			On.Layer++;
+			On.Box(X - BW * 0.5f, BY + 26.f, BW * Part, 6.f, Lit);
+		}
 	}
 
 	const float Age = static_cast<float>(F.Now - ToastStart);
@@ -619,7 +670,7 @@ void SLEHudView::PaintScores(const FFrame& F) const
 	P.Layer += 3;
 	P.Sheet(X, Y0, PW, PH);
 	P.Layer += 2;
-	const FString Name = F.GS->GetMatchName().IsEmpty() ? FString(TEXT("GRAYHOLLOW")) : F.GS->GetMatchName();
+	const FString Name = F.GS->GetMatchName().IsEmpty() ? FString(LEMaps::Of(F.GS->GetWorld()).Title) : F.GS->GetMatchName();
 	P.Text(Name.ToUpper(), X + 28.f, Y0 + 14.f, Font(EFace::Bold, 24.f, 20), Bone);
 	P.Text(Clock(F.GS->GetMatchSeconds()), X + PW - 28.f, Y0 + 24.f, Font(EFace::MonoBold, 15.f), Bone, 1.f);
 	const FSlateFontInfo Head = Font(EFace::Mono, 10.f, 40);

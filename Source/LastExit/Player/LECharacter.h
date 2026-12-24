@@ -179,12 +179,38 @@ public:
 	ALECharacter* GetCompanion() const;
 	void SetCompanion(ALECharacter* InCompanion) { Companion = InCompanion; }
 
-	/** Server: applies order key 1-4 (from ALEPlayerController::Server_CompanionOrder). */
+	/** Server: applies order key 1-5 (from ALEPlayerController::Server_CompanionOrder). */
 	void ApplyCompanionOrder(uint8 OrderKey, const FVector& Target);
 
-	/** Owner: issues order 1-4 to the AI teammate at the point the view looks at (keys 1-4, le.Companion.Order). */
+	/** Owner: issues order 1-5 to the AI teammate at the point the view looks at (keys 1-5, le.Companion.Order). */
 	void IssueCompanionOrder(int32 OrderKey);
 	void QueueCompanionOrder(int32 OrderKey) { PendingCompanionOrder = OrderKey; }
+
+	// ---------- Revive (key 5) ----------
+
+	/** Seconds next to a downed teammate until they are back up. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LastExit|Revive")
+	float ReviveTime = 4.f;
+
+	/** The helper has to stay this close (cm). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LastExit|Revive")
+	float ReviveRange = 230.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LastExit|Revive")
+	float ReviveHealth = 50.f;
+
+	/** Seconds without damage after getting up. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "LastExit|Revive")
+	float ReviveProtection = 2.5f;
+
+	/** Server: Helper starts (or keeps on) getting this downed character up. False when that is not possible. */
+	bool StartReviveBy(ALECharacter* Helper);
+
+	/** 0-1 while somebody is reviving this character (replicated). */
+	float GetReviveProgress() const { return ReviveProgress / 100.f; }
+
+	/** On their feet, near enough and not cut off by a wall. */
+	bool CanRevive(const ALECharacter* Downed) const;
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void PossessedBy(AController* NewController) override;
@@ -466,6 +492,14 @@ protected:
 	UPROPERTY(Replicated)
 	uint8 CompanionOrderState = 0;
 
+	/** Server: counts up while the helper stays close; stops as soon as they leave or go down. */
+	void UpdateRevive(float DeltaSeconds);
+	TWeakObjectPtr<ALECharacter> ReviveHelper;
+	float ReviveElapsed = 0.f;
+
+	UPROPERTY(Replicated)
+	uint8 ReviveProgress = 0;
+
 	TWeakObjectPtr<ALECharacter> Companion;
 	int32 PendingCompanionOrder = 0;
 
@@ -500,6 +534,7 @@ protected:
 	void HandleCompanionOrder2() { IssueCompanionOrder(2); }
 	void HandleCompanionOrder3() { IssueCompanionOrder(3); }
 	void HandleCompanionOrder4() { IssueCompanionOrder(4); }
+	void HandleCompanionOrder5() { IssueCompanionOrder(5); }
 
 private:
 	void EnsureDefaultInput();

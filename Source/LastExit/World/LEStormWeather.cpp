@@ -2,13 +2,24 @@
 
 #include "Camera/PlayerCameraManager.h"
 #include "Components/AudioComponent.h"
+#include "Core/LESessionSubsystem.h"
+#include "Core/LEUserSettings.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/ExponentialHeightFog.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
+#include "HAL/IConsoleManager.h"
 #include "Math/RandomStream.h"
+
+static TAutoConsoleVariable<float> CVarFog(
+	TEXT("le.Fog"), -1.f,
+	TEXT("Thick fog: how many metres one can see (nothing at all beyond that). 0: only the level's own haze. Below 0: as the map wants it."),
+	ECVF_Cheat);
 
 ALEStormWeather::ALEStormWeather()
 {
@@ -45,6 +56,18 @@ void ALEStormWeather::BeginPlay()
 		SetActorTickEnabled(false);
 		return;
 	}
+	for (TActorIterator<AExponentialHeightFog> It(GetWorld()); It; ++It)
+	{
+		Fog = It->GetComponent();
+		if (Fog)
+		{
+			ClearDensity = Fog->FogDensity;
+			ClearFalloff = Fog->FogHeightFalloff;
+			ClearDistance = Fog->VolumetricFogDistance;
+			break;
+		}
+	}
+	UpdateFog();
 	if (RainOutside)
 	{
 		OutsideLoop = UGameplayStatics::SpawnSound2D(this, RainOutside, 0.01f, 1.f, 0.f, nullptr, true, false);
@@ -58,8 +81,26 @@ void ALEStormWeather::BeginPlay()
 void ALEStormWeather::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	UpdateFog();
 	UpdateLightning();
 	UpdateSound(DeltaSeconds);
+}
+
+void ALEStormWeather::UpdateFog()
+{
+	const float Wanted = CVarFog.GetValueOnGameThread();
+	const float Metres = Wanted < 0.f ? LEMaps::Of(GetWorld()).Fog : Wanted;
+	if (!Fog || FMath::IsNearlyEqual(Metres, FogMetres))
+	{
+		return;
+	}
+	FogMetres = Metres;
+	const bool bThick = Metres > 0.f;
+	// The renderer lets 2^(-density / 1000 * cm) of the picture through: 3 % is left at that distance. Nearly the same
+	// thickness on a roof as in the street, so climbing up does not lift anybody out of it.
+	Fog->SetFogDensity(bThick ? 5000.f / (FMath::Max(3.f, Metres) * 100.f) : ClearDensity);
+	Fog->SetFogHeightFalloff(bThick ? 0.01f : ClearFalloff);
+	Fog->SetVolumetricFogDistance(bThick ? FMath::Clamp(Metres * 250.f, 2000.f, 5500.f) : ClearDistance);
 }
 
 void ALEStormWeather::UpdateLightning()
@@ -115,12 +156,19 @@ void ALEStormWeather::UpdateSound(float DeltaSeconds)
 		Blocked += GetWorld()->LineTraceTestByChannel(Eye, Eye + Offset + FVector(0.0, 0.0, 4500.0), ECC_Visibility, Params) ? 1 : 0;
 	}
 	Cover = FMath::FInterpTo(Cover, Blocked / 4.f, DeltaSeconds, 3.f);
+	// Rain is never steady: showers of 10-30 s pass over (the same for everybody).
+	const AGameStateBase* GS = GetWorld()->GetGameState();
+	const float Now = static_cast<float>(FMath::Fmod(GS ? GS->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds(), 3600.0));
+	const float Shower = 1.f + 0.35f * FMath::PerlinNoise1D(Now * 0.07f) + 0.12f * FMath::PerlinNoise1D(Now * 0.31f + 40.f);
+	const ULEUserSettings* Settings = ULEUserSettings::Get();
+	const float Volume = Shower * (Settings ? FMath::Clamp(Settings->WeatherVolume, 0.f, 1.f) : 0.8f);
 	if (OutsideLoop)
 	{
-		OutsideLoop->SetVolumeMultiplier(FMath::Lerp(0.75f, 0.16f, Cover));
+		// Equal power on the way through a door, so that it does not dip.
+		OutsideLoop->SetVolumeMultiplier(FMath::Max(0.001f, Volume * FMath::Max(0.1f, FMath::Sqrt(1.f - Cover))));
 	}
 	if (InsideLoop)
 	{
-		InsideLoop->SetVolumeMultiplier(0.02f + 0.55f * Cover);
+		InsideLoop->SetVolumeMultiplier(FMath::Max(0.001f, Volume * 0.75f * FMath::Sqrt(Cover)));
 	}
 }

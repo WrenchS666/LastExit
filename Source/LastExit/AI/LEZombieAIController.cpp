@@ -1,5 +1,6 @@
 #include "AI/LEZombieAIController.h"
 
+#include "Core/LESessionSubsystem.h"
 #include "AI/LEZombieCharacter.h"
 #include "AI/LEZombieSubsystem.h"
 #include "Core/LETypes.h"
@@ -76,6 +77,14 @@ ALEZombieAIController::ALEZombieAIController(const FObjectInitializer& ObjectIni
 void ALEZombieAIController::OnPossess(APawn* InPawn)
 {
 	Super::OnPossess(InPawn);
+	// The fog differs from map to map, and they see no better than the players.
+	const float Sight = LEMaps::Of(GetWorld()).ZombieSight;
+	if (SightConfig && Perception && !FMath::IsNearlyEqual(SightConfig->SightRadius, Sight))
+	{
+		SightConfig->SightRadius = Sight;
+		SightConfig->LoseSightRadius = Sight * 1.4f;
+		Perception->ConfigureSense(*SightConfig);
+	}
 	if (UCrowdFollowingComponent* Crowd = Cast<UCrowdFollowingComponent>(GetPathFollowingComponent()))
 	{
 		Crowd->SetCrowdSeparation(true, false);
@@ -205,6 +214,10 @@ bool ALEZombieAIController::MayChase(const AActor* Player) const
 	if (Dist < 350.f && Up < 150.f)
 	{
 		return true; // bumping into one always wakes it
+	}
+	if (Me->IsHordeMember())
+	{
+		return true;
 	}
 	int32 After = 0;
 	if (const ULEZombieSubsystem* Sub = ULEZombieSubsystem::Get(this))
@@ -416,7 +429,7 @@ void ALEZombieAIController::ThinkChase(ALEZombieCharacter* Me, AActor* Victim, d
 	const float EngageDistance = 600.f;
 	if (Dist < EngageDistance && Sub)
 	{
-		const bool bClaimed = Sub->ClaimAttackSlot(Victim, Me, FMath::Max(1, CVarZombieMaxAttackers.GetValueOnGameThread()), 900.f);
+		const bool bClaimed = Sub->ClaimAttackSlot(Victim, Me, FMath::Max(1, CVarZombieMaxAttackers.GetValueOnGameThread() + (Me->IsHordeMember() ? 1 : 0)), 900.f);
 		if (bClaimed && !bHasSlot)
 		{
 			bHasSlot = true;

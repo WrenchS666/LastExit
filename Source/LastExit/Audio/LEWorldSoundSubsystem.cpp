@@ -6,6 +6,7 @@
 #include "Animation/AnimSequenceBase.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/AudioComponent.h"
+#include "Core/LEUserSettings.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -128,7 +129,7 @@ void ULEWorldSoundSubsystem::OnWorldBeginPlay(UWorld& World)
 	{
 		if (USoundBase* Bed = LoadObject<USoundBase>(nullptr, TEXT("/Game/LastExit/Audio/S_Forest_Wind.S_Forest_Wind")))
 		{
-			Wind = UGameplayStatics::SpawnSound2D(this, Bed, 0.6f, 1.f, 0.f, nullptr, false, false);
+			Wind = UGameplayStatics::SpawnSound2D(this, Bed, 0.3f, 1.f, 0.f, nullptr, false, false);
 		}
 	}
 }
@@ -364,7 +365,10 @@ void ULEWorldSoundSubsystem::UpdateForest(const FVector& Ear, float DeltaTime)
 	{
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(LEForestCover), false);
 		const bool bRoof = GetWorld()->LineTraceTestByChannel(Ear + FVector(0.0, 0.0, 40.0), Ear + FVector(0.0, 0.0, 900.0), ECC_Visibility, Params);
-		Wind->SetVolumeMultiplier(FMath::FInterpTo(Wind->VolumeMultiplier, bRoof ? 0.16f : 0.6f, DeltaTime, 2.f));
+		// Under the rain, not on top of it.
+		const ULEUserSettings* Settings = ULEUserSettings::Get();
+		const float Volume = (bRoof ? 0.1f : 0.38f) * (Settings ? FMath::Clamp(Settings->WeatherVolume, 0.f, 1.f) : 0.8f);
+		Wind->SetVolumeMultiplier(FMath::Max(0.001f, FMath::FInterpTo(Wind->VolumeMultiplier, Volume, DeltaTime, 2.f)));
 	}
 	ForestTimer -= DeltaTime;
 	if (ForestTimer > 0.f)

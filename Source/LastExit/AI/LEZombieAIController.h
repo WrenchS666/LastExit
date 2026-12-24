@@ -82,10 +82,10 @@ public:
 	bool IsInCombat() const { return State == ELEZombieState::Chase || State == ELEZombieState::Attack || State == ELEZombieState::Search; }
 
 	UPROPERTY(EditAnywhere, Category = "LastExit|Zombie AI")
-	float SightRadius = 2100.f;
+	float SightRadius = 1800.f; // le.Fog 35: about half as far as the players see the light of the signs
 
 	UPROPERTY(EditAnywhere, Category = "LastExit|Zombie AI")
-	float LoseSightRadius = 2700.f;
+	float LoseSightRadius = 2500.f;
 
 	UPROPERTY(EditAnywhere, Category = "LastExit|Zombie AI")
 	float SightHalfAngle = 60.f;

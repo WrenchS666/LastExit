@@ -56,7 +56,7 @@ private:
 
 	// Looked up a few times per second, not every frame.
 	double NextLook = 0.0;
-	FString Prompt;
+	FString Prompt, PromptKey;
 	bool bHookPoint = false;
 	FVector HookPoint = FVector::ZeroVector;
 	TWeakObjectPtr<ALECharacter> Companion;
@@ -64,6 +64,7 @@ private:
 	float LastHealth = -1.f;
 	float Hurt = 0.f;
 	int32 LastPower = -1;
+	int32 LastSurge = -1;
 	ELEMatchPhase LastPhase = ELEMatchPhase::WaitingForPlayers;
 	bool bPhaseKnown = false;
 
