@@ -69,10 +69,12 @@ def house(spec):
     return m
 
 
-def ground():
-    m = kit.Mesh(); n = 8; s = 2 * HALF / n
-    for i in range(n):
-        for j in range(n): a, b = -HALF + i * s, -HALF + j * s; m.poly([(a, b, 0), (a + s, b, 0), (a + s, b + s, 0), (a, b + s, 0)], "Asphalt", col=True)
+def ground(cut=()):
+    """The street, in plates; cut: openings of the subway."""
+    m = kit.Mesh(); n = 8; s = 2 * HALF / n; xs, ys = (sorted({-HALF + i * s for i in range(n + 1)} | {v for c in cut for v in (c[a], c[a + 2])}) for a in (0, 1))
+    for a, c in zip(xs, xs[1:]):
+        for b, d in zip(ys, ys[1:]):
+            if c - a > .5 and d - b > .5 and not any(q[0] < (a + c) / 2 < q[2] and q[1] < (b + d) / 2 < q[3] for q in cut): m.poly([(a, b, 0), (c, b, 0), (c, d, 0), (a, d, 0)], "Asphalt", col=True)
     return m
 
 
@@ -122,6 +124,7 @@ class Quarter(FC.Quarter):
 
 
 FC.SHELLS, FC.HOUSES, FC.PASSAGES = SHELLS, HOUSES, PASSAGES
+import routes as RT  # noqa: E402
 
 
 def row(Q, a0, a1, front, facing, rnd, folder, houses=.4, tall=0, corners=True):
@@ -139,7 +142,7 @@ def row(Q, a0, a1, front, facing, rnd, folder, houses=.4, tall=0, corners=True):
         x, y = Q.w(front, cur) if facing == "E" else Q.w(cur + wd if flip else cur, front)
         yaw = {"S": 0, "N": 180, "E": 90}[facing] + 90 * Q.k
         if name is None: name = "Passage4"
-        b = FC.place_building(Q.L, name, x, y, yaw, rnd, folder); b.update(X0=cur, X1=cur + wd, Y=front, facing=facing); out.append(b); cur += wd
+        b = FC.place_building(Q.L, name, x, y, yaw, rnd, folder); b.update(X0=cur, X1=cur + wd, Y=front, facing=facing, k=Q.k, folder=folder); out.append(b); cur += wd
     return out
 
 
@@ -184,12 +187,6 @@ def quarter(L, k):
     for r, _m in rows[:-2]:
         for b in r:
             if "Walkup" in b["mesh"]: L.put("FireEscape%d" % b["floors"], *on(b, b["w"] / 2), PAVE, b["yaw"], folder="FireEscapes", tags=("Climbable",))
-    for i in range(0, len(BLOCKS) * 2, 2):       # planks over the alley between two roofs of one height
-        for a in rows[i][0]:
-            for b in rows[i + 1][0]:
-                X = (max(a["X0"], b["X0"]) + min(a["X1"], b["X1"])) / 2
-                if a["floors"] == b["floors"] and min(a["X1"], b["X1"]) - max(a["X0"], b["X0"]) > 3 and "passage" not in (a["kind"], b["kind"]):
-                    Q.put("Plank3", X, a["Y"] + 12.5, PAVE + a["floors"] * FLOOR_H + 101, 0, folder="RoofRoutes"); break
     # landmark with the generator
     x0, y0, x1, y1 = SITE; name, fn, dims = SITE_BUILDERS[k]
     ox, oy = (x0 + x1) / 2 - dims[0] / 2, (y0 + y1) / 2 - dims[1] / 2
@@ -258,6 +255,15 @@ def pavements(L):
     return m
 
 
+_shapes = {}
+
+
+def shape(n):
+    """Kit mesh by its short name, built once."""
+    if n not in _shapes: _shapes[n] = (RT.piece(n) or (lambda: PT.shell(SHELLS[n]) if n in SHELLS else house(HOUSES[n]) if n in HOUSES else sites.passage(*PASSAGES[n]) if n in PASSAGES else KIT[n]()))()
+    return _shapes[n]
+
+
 def build_level():
     L = Level(); L.steam = []
     for k in range(4): quarter(L, k)
@@ -266,13 +272,18 @@ def build_level():
     for n in ("Pavements", "Ground", "RoadPaint"): L.put(n, 0, 0, 0, 0, folder="Ground")
     for k in range(4):                            # the hotel glows over the roofs
         a = FC.rot(0, -1200, k); L.put("Flat13", a[0], a[1], 2100, 90 * k, folder="Neon"); L.put("Flat13", a[0] * 1.02, a[1] * 1.02, 480, 90 * k, folder="Neon"); L.put("Blade2", *FC.rot(900, -1200, k), 700, 90 * k, folder="Neon")
+    RT.apply(L, FC, Quarter, shape)
     return L
 
 
 def all_meshes(L=None):
     out = {"SM_CT_" + n: (lambda s=s: PT.shell(s)) for n, s in SHELLS.items()}
     out.update({"SM_CT_" + n: (lambda s=s: house(s)) for n, s in HOUSES.items()}); out.update({"SM_CT_" + n: (lambda a=a: sites.passage(*a)) for n, a in PASSAGES.items()})
-    out.update({"SM_CT_" + n: f for n, f in KIT.items()}); out["SM_CT_Pavements"] = lambda: pavements(L or build_level())
+    out.update({"SM_CT_" + n: f for n, f in KIT.items()})
+    L = L or build_level(); out["SM_CT_Pavements"] = lambda: pavements(L); out["SM_CT_Ground"] = lambda: ground(L.cut)
+    for n in {i["mesh"] for i in L.items}:
+        f = RT.piece(n.replace("SM_CT_", ""))
+        if f: out[n] = f
     return out
 
 
@@ -304,8 +315,8 @@ def main(out):
     for s in L.stations: cv2.drawMarker(im, P(s["x"], s["y"]), (0, 255, 255), cv2.MARKER_STAR, 34, 4)
     for q in L.gates: cv2.circle(im, P(q["x"], q["y"]), 9, (0, 140, 255), -1)
     o = P(-HALF - 200, -HALF - 200); e = P(HALF + 200, HALF + 200); cv2.imwrite(os.path.join(out, "ct_plan.png"), im[o[1]:e[1], o[0]:e[0]])
-    up = FC.roofs(L, lambda n: cache["SM_CT_" + n]); print("breakers", [(r["station"], r["dist"]) for r in up["breakers"]], "ways up", len(up["ways"]))
-    json.dump(dict(roofs=up, items=L.items, ladders=L.ladders, glass=L.glass, lamps=L.lamps, neon=L.neon, steam=L.steam, spawns=L.spawns, zones=L.zones, stations=L.stations, gates=L.gates, fires=L.fires, extraction=L.extraction, half=HALF, height_max=4000.0), open(os.path.join(out, "ct_level.json"), "w"))
+    up = L.up; print("routes", L.routes); print("breakers", [(r["station"], r["dist"]) for r in up["breakers"]], "ways up", len(up["ways"]))
+    json.dump(dict(roofs=up, items=L.items, ladders=L.ladders, glass=L.glass, lamps=L.lamps, neon=L.neon, steam=L.steam, spawns=L.spawns, zones=L.zones, stations=L.stations, gates=L.gates, fires=L.fires, extraction=L.extraction, links=L.net.links, half=HALF, height_max=4000.0), open(os.path.join(out, "ct_level.json"), "w"))
     tri = lambda n: sum(len(p[0]) - 2 for p in cache[n].polys)
     print("items %d, buildings %d (houses %d), neon lights %d, lamps %d, ladders %d, glass %d, zones %d (population %d)" % (len(L.items), len(L.buildings), sum(b["kind"] == "house" for b in L.buildings), len(L.neon), len(L.lamps), len(L.ladders), len(L.glass), len(L.zones), sum(z["pop"] for z in L.zones)))
     print("meshes", len(kitted), "triangles in the level %.2f M" % (sum(tri(i["mesh"]) for i in L.items if i["mesh"] in cache) / 1e6), "largest", sorted(((tri(n), n) for n in kitted), reverse=True)[:6])

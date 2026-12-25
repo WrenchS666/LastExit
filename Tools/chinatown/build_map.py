@@ -22,7 +22,7 @@ sys.modules.pop("slots", None)
 import slots as SL  # noqa: E402
 
 _src = open(os.path.join(PROJECT, "Tools", "forestcity", "build_map.py"), encoding="utf-8").read()
-_src = _src[:_src.index("def write_log")].replace('"ForestCity/', '"Chinatown/').replace("cast_shadows=post", "cast_shadows=False").replace("fc_level.json", "ct_level.json")
+_src = _src[:_src.index("def write_log")].replace('"ForestCity/', '"Chinatown/').replace("cast_shadows=post", "cast_shadows=False").replace("fc_level.json", "ct_level.json").replace("V(0, 0, 1700))", "V(0, 0, 1550))").replace("H / 100.0, 19.0)", "H / 100.0, 21.0)")      # the subway belongs to the nav mesh
 B = {"__name__": "ct_base", "STAGES": []}
 exec(compile(_src, "forestcity/build_map.py", "exec"), B)
 FC_DST, DST = B["DST"], "/Game/LastExit/Environment/Chinatown"
@@ -178,7 +178,7 @@ def neon(D):
     for i, l in enumerate(D["neon"]):
         a = B["spawn"](unreal.PointLight, "Neon_%d" % i, F, V(l["x"], l["y"], l["z"])); c = a.point_light_component
         c.set_mobility(unreal.ComponentMobility.MOVABLE); r, g, b = l["rgb"]
-        put(c, intensity_units=unreal.LightUnits.CANDELAS, intensity=30.0 if l["big"] else 17.0, attenuation_radius=1150.0 if l["big"] else 850.0, source_radius=20.0, source_length=120.0 if l["big"] else 60.0, cast_shadows=False,
+        put(c, intensity_units=unreal.LightUnits.CANDELAS, intensity=30.0 if l["big"] else 17.0, attenuation_radius=700.0 if l.get("under") else 1150.0 if l["big"] else 850.0, source_radius=20.0, source_length=120.0 if l["big"] else 60.0, cast_shadows=False,
             volumetric_scattering_intensity=.9 if l["big"] else .45, light_color=unreal.Color(r=r, g=g, b=b, a=255), max_draw_distance=4800.0, max_distance_fade_range=900.0)
     plane, steam = EAL.load_asset("/Engine/BasicShapes/Plane.Plane"), load("Materials/M_CT_Steam")
     for i, (x, y, z) in enumerate(D["steam"]):

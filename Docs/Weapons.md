@@ -60,3 +60,5 @@ the effect and multicasts the shot. Hit-scan, no bullet drop.
 
 The kick is decided on the server (0.21 s after the press); the kicker's own machine plays thud and jolt at that moment if somebody stands there; the leg is moved by `FLEAnimNode_WeaponArms::SolveKick`. The hook is a predicted custom
 movement mode (`PhysGrapple`, FLAG_Custom_2): client and server find the point from the view sent with the move. Test: `Tools/run_abilities_test.py`.
+
+The pistol kills by body part; `le.Weapon.Lethal 0` brings back the rule that it only knocks down.

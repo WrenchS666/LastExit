@@ -169,3 +169,8 @@ wheel, text (`Companion follow`).
 **Autonomy**: follows a sprinting owner, uses parkour routes through smart links (fire escapes, vaults), reacts to
 threats, revives the owner, moves to extraction when it starts.
 **Limits**: never teleports during play, never damages its team, not invulnerable, cannot extract alone.
+
+## Body physics (`ULEZombieBody`, `Tools/build_zombie_physics.py`)
+A hit pushes the place it meets (Struck), a lost balance makes the body limp with muscles that follow the fall clip of the wound
+(Limp), then it lies (Still) and gets up from the way it lies. `PA_Zombie`: 17 bodies. The server decides damage, balance and
+falls (`Posture` is replicated); bones are simulated on every machine by itself. Limits: `le.Zombies.MaxRagdolls` 12, `le.Zombies.MaxCorpses` 16.

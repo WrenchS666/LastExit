@@ -1,4 +1,4 @@
-"""LAST EXIT - exports every Chinatown mesh (and its collision mesh) as FBX: python3 build_kit.py <out_dir> [name part]"""
+"""LAST EXIT - exports every Chinatown mesh (and its collision mesh) as FBX: python3 build_kit.py <out_dir> [name parts, comma separated]"""
 import os
 import sys
 
@@ -11,7 +11,7 @@ out, only = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else ""
 os.makedirs(out, exist_ok=True)
 L = CT.build_level(); used = {i["mesh"] for i in L.items} | {g["mesh"] for g in L.gates}
 for name, fn in sorted(CT.all_meshes(L).items()):
-    if name not in used or only not in name: continue
+    if name not in used or not any(o in name for o in only.split(",")): continue
     bpy.ops.wm.read_factory_settings(use_empty=True); m = fn()
     TB.export(TB.to_object(name, m.polys), os.path.join(out, name + ".fbx"))
     if m.col:

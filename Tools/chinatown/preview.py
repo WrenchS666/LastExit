@@ -40,6 +40,7 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 D = json.load(open(os.path.join(W, "ct_level.json"))); fns = CT.all_meshes(); cache = {}; import numpy as np  # noqa: E401
 f = np.array(tgt[:2]) - np.array(eye[:2]); f = f / np.linalg.norm(f)
 def near(x, y, size):
+    if os.environ.get("VIEWS"): return any(np.hypot(x - v[1], y - v[2]) < 6500 and (x - v[1]) * (v[4] - v[1]) + (y - v[2]) * (v[5] - v[2]) > -2e6 for v in json.loads(os.environ["VIEWS"]))
     d = np.array([x, y]) - np.array(eye[:2]); return np.hypot(*d) < 9000 and d @ f > -1500 - size
 for it in D["items"]:
     n = it["mesh"]
@@ -60,9 +61,10 @@ for it in D["items"]:
     for me in cache[n]:
         o = bpy.data.objects.new(n, me); s = it["scale"]
         o.matrix_world = Matrix.Translation((it["x"] / 100, -it["y"] / 100, it["z"] / 100)) @ Euler((math.radians(it["roll"]), -math.radians(it["pitch"]), -math.radians(it["yaw"])), "XYZ").to_matrix().to_4x4() @ Matrix.Diagonal((s, s, s, 1)); bpy.context.scene.collection.objects.link(o)
+VIEWS = json.loads(os.environ.get("VIEWS", "[]"))
 for l in D["neon"] + [dict(x=l["x"], y=l["y"], z=l["z"], rgb=(255, 190, 120) if l["warm"] else (210, 230, 255), big=True) for l in D["lamps"]]:
     if not near(l["x"], l["y"], 0): continue
     d = bpy.data.lights.new("n", "POINT"); d.energy = 190 if l["big"] else 110; d.color = [(v / 255) ** 2.2 for v in l["rgb"]]; d.shadow_soft_size = .25; o = bpy.data.objects.new("n", d); o.location = (l["x"] / 100, -l["y"] / 100, l["z"] / 100); o.visible_camera = False; bpy.context.scene.collection.objects.link(o)
 sc = bpy.context.scene; sc.view_settings.view_transform = "AgX"; sc.view_settings.exposure = .9
 sc.cycles.use_light_tree = True
-TB.camera_render(OUT, eye, tgt, fov=fov, res=(int(rx), int(rx * 9 / 16)), samples=int(spp), sun=.05, sky=(.10, .12, .20), sky_power=.10)
+for OUT, eye, tgt, fov in [(v[0], v[1:4], v[4:7], v[7]) for v in VIEWS] or [(OUT, eye, tgt, fov)]: TB.camera_render(OUT, eye, tgt, fov=fov, res=(int(rx), int(rx * 9 / 16)), samples=int(spp), sun=.05, sky=(.10, .12, .20), sky_power=float(os.environ.get("SKY", .10)))
