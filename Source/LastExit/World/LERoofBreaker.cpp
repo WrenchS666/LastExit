@@ -34,7 +34,7 @@ ALEWayUp::ALEWayUp()
 {
 	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = false;
-	Lamp = LERoof::Light(this, TEXT("Lamp"), 4.5f, 700.f);
+	Lamp = LERoof::Light(this, TEXT("Lamp"), 2.6f, 700.f);
 	RootComponent = Lamp;
 	Lamp->SetLightColor(FLinearColor(0.55f, 1.f, 0.42f));
 	Lamp->SetVolumetricScatteringIntensity(1.8f); // a glow in the fog
@@ -71,7 +71,7 @@ ALERoofBreaker::ALERoofBreaker()
 	Beacon = LERoof::Light(this, TEXT("Beacon"), 9.f, 1500.f);
 	Beacon->SetupAttachment(RootComponent);
 	Beacon->SetRelativeLocation(FVector(-70.f, -66.f, 352.f));
-	Beacon->SetVolumetricScatteringIntensity(5.f); // seen from the street as a glow over the roof, without painting the roof
+	Beacon->SetVolumetricScatteringIntensity(4.f); // seen from the street as a glow over the roof, without painting the roof
 	Glow = LERoof::Light(this, TEXT("Glow"), 1.1f, 320.f);
 	Glow->SetupAttachment(RootComponent);
 	Glow->SetRelativeLocation(FVector(95.f, 0.f, 62.f));
@@ -125,7 +125,7 @@ void ALERoofBreaker::OnRep_On()
 	const FLinearColor Colour = bOn ? FLinearColor(0.1f, 1.f, 0.2f) : FLinearColor(1.f, 0.05f, 0.02f);
 	Beacon->SetLightColor(Colour);
 	Glow->SetLightColor(Colour);
-	Beacon->SetIntensity(bOn ? 6.f : 9.f);
+	Beacon->SetIntensity(bOn ? 2.f : 9.f);
 	Knob->SetRelativeRotation(FRotator(bOn ? 30.f : -45.f, 0.f, 0.f));
 	SetActorTickEnabled(!bOn);
 	if (bOn && bShown && GetNetMode() != NM_DedicatedServer)
@@ -144,7 +144,7 @@ void ALERoofBreaker::Tick(float DeltaSeconds)
 	// An aviation light: a slow swell, out of step with the others.
 	const float T = GetWorld()->GetTimeSeconds() * 0.55f + static_cast<float>(FMath::Frac(GetActorLocation().X * 0.00137));
 	const float Swell = FMath::Pow(FMath::Max(0.f, FMath::Sin(FMath::Frac(T) * UE_PI)), 3.f);
-	Beacon->SetIntensity(1.f + 13.f * Swell);
+	Beacon->SetIntensity(1.f + 9.f * Swell);
 }
 
 void ALERoofBreaker::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const

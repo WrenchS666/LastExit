@@ -197,6 +197,19 @@ void FLEAnimNode_ZombieLife::Update_AnyThread(const FAnimationUpdateContext& Con
 void FLEAnimNode_ZombieLife::Inertialize(FCompactPose& P)
 {
 	const int32 Num = P.GetNumBones();
+	if (Taken.Num() > 0)
+	{
+		Last.SetNumUninitialized(Num);
+		for (const FCompactPoseBoneIndex Bone : P.ForEachBoneIndex())
+		{
+			const int32 Mesh = P.GetBoneContainer().MakeMeshPoseIndex(Bone).GetInt();
+			Last[Bone.GetInt()] = Taken.IsValidIndex(Mesh) ? Taken[Mesh] : P[Bone];
+		}
+		Taken.Reset();
+		Before.Reset();
+		SinceEvaluated = 0.f;
+		bTake = true;
+	}
 	const float Dt = SinceEvaluated;
 	SinceEvaluated = 0.f;
 	if (Dt > 0.4f || Last.Num() != Num)

@@ -61,7 +61,12 @@ An abandoned mill town in a fir forest, at night in a storm, 310 × 310 m. Four 
 * **Teams**: four, one per corner; every team has the same streets, distances and choices.
 * **Way in**: woods with trails, cabins on the old logging road, then the town: brick and concrete blocks, overgrown asphalt, fallen
   trees, yards, fire escapes and plank bridges to the roofs.
-* **Objective**: start 3 of the 4 generators (clock tower, sawmill, church, market hall). Cranking takes 12 s and is heard 60 m away.
+* **Objective**: start 3 of the 4 generators (clock tower, sawmill, church, market hall). Each one is dead until its **breaker on a roof** is
+  thrown: 25 to 45 m away, on the flat roof of a house with a fire escape, under a mast with a red beacon. Cranking takes 12 s and is heard
+  60 m away.
+* **Gas**: every second horde comes with gas in the streets. A siren 24 s before; then whoever is lower than two floors loses 4 health a second
+  for as long as the horde lasts. Fire escapes have a green lamp at the foot, the HUD points to the nearest one (WAY UP). The dead
+  cannot climb them. AI teammates are not hurt.
 * **Then** the two steel gates of the hospital open. No stair goes all the way up: stairs, scaffold stairs, lift shaft, beams
   over a collapsed floor, crates through a ceiling, outside ladder, roof.
 * **Extraction**: helipad on the roof (30 m up), 45 s hold, all living teammates.

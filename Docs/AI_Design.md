@@ -7,7 +7,7 @@ replicated movement and a few bytes of state (see "Replication").
 | Class | Role |
 |---|---|
 | `ALEZombieCharacter` | Mixamo "Warzombie" mesh, types Walker / Runner (see "Movement and attacks"), health 100, attacks in three phases (wind-up / strike / recovery), body-part hit reactions, stagger, knockdown + get-up, player collision (slide = knockdown, sprint = shove), scream, death (corpse removed after 15 s). Per-zombie variety from one replicated seed: scale 0.84–0.97, speeds inside the type's range, walk cycle, idle clip, animation phase. Team 254. |
-| `ULEZombieAnimInstance` | native animation graph (no Anim Blueprint): `Life(Flinch(Lean(Action(UpperBody(Locomotion, upper clip), one-shot))))`. Locomotion = idle / turn-in-place blended with walk → jog → run by speed, all on one stride clock (the same foot leads in every clip, `FLEGaitClip::Measure`; a stride covers the ground the blend covers). Upper-body layer (from Spine up, mesh-space rotation) for hits and alerts while the legs keep walking; one-shot player with chaining (fall → get-up) and early stop; lean into turns and accelerations; procedural flinch (`FLEAnimNode_HitFlinch`); `FLEAnimNode_ZombieLife`: posture, limp and twitches per zombie (seed), head and arms towards its prey (local, cosmetic), fades between unrelated poses. |
+| `ULEZombieAnimInstance` | native animation graph (no Anim Blueprint): `Life(Flinch(Lean(Action(UpperBody(Locomotion, upper clip), one-shot))))`; every change of clip is inertialized in `Life`: the difference to the pose on screen keeps its momentum and dies away on a critically damped spring (half-life 35 ms for a blow, 130 ms back to walking), so nothing cross-fades or pops. One-shots are placed by the world clock: a zombie that comes into view is where the server has it. Locomotion = idle / turn-in-place blended with walk → jog → run by speed, all on one stride clock (the same foot leads in every clip, `FLEGaitClip::Measure`; a stride covers the ground the blend covers). Upper-body layer (from Spine up, mesh-space rotation) for hits and alerts while the legs keep walking; one-shot player with chaining (fall → get-up) and early stop; own clips for turning left and right; lean into turns and accelerations; procedural flinch (`FLEAnimNode_HitFlinch`); `FLEAnimNode_ZombieLife`: posture, limp and twitches per zombie (seed), head and arms towards its prey (local, cosmetic), fades between unrelated poses. |
 | Models | four of our own (`Tools/zombie/make_zombies.py` -> `to_fbx.py` -> `Tools/import_zombies.py`): civilian, bare-chested, hospital patient, road worker; picked by seed, skin and cloth tint in custom primitive data. |
 | `ALEZombieAIController` | AI perception: sight (21 m, 120° cone, players only) and hearing (40 m, 60 m for investigators). Event-driven state machine (perception callbacks) plus a timer whose rate follows the zombie's LOD: Idle → Wander → Investigate (noise) → Chase (sight, alerts zombies within 8 m, 35 % scream) → Attack → Search (last known position, 8 s) → Idle → back to its behaviour. Ignores downed players. Nav mesh only: zombies cannot vault, mantle or climb, so parkour is the escape. |
 | `ALEZombieSpawnZone` | a box in the map owning part of the resident population (area type, initial population, per-zone maximum, behaviour mix, respawn delay / count, leash). |
@@ -107,27 +107,27 @@ Built for fast parkour extraction: zombies are pressure, not walls. Player run 6
 * Idle variety: 4 standing idles (+2 feeding), one per zombie.
 
 ### Hit reactions
-* **Body parts** (from the hit bone, or the height in the capsule): head, arm, leg, torso. Leg hits make the zombie
-  limp (60 % speed, 3 s, 4.5 s when heavy); heavy leg hits knock it down (60 %), heavy head hits 30 %, explosions
-  always. Knockdown = fall + matching get-up (three pairs: back, front, side; each get-up starts in the very pose its fall ends in; chosen by the push direction), ~5–7.5 s on the ground, then the AI continues.
-* **Moving zombies** play light reactions on the upper body only (legs keep walking); standing zombies play the
-  full-body clip; heavy hits always play a full-body clip and stagger for as long as the
-  clip shows it (≤ 1.8 s).
-* **Every hit** (point, radial or generic damage, server only) sets a replicated `FLEZombieHitReact` (serial,
-  quantised direction relative to the zombie's facing, head / heavy / clip flags). Every machine — the listen server
-  directly, clients in `OnRep` — plays the same reaction; late joiners do not replay old ones.
-* **Procedural flinch** (`FLEAnimNode_HitFlinch`): bends Spine → Spine1 → Spine2 → Neck → Head away from the hit
-  (axis = up × hit direction, so every direction blends continuously), with a shoulder twist on side hits; head hits
-  put most of the bend in the neck and head; heavy hits bend further and longer. It is additive on the live pose, so a
-  walking, running or attacking zombie reacts without stopping.
-* **Full-body clips**: `A_Z_Hit_Front/Back/Left/Right`, `A_Z_Hit_Head`, and `A_Z_Stagger_Back/Front` for heavy hits. A clip plays for
-  heavy hits and for light hits on a zombie that stands still and is not attacking or screaming, at most every 0.8 s.
-* **Heavy hits** (≥ 35 damage or radial): cancel a swing in progress (its damage never lands), stagger 0.7 s (path
-  following paused, no attacks), then the zombie continues in the same AI state. Light hits never interrupt an attack
-  or a scream.
-* The AI state itself is not changed by a reaction; the existing rule "turn on whoever shot me" still applies.
-* There is no player weapon yet: reactions are triggered by standard UE damage (`ULEZombieStatics::DamageZombie` in
-  tests), so the pistol only needs to apply point damage with the hit bone.
+A pistol shot or a kick throws a zombie down (`Stun`, no health damage). **How** it goes down depends on where it was hit and from
+which side (`ALEZombieCharacter::Knockdowns`, chosen on the server, replicated as one byte in `FLEZombieHitReact`):
+
+| Hit | From the front | From behind | From the side |
+|---|---|---|---|
+| Head | `Fall_Head`: the skull snaps back, the body drops after it like a plank | `Fall_HeadB`: chin on the chest, flat on its face | as from the front |
+| Chest | `Fall_Chest` (two steps back, too late) or `Fall_Back` | `Fall_Spine` (bent like a bow) or `Fall_Front` | `Fall_Side` / `Fall_SideR` |
+| Belly | `Fall_Gut`: folds, both hands on the hole, knees, over | `Fall_Spine` | `Fall_Gut` |
+| Arm, shoulder | `Fall_ShoulderL` / `R`: torn round, over backwards | `Fall_Front` | `Fall_Side` / `Fall_SideR` |
+| Leg | `Fall_LegL` / `R`: down on that knee, over on that side | the same | the same |
+| Kick | `Fall_Kick`: off its feet, lands 1.6 m further | `Fall_Spine` | `Fall_Side` / `Fall_SideR` |
+
+* **Where** (`ClassifyHit`): the bone the bullet hit; on the upper trunk also how far off the middle (more than 14 cm: the shoulder);
+  without a bone the height.
+* Every fall ends in the first pose of one of four get-ups (back, face, left, right side), so lying, getting up and walking off is one
+  movement. Pushes without a place (a player sliding into it) pick the fall whose body travels most along the push.
+* **What stays**: a shot leg limps (60 % speed for 12 s, uneven steps), a shot arm hangs and no longer reaches, a head stays on one side,
+  a belly stoops (`ULEZombieAnimInstance::Wound`, on every machine).
+* Standard UE damage (`TakeDamage`, not used by the players' weapons): procedural flinch, a directional clip (upper body only while it
+  walks), a stagger from 35 damage on, which cancels a swing.
+* `FLEAnimNode_HitFlinch` bends the spine away from such a hit, on top of whatever it is doing.
 
 **Noise** (`ALECharacter::ReportMovementNoise`, server): sprint footsteps 14 m every 0.35 s, running 6 m, landing
 6–22 m (by impact speed), traversal 9 m, slide 8 m. Walking and crouching are silent.
@@ -137,7 +137,7 @@ move on to other players. Revive comes with the combat phase.
 
 **Commands**: `le.Zombies.Enable 0/1`, `le.Zombies.Max N`, `le.Zombies.Zones 0/1`, `le.Zombies.Ambient N`,
 `le.Zombies.Spawn N [min] [max]`, `le.Zombies.KillAll`, `le.Zombies.Stats`, `le.Zombies.Debug 1`,
-`le.Zombies.HitClips 0/1`, `le.Zombies.ShadowDistance`, `le.Zombies.DrawDistance`, `le.Zombies.PerfLog 1`,
+`le.Zombies.HitClips 0/1`, `le.Zombies.Place <cm ahead>`, `le.Zombies.Hit <region 1-8> [direction] [seconds]`, `le.Zombies.Surge [gas]`, `le.Zombies.ShadowDistance`, `le.Zombies.DrawDistance`, `le.Zombies.PerfLog 1`,
 `le.Zombies.PerfRun [counts]`, `le.Zombies.PerfRunAuto N`, `le.Zombies.MaxAttackers N`, `le.Zombies.Crowd 0/1`,
 `le.Cheat.NoDamage 1`.
 Tools: `Tools/run_zombie_city_test.py` (2-player

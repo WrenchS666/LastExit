@@ -47,8 +47,8 @@ tex = node(d, unreal.MaterialExpressionTextureSample, -700, 0, texture=EAL.load_
 nor = node(d, unreal.MaterialExpressionTextureSample, -700, 300, texture=EAL.load_asset(DST + "/T_LE_Blood_N"), sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
 for t in (tex, nor): MEL.connect_material_expressions(at, "", t, "UVs")
 life = node(d, unreal.MaterialExpressionDecalLifetimeOpacity, -700, 600)
-col = custom(d, "return lerp(float3(0.105, 0.0045, 0.0032), float3(0.036, 0.0018, 0.0014), T);", {"T": (tex, "G")}, F3, -350, -100)
-rough = custom(d, "return lerp(0.55, 0.2, T);", {"T": (tex, "G")}, F1, -350, 60); op = custom(d, "return saturate(C) * L;", {"C": (tex, "R"), "L": (life, "")}, F1, -350, 220)
+col = custom(d, "return lerp(float3(0.105, 0.0045, 0.0032), float3(0.025, 0.0014, 0.0011), T);", {"T": (tex, "G")}, F3, -350, -100)
+rough = custom(d, "return lerp(0.55, 0.16, T);", {"T": (tex, "G")}, F1, -350, 60); op = custom(d, "return saturate(C) * L;", {"C": (tex, "R"), "L": (life, "")}, F1, -350, 220)
 for e, o, q in ((col, "", MP.MP_BASE_COLOR), (rough, "", MP.MP_ROUGHNESS), (op, "", MP.MP_OPACITY), (nor, "RGB", MP.MP_NORMAL)): MEL.connect_material_property(e, o, q)
 MEL.recompile_material(d); EAL.save_loaded_asset(d)
 

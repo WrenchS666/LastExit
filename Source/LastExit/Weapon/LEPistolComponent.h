@@ -66,8 +66,9 @@ struct FLEHandContact
  *  - Walls push it back and up; it cannot fire while pressed against one.
  *  - Both hands are on it through FLEAnimNode_WeaponArms (the same body everyone sees); it hangs from the right hand, so
  *    sprinting, vaulting and falling carry it naturally.
- *  - Role: it knocks down, it does not kill. A hit puts a zombie or an enemy player on the ground and stuns them
- *    (ALEZombieCharacter::Stun, ALECharacter::ApplyKnockdown). Teammates are not affected.
+ *  - Role: a 9 mm. What a hit does to a zombie depends on the place (ALEZombieCharacter::Wounds: health and balance); an enemy
+ *    player is put on the ground (ALECharacter::ApplyKnockdown). Teammates are not affected. le.Weapon.Lethal 0: zombies are
+ *    never killed, every hit puts them on the ground for ZombieStunTime.
  * Networking: the owner fires at once and sends the shot; the server validates rate, ammunition, position, direction and
  * line of sight, applies the effect and tells everyone else to show it.
  */
@@ -80,7 +81,11 @@ public:
 	ULEPistolComponent();
 
 	// ---------- Role ----------
-	/** Seconds a hit zombie lies stunned on the ground (the fall and the get-up come on top). */
+	/** Damage of one bullet before the place it hits is counted (ALEZombieCharacter::Wounds). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Role")
+	float Damage = 34.f;
+
+	/** With le.Weapon.Lethal 0: seconds a hit zombie lies on the ground (the fall and the get-up come on top). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Role")
 	float ZombieStunTime = 9.f;
 
@@ -146,7 +151,15 @@ public:
 
 	/** Muzzle flip (degrees/s), backwards kick (cm/s) and permanent climb (degrees) of one shot. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Handling")
-	FVector Recoil = FVector(230.f, 75.f, 0.9f);
+	FVector Recoil = FVector(290.f, 105.f, 1.15f);
+
+	/** Share of the climb the hands bring back by themselves, and how fast (1/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Handling")
+	FVector2D RecoilReturn = FVector2D(0.62f, 5.5f);
+
+	/** Fired faster than the hands settle, each shot kicks this much more than the one before (up to three times). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Handling")
+	float RecoilBuildUp = 0.16f;
 
 	/** Free length needed in front of the hands (cm); closer walls push the gun back, then up. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LastExit|Pistol|Handling")
@@ -288,6 +301,9 @@ private:
 	FLEWeaponSpring Rotation; // roll, pitch, yaw (degrees)
 	FVector LastVelocity = FVector::ZeroVector;
 	FVector2D PendingClimb = FVector2D::ZeroVector;
+	FVector2D ClimbToReturn = FVector2D::ZeroVector;
+	float Heat = 0.f;           // shots the hands have not settled from
+	float SinceShot = 10.f;
 	float StepPhase = 0.f;
 	float SwayTime = 0.f;
 	float SlideTime = 1.f;    // seconds since the slide started moving

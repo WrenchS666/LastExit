@@ -29,6 +29,8 @@ struct FLEAnimNode_ZombieLife : public FAnimNode_Base
 	 *  new movement instead of fading, and nothing pops. HalfLife: seconds until half of the difference is gone. */
 	uint32 BlendSerial = 0;
 	float HalfLife = 0.1f;
+	/** A pose from outside (local, by mesh bone): counts as the one on screen, at rest. Used up by the next evaluation. */
+	TArray<FTransform> Taken;
 
 	float Weight = 1.f;        // everything below; 0 far away, lying down or dead
 	float Hunch = 0.f;         // spine forward

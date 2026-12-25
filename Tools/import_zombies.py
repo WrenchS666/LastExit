@@ -125,6 +125,7 @@ def main():
     unreal.SystemLibrary.execute_console_command(None, "Interchange.FeatureFlags.Import.FBX false")
     old = EAL.load_asset(OLD)
     skeleton = old.get_editor_property("skeleton")
+    body = EAL.load_asset(DST + "/PA_Zombie") if EAL.does_asset_exist(DST + "/PA_Zombie") else old.get_editor_property("physics_asset")  # Tools/build_zombie_physics.py
     pngs = sorted(f for f in os.listdir(SRC) if f.endswith(".png"))
     for i in range(0, len(pngs), 3):
         run([task(f, f[:-4]) for f in pngs[i:i + 3]])
@@ -142,7 +143,7 @@ def main():
     for n in NAMES:
         o = unreal.FbxImportUI()
         for k, v in (("import_mesh", True), ("import_as_skeletal", True), ("mesh_type_to_import", unreal.FBXImportType.FBXIT_SKELETAL_MESH), ("skeleton", skeleton),
-                     ("import_materials", False), ("import_textures", False), ("import_animations", False), ("create_physics_asset", False), ("physics_asset", old.get_editor_property("physics_asset"))):
+                     ("import_materials", False), ("import_textures", False), ("import_animations", False), ("create_physics_asset", False), ("physics_asset", body)):
             o.set_editor_property(k, v)
         d = o.get_editor_property("skeletal_mesh_import_data")
         for k, v in (("update_skeleton_reference_pose", False), ("use_t0_as_ref_pose", False), ("import_morph_targets", False), ("preserve_smoothing_groups", True),
@@ -161,7 +162,7 @@ def main():
             s.set_editor_property("material_interface", m)
             new.append(s)
         mesh.set_editor_property("materials", new)
-        mesh.set_editor_property("physics_asset", old.get_editor_property("physics_asset"))
+        mesh.set_editor_property("physics_asset", body)
         p = pose_of(mesh)
         both = [b for b in ref if b in p]
         worst = max(((p[b][0] - ref[b][0]).length(), b) for b in both)

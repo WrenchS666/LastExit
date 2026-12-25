@@ -45,7 +45,7 @@ void ULEZombieAnimInstance::NativeInitializeAnimation()
 }
 
 void ULEZombieAnimInstance::PlayOneShot(UAnimSequenceBase* Sequence, bool bHoldLastFrame, float PlayRate, float StartTime,
-	UAnimSequenceBase* Next, float NextRate, float EndTime, float NextDelay, float HalfLife)
+	UAnimSequenceBase* Next, float NextRate, float EndTime, float NextDelay, float HalfLife, float Delay)
 {
 	if (!Sequence)
 	{
@@ -62,7 +62,7 @@ void ULEZombieAnimInstance::PlayOneShot(UAnimSequenceBase* Sequence, bool bHoldL
 		OneShotLength += FMath::Max(0.f, NextDelay); // lies in the last pose until the next clip starts
 	}
 	OneShotElapsed = 0.f;
-	OneShotBegan = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	OneShotBegan = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0) + Delay; // holds its first pose until then
 	bOneShotHold = bHoldLastFrame && !Next;
 	QueuedSequence = Next;
 	QueuedRate = NextRate;
@@ -267,7 +267,7 @@ void ULEZombieAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		}
 		if (OneShotSequence)
 		{
-			OneShotTime = FMath::Min(OneShotStart + OneShotElapsed * OneShotRate, OneShotEnd);
+			OneShotTime = FMath::Clamp(OneShotStart + OneShotElapsed * OneShotRate, OneShotStart, OneShotEnd);
 		}
 	}
 
@@ -446,10 +446,15 @@ void FLEZombieAnimInstanceProxy::Initialize(UAnimInstance* InAnimInstance)
 void FLEZombieAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds)
 {
 	FAnimInstanceProxy::PreUpdate(InAnimInstance, DeltaSeconds);
-	const ULEZombieAnimInstance* Instance = Cast<ULEZombieAnimInstance>(InAnimInstance);
+	ULEZombieAnimInstance* Instance = Cast<ULEZombieAnimInstance>(InAnimInstance);
 	if (!Instance)
 	{
 		return;
+	}
+	if (Instance->TakenPose.Num() > 0)
+	{
+		Life.Taken = MoveTemp(Instance->TakenPose);
+		Instance->TakenPose.Reset();
 	}
 	// Late spine-bone discovery (mesh assigned after the instance was created).
 	if (!bUpperLayerReady && !Instance->SpineBone.IsNone() && UpperLayer.LayerSetup.Num() > 0)

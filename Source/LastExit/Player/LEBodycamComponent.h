@@ -273,6 +273,7 @@ private:
 	float LandingOffset = 0.f;
 	float LandingVelocity = 0.f;
 
+	float ShotBack = 0.f;
 	float JoltPitch = 0.f;
 	float JoltRoll = 0.f;
 	float ActionHeadWeight = 0.75f;

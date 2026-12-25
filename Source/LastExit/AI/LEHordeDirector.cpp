@@ -7,6 +7,8 @@
 #include "Core/LEGameState.h"
 #include "Core/LETeamSpawnPoint.h"
 #include "Core/LETypes.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/DamageEvents.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -150,7 +152,7 @@ static FAutoConsoleCommand CmdZombiesPlace(
 
 static FAutoConsoleCommandWithWorldAndArgs CmdZombiesHit(
 	TEXT("le.Zombies.Hit"),
-	TEXT("Server: the zombie nearest to the player is shot: le.Zombies.Hit <region 1-8, see ELEHitRegion> [degrees the shot travels, 180 = from its front] [seconds on the ground]."),
+	TEXT("Server: the zombie nearest to the player is shot: le.Zombies.Hit <region 1-8, see ELEHitRegion> [degrees the shot travels, 180 = from its front] [seconds on the ground] [damage: a real bullet instead of a knockdown]."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		const APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
@@ -167,6 +169,24 @@ static FAutoConsoleCommandWithWorldAndArgs CmdZombiesHit(
 		{
 			const ELEHitRegion Region = static_cast<ELEHitRegion>(FMath::Clamp(Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 2, 0, 8));
 			const FVector Travel = FRotator(0.0, Best->GetActorRotation().Yaw + (Args.Num() > 1 ? FCString::Atof(*Args[1]) : 180.f), 0.0).Vector();
+			if (Args.Num() > 3 && FCString::Atof(*Args[3]) > 0.f)
+			{
+				// As a bullet of that damage would.
+				static const TCHAR* Bones[] = { TEXT("Spine"), TEXT("Head"), TEXT("Spine2"), TEXT("Spine"), TEXT("LeftArm"), TEXT("RightArm"), TEXT("LeftLeg"), TEXT("RightLeg"), TEXT("Spine") };
+				FPointDamageEvent Hit;
+				Hit.Damage = FCString::Atof(*Args[3]);
+				Hit.ShotDirection = Travel;
+				for (int32 i = 0; i < Best->GetMesh()->GetNumBones(); ++i)
+				{
+					const FName Bone = Best->GetMesh()->GetBoneName(i);
+					if (Bone.ToString().EndsWith(Bones[static_cast<int32>(Region)])) { Hit.HitInfo.BoneName = Bone; break; }
+				}
+				Hit.HitInfo.ImpactPoint = Best->GetMesh()->GetBoneLocation(Hit.HitInfo.BoneName) - Travel * 10.0;
+				Best->TakeDamage(Hit.Damage, Hit, PC->GetPawn()->GetController(), PC->GetPawn());
+				Best->Strike(Hit.HitInfo.BoneName, Hit.HitInfo.ImpactPoint, Travel);
+				UE_LOG(LogLastExitGame, Display, TEXT("[Server] test shot at %s: health %.0f balance %.0f %s"), *Best->GetName(), Best->GetHealth(), Best->GetBalance(), *Best->GetLastHitReactDescription());
+				return;
+			}
 			const bool bDown = Best->Stun(Travel, Args.Num() > 2 ? FCString::Atof(*Args[2]) : 1.f, nullptr, Region);
 			UE_LOG(LogLastExitGame, Display, TEXT("[Server] test hit on %s: %s %s"), *Best->GetName(), bDown ? TEXT("down") : TEXT("no"), *Best->GetLastHitReactDescription());
 		}

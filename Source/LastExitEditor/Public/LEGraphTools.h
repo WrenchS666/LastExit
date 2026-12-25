@@ -7,6 +7,7 @@
 #include "LEGraphTools.generated.h"
 
 class UBlueprint;
+class USkeletalMesh;
 
 UCLASS()
 class ULEGraphTools : public UBlueprintFunctionLibrary
@@ -36,4 +37,12 @@ public:
 	/** Compiles a Blueprint and returns "ok" or the compiler's error summary. */
 	UFUNCTION(BlueprintCallable, Category = "LastExit|Editor")
 	static FString CompileBlueprint(UBlueprint* Blueprint);
+
+	/**
+	 * Builds (or rebuilds) the physics asset at AssetPath from Tools/zombie/physics_body.py's file - capsules, weights, joints
+	 * with their limits, which parts touch each other - in the bone space of Meshes[0], and gives it to all Meshes.
+	 * The caller saves. Returns "ok ..." or what is wrong.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "LastExit|Editor")
+	static FString BuildPhysicsBody(const TArray<USkeletalMesh*>& Meshes, const FString& AssetPath, const FString& JsonFile);
 };

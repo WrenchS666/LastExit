@@ -207,7 +207,15 @@ void ULEAbilityComponent::ApplyKickHit()
 		const FVector Push = (Forward + (Pawn->GetActorLocation() - From).GetSafeNormal2D()).GetSafeNormal2D();
 		if (ALEZombieCharacter* Zombie = Cast<ALEZombieCharacter>(Pawn))
 		{
-			Down += Zombie->Stun(Push, KickStunTime, Character, ELEHitRegion::Boot) ? 1 : 0;
+			if (Zombie->IsLimp())
+			{
+				Zombie->Stomp(Push, 30.f, Character->GetController());
+				++Down;
+			}
+			else
+			{
+				Down += Zombie->Stun(Push, KickStunTime, Character, ELEHitRegion::Boot) ? 1 : 0;
+			}
 		}
 		else if (ALECharacter* Other = Cast<ALECharacter>(Pawn))
 		{

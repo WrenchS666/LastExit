@@ -112,9 +112,40 @@ struct FLEZombieHitReact
 	static constexpr uint8 FlagClip = 2;
 	static constexpr uint8 FlagKnockdown = 4;
 	static constexpr uint8 FlagUpperBody = 8;
+	static constexpr uint8 FlagLimp = 16; // the fall is physics (ULEZombieBody); Variant: the clip its muscles follow
 
 	float GetRelativeYaw() const { return static_cast<float>(DirectionByte) * (360.f / 256.f); }
 	static uint8 QuantizeYaw(float Yaw) { return static_cast<uint8>(FMath::RoundToInt(FRotator::ClampAxis(Yaw) * (256.f / 360.f)) & 0xFF); }
+};
+
+/**
+ * Whether the body is on the ground as physics, and how it got up: state, so a client that missed the fall (or has only just
+ * seen this zombie) ends up with the same thing. The place comes with the actor's own movement. 3 bytes.
+ */
+USTRUCT(BlueprintType)
+struct FLEZombiePosture
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	uint8 Serial = 0;
+
+	UPROPERTY()
+	uint8 bDown = 0;
+
+	/** ELELie it got up from. */
+	UPROPERTY()
+	uint8 Lie = 0;
+};
+
+/** What a hit in one place does: share of the weapon's damage, and of the balance (100) it costs. */
+USTRUCT(BlueprintType)
+struct FLEZombieWound
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Zombie") float Damage = 1.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Zombie") float Balance = 35.f;
 };
 
 /** Which side the hit came from, derived from the relative yaw of the shot direction. */

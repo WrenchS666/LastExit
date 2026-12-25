@@ -36,8 +36,14 @@ on a ladder the gun is holstered, hands and feet take the rungs in turn (rails a
 **Body:** `FLEAnimNode_WeaponArms` puts both hands on the gun on the body everyone sees (measured from the skeleton's
 reference pose, grip data in `FLEGripPose::Pistol`). The gun hangs from the right hand.
 
-**Physics:** casings and dropped magazines are physics bodies; a hit body gets the impulse on a short partial ragdoll
-(`ULEBodyJoltComponent`, `le.Weapon.BodyJolt 0` turns it off).
+**A hit** (`Weapon/LEHitEffects`, on every machine; the shooter's own does not wait for the server): the bullet's push through a short
+partial ragdoll at the bone (`ULEBodyJoltComponent`, not for legs), blood mist and drops both ways, a hole that stays on the body, a stain on
+the wall behind it and on the ground, a pool where it comes to lie; the sound of the place (flesh, skull, limb), for the shooter also dry and
+close over the ringing of the shot. Then the server throws the zombie down in the way that fits the place (`AI_Design.md`, Hit reactions).
+There is no hit marker: body, blood and sound say it. `le.Weapon.Blood 0` and `le.Weapon.BodyJolt 0` turn the parts off.
+Art: `Tools/make_blood.py` -> `Tools/import_blood.py`; sounds: `Tools/make_recorded_sounds.py` (`S_Hit_*`, `S_Blood_Splat_*`).
+
+**Physics:** casings and dropped magazines are physics bodies.
 
 **Networking:** the owner fires at once and sends muzzle, direction, hit point and target. The server checks state,
 ammunition, rate, distance of the muzzle, angle to the view, distance of the point to the target and line of sight, applies
@@ -52,5 +58,5 @@ the effect and multicasts the shot. Hit-scan, no bullet drop.
 | V | front kick: up to 3 zombies (or players of another team) in front within 2.1 m go down; 4 s cooldown |
 | Q / LB | grapple hook: 4 to 28 m, pulls to the point in view (small `o` when it would hold), Space lets go; 6 s cooldown |
 
-The kick is decided on the server (0.21 s after the press); the leg is moved by `FLEAnimNode_WeaponArms::SolveKick`. The hook is a predicted custom
+The kick is decided on the server (0.21 s after the press); the kicker's own machine plays thud and jolt at that moment if somebody stands there; the leg is moved by `FLEAnimNode_WeaponArms::SolveKick`. The hook is a predicted custom
 movement mode (`PhysGrapple`, FLAG_Custom_2): client and server find the point from the view sent with the move. Test: `Tools/run_abilities_test.py`.

@@ -184,6 +184,95 @@ int32 ULEZombieSubsystem::CountAttackSlots(AActor* Target) const
 	return Holders ? Holders->Num() : 0;
 }
 
+static TAutoConsoleVariable<int32> CVarMaxRagdolls(
+	TEXT("le.Zombies.MaxRagdolls"), 12,
+	TEXT("Zombies that may be falling or lying as physics at once (server); more than that fall by their clips."),
+	ECVF_Default);
+
+static TAutoConsoleVariable<int32> CVarMaxCorpses(
+	TEXT("le.Zombies.MaxCorpses"), 16,
+	TEXT("Dead zombies that may lie about (server); the oldest go first."),
+	ECVF_Default);
+
+#if !UE_BUILD_SHIPPING
+static FAutoConsoleCommandWithWorldAndArgs CmdZombieBodies(
+	TEXT("le.Zombies.Bodies"),
+	TEXT("Logs where every zombie's body is on this machine, to compare two of them: le.Zombies.Bodies [every seconds] [times]."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		const ULEZombieSubsystem* Sub = ULEZombieSubsystem::Get(World);
+		if (!Sub)
+		{
+			return;
+		}
+		auto Dump = [](const ULEZombieSubsystem* From)
+		{
+			FString Line;
+			for (const TWeakObjectPtr<ALEZombieCharacter>& Z : From->GetZombies())
+			{
+				if (Z.IsValid())
+				{
+					const FVector B = Z->GetBodyLocation(), A = Z->GetActorLocation();
+					Line += FString::Printf(TEXT(" %d:%s:%.0f,%.0f,%.0f:%.0f"), Z->GetVariantSeed(), Z->IsDead() ? TEXT("dead") : Z->IsLimp() ? TEXT("down") : TEXT("up"), B.X, B.Y, B.Z, FVector::Dist2D(A, B));
+				}
+			}
+			UE_LOG(LogLastExitGame, Display, TEXT("[Bodies] %.2f physics %d corpses %d |%s"), (FDateTime::UtcNow() - FDateTime(2026, 1, 1)).GetTotalSeconds(), From->CountBodies().X, From->CountBodies().Y, *Line);
+		};
+		Dump(Sub);
+		if (Args.Num() > 1)
+		{
+			TSharedRef<int32> Left = MakeShared<int32>(FCString::Atoi(*Args[1]));
+			TSharedRef<FTimerHandle> Handle = MakeShared<FTimerHandle>();
+			TWeakObjectPtr<const ULEZombieSubsystem> Weak(Sub);
+			World->GetTimerManager().SetTimer(*Handle, FTimerDelegate::CreateLambda([Dump, Left, Handle, Weak]()
+			{
+				if (Weak.IsValid())
+				{
+					Dump(Weak.Get());
+					if (--*Left <= 0) { Weak->GetWorld()->GetTimerManager().ClearTimer(*Handle); }
+				}
+			}), FMath::Max(0.1f, FCString::Atof(*Args[0])), true);
+		}
+	}), ECVF_Cheat);
+#endif
+
+FIntPoint ULEZombieSubsystem::CountBodies() const
+{
+	FIntPoint Out(0, 0);
+	for (const TWeakObjectPtr<ALEZombieCharacter>& Z : Zombies)
+	{
+		if (Z.IsValid())
+		{
+			Out.X += Z->IsLimp() && !Z->GetFlesh()->IsStill() ? 1 : 0;
+			Out.Y += Z->IsDead() ? 1 : 0;
+		}
+	}
+	return Out;
+}
+
+bool ULEZombieSubsystem::MayFall() const
+{
+	return CountBodies().X < CVarMaxRagdolls.GetValueOnGameThread();
+}
+
+void ULEZombieSubsystem::LimitCorpses()
+{
+	ALEZombieCharacter* Oldest = nullptr;
+	int32 Count = 0;
+	for (const TWeakObjectPtr<ALEZombieCharacter>& Z : Zombies)
+	{
+		if (Z.IsValid() && Z->IsDead())
+		{
+			++Count;
+			Oldest = !Oldest || Z->GetDiedAt() < Oldest->GetDiedAt() ? Z.Get() : Oldest;
+		}
+	}
+	if (Oldest && Count > CVarMaxCorpses.GetValueOnGameThread())
+	{
+		Oldest->Destroy();
+	}
+}
+
 int32 ULEZombieSubsystem::CountAlive() const
 {
 	int32 Count = 0;

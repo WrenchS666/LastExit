@@ -98,6 +98,10 @@ public:
 	 *  0.035, an attack 0.08, back to walking 0.12. */
 	void SwingInto(float HalfLife) { PoseHalfLife = HalfLife; ++PoseSwingSerial; }
 
+	/** The next pose takes over from this one (local transforms by mesh bone): a body that was physics until now. */
+	void TakePose(TArray<FTransform>&& Local) { TakenPose = MoveTemp(Local); }
+	TArray<FTransform> TakenPose;
+
 	/** What a shot leaves behind for as long as it stands: a leg that limps, an arm that hangs, a head on one side. */
 	void Wound(ELEHitRegion Region);
 
@@ -109,7 +113,7 @@ public:
 
 	/** Full-body one-shot. StartTime skips into the clip; Next (optional) plays right after it (fall -> get up). */
 	void PlayOneShot(UAnimSequenceBase* Sequence, bool bHoldLastFrame, float PlayRate = 1.f, float StartTime = 0.f,
-		UAnimSequenceBase* Next = nullptr, float NextRate = 1.f, float EndTime = -1.f, float NextDelay = 0.f, float HalfLife = 0.08f);
+		UAnimSequenceBase* Next = nullptr, float NextRate = 1.f, float EndTime = -1.f, float NextDelay = 0.f, float HalfLife = 0.08f, float Delay = 0.f);
 
 	/** Ends the current one-shot early with a blend out (cancelled attack). */
 	void StopOneShot(float BlendOut = 0.2f);

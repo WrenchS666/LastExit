@@ -103,8 +103,10 @@ void ULEBodycamComponent::AddTraversalJolt(float Strength)
 
 void ULEBodycamComponent::AddWeaponJolt(float Strength)
 {
-	ShotPitch += 0.55f * Strength;
-	ShotRoll += FMath::FRandRange(-0.7f, 0.7f) * Strength;
+	// The camera sits on the chest: the shoulder comes back into it, sharp and gone within a tenth of a second.
+	ShotPitch += 0.8f * Strength;
+	ShotRoll += (FMath::RandBool() ? 1.f : -1.f) * FMath::FRandRange(0.45f, 0.95f) * Strength;
+	ShotBack += 0.95f * Strength;
 }
 
 void ULEBodycamComponent::OnTraversalStarted(ELETraversalType Type, float ObstacleHeight)
@@ -222,6 +224,7 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	JoltRoll = FMath::FInterpTo(JoltRoll, 0.f, DeltaTime, 5.f);
 	ShotPitch = FMath::FInterpTo(ShotPitch, 0.f, DeltaTime, 16.f);
 	ShotRoll = FMath::FInterpTo(ShotRoll, 0.f, DeltaTime, 13.f);
+	ShotBack = FMath::FInterpTo(ShotBack, 0.f, DeltaTime, 11.f);
 
 	// ---- Sprint: lean into the run and widen the view a little ----
 	const bool bSprinting = LEMove && LEMove->IsSprinting() && bGrounded;
@@ -354,7 +357,7 @@ void ULEBodycamComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 
 	const float K = MotionIntensity;
 	const float LandingScale = bHeadFollow ? 0.35f : 1.f; // the land animation already moves the head
-	const FVector OffsetLocation(0.f, BobY * K, (BobZ + LandingOffset * LandingScale) * K);
+	const FVector OffsetLocation(-FMath::Min(ShotBack, 2.4f) * K, BobY * K, (BobZ + LandingOffset * LandingScale) * K);
 	const FRotator OffsetRotation((NoisePitch - JoltPitch - CurrentLean + LandingOffset * 0.25f * LandingScale) * K, NoiseYaw * K, (StepRoll + CurrentRoll + JoltRoll) * K);
 
 	// Free aim: the view trails behind the gun (ULEPistolComponent), a shot shakes it.

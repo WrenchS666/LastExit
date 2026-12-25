@@ -58,6 +58,13 @@ public:
 	const TArray<TWeakObjectPtr<ALEZombieCharacter>>& GetZombies() const { return Zombies; }
 	int32 CountAlive() const;
 
+	/** Server: room for one more body that falls as physics (le.Zombies.MaxRagdolls at a time; the rest fall by their clips). */
+	bool MayFall() const;
+	/** Server: beyond le.Zombies.MaxCorpses the oldest ones go. */
+	void LimitCorpses();
+	/** Bodies that are physics right now / corpses, on this machine. */
+	FIntPoint CountBodies() const;
+
 	/** Starts a fresh measurement window (independent of the le.Zombies.PerfLog window). */
 	void BeginCapture() { BeginWindow(Capture); }
 	/** Summary of the window since BeginCapture (one line, key=value pairs). */

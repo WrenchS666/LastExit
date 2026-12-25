@@ -11,6 +11,9 @@ public class LastExitEditor : ModuleRules
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine" });
 		PrivateDependencyModuleNames.AddRange(new string[] {
 			"UnrealEd",
+			"AssetRegistry",
+			"Json",
+			"PhysicsCore",
 			"BlueprintGraph",
 			"Kismet",
 			"KismetCompiler",

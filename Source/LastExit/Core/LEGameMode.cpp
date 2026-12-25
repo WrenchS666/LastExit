@@ -461,6 +461,29 @@ void ALEGameMode::SpawnCompanionFor(ALECharacter* Leader)
 }
 
 #if !UE_BUILD_SHIPPING
+static FAutoConsoleCommandWithWorldAndArgs GLETestGather(TEXT("le.Test.Gather"), TEXT("Server: every player next to the host, 1.2 m apart, looking the same way."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		const APlayerController* Host = World && World->GetAuthGameMode() ? World->GetFirstPlayerController() : nullptr;
+		const APawn* Middle = Host ? Host->GetPawn() : nullptr;
+		if (!Middle)
+		{
+			return;
+		}
+		const FRotator Flat(0.0, Host->GetControlRotation().Yaw, 0.0);
+		int32 Place = 0;
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			APlayerController* PC = It->Get();
+			if (PC && PC != Host && PC->GetPawn())
+			{
+				PC->GetPawn()->TeleportTo(Middle->GetActorLocation() + Flat.RotateVector(FVector(0.0, 120.0 * ++Place, 0.0)), Flat, false, true);
+				PC->ClientSetRotation(Flat, true);
+				UE_LOG(LogLastExitGame, Display, TEXT("[Server] gathered %s"), *PC->GetPawn()->GetName());
+			}
+		}
+	}));
+
 static FAutoConsoleCommandWithWorldAndArgs GLETestFinish(TEXT("le.Test.Finish"), TEXT("Server: ends the match at once; squad 0-3 has won."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{

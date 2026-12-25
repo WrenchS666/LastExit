@@ -35,6 +35,11 @@ static TAutoConsoleVariable<int32> CVarBodyJolt(
 	TEXT("1: a bullet pushes the body it hits with physics on top of the animation. 0: animation only."),
 	ECVF_Default);
 
+static TAutoConsoleVariable<int32> CVarLethal(
+	TEXT("le.Weapon.Lethal"), 1,
+	TEXT("1: bullets kill zombies. 0: every hit only puts them on the ground (server)."),
+	ECVF_Default);
+
 namespace LEPistol
 {
 	// Weapon space (cm): see Tools/blender/build_pistol.py.
@@ -359,13 +364,15 @@ FLEPistolShot ULEPistolComponent::TraceShot(const FVector& Muzzle, const FVector
 	FVector Eye;
 	FRotator Unused;
 	Character->GetActorEyesViewPoint(Eye, Unused);
+	FCollisionObjectQueryParams Living(ECC_Pawn);
+	Living.AddObjectTypesToQuery(ECC_PhysicsBody); // the fallen and the dead
 	const FVector Legs[2][2] = { { Eye, Muzzle }, { Muzzle, FVector(Shot.End) } };
 	for (const FVector (&Leg)[2] : Legs)
 	{
 		FHitResult Best;
 		const bool bWorld = World->LineTraceSingleByChannel(Best, Leg[0], Leg[1], ECC_Visibility, Params);
 		TArray<FHitResult> Bodies;
-		World->LineTraceMultiByObjectType(Bodies, Leg[0], bWorld ? FVector(Best.ImpactPoint) : Leg[1], FCollisionObjectQueryParams(ECC_Pawn), Params);
+		World->LineTraceMultiByObjectType(Bodies, Leg[0], bWorld ? FVector(Best.ImpactPoint) : Leg[1], Living, Params);
 		const FHitResult* Body = nullptr;
 		for (const FHitResult& Hit : Bodies)
 		{
@@ -492,9 +499,27 @@ void ULEPistolComponent::ApplyShotEffect(const FLEPistolShot& Shot)
 	const FVector Direction = Shot.Direction;
 	if (ALEZombieCharacter* Zombie = Cast<ALEZombieCharacter>(Shot.Target))
 	{
-		const ELEHitRegion Region = Zombie->ClassifyHit(Shot.Bone, Shot.End);
-		const bool bDown = Zombie->Stun(Direction, ZombieStunTime, Character, Region);
-		UE_LOG(LogLastExitGame, Display, TEXT("[Server] %s shot %s (%s): %s"), *Character->GetName(), *Zombie->GetName(), *Shot.Bone.ToString(), bDown ? *Zombie->GetLastHitReactDescription() : TEXT("already down"));
+		const float Before = Zombie->GetHealth();
+		if (CVarLethal.GetValueOnGameThread() != 0)
+		{
+			FPointDamageEvent Hit;
+			Hit.Damage = Damage;
+			Hit.ShotDirection = Shot.Direction;
+			Hit.HitInfo.BoneName = Shot.Bone;
+			Hit.HitInfo.ImpactPoint = Shot.End;
+			Hit.HitInfo.ImpactNormal = Shot.Normal;
+			Zombie->TakeDamage(Damage, Hit, Character->GetController(), Character);
+		}
+		else
+		{
+			Zombie->Stun(Direction, ZombieStunTime, Character, Zombie->ClassifyHit(Shot.Bone, Shot.End));
+		}
+		if (GetNetMode() == NM_DedicatedServer)
+		{
+			Zombie->Strike(Shot.Bone, Shot.End, Direction); // the body that counts is here
+		}
+		UE_LOG(LogLastExitGame, Display, TEXT("[Server] %s shot %s (%s): health %.0f -> %.0f, balance %.0f, %s%s"), *Character->GetName(), *Zombie->GetName(), *Shot.Bone.ToString(),
+			Before, Zombie->GetHealth(), Zombie->GetBalance(), Zombie->IsDead() ? TEXT("DEAD ") : Zombie->IsKnockedDown() ? TEXT("down ") : TEXT("stands "), *Zombie->GetLastHitReactDescription());
 	}
 	else if (ALECharacter* Other = Cast<ALECharacter>(Shot.Target))
 	{
@@ -549,8 +574,10 @@ void ULEPistolComponent::PlayShot(const FLEPistolShot& Shot, bool bOwner)
 	const FTransform Gun = Frame->GetComponentTransform();
 
 	// Recoil: the gun jumps on its springs; the climb stays until the player pulls it back down.
-	const float Steady = FMath::Lerp(1.25f, 0.72f, Support) * (Character->bIsCrouched ? 0.8f : 1.f); // one hand holds it less well
-	Rotation.Velocity += FVector(FMath::FRandRange(-90.f, 90.f), Recoil.X * FMath::FRandRange(0.85f, 1.15f), FMath::FRandRange(-55.f, 55.f)) * Steady;
+	const float Steady = FMath::Lerp(1.25f, 0.72f, Support) * (Character->bIsCrouched ? 0.8f : 1.f) * (1.f + RecoilBuildUp * FMath::Min(Heat, 3.f)); // one hand holds it less well
+	Heat = FMath::Min(Heat + 1.f, 4.f);
+	SinceShot = 0.f;
+	Rotation.Velocity += FVector(FMath::FRandRange(-110.f, 110.f), Recoil.X * FMath::FRandRange(0.85f, 1.15f), FMath::FRandRange(-55.f, 55.f)) * Steady;
 	Position.Velocity += FVector(-Recoil.Y * FMath::FRandRange(0.9f, 1.1f), FMath::FRandRange(-9.f, 9.f), Recoil.Y * 0.18f) * Steady;
 	if (bOwner)
 	{
@@ -587,6 +614,18 @@ void ULEPistolComponent::PlayShot(const FLEPistolShot& Shot, bool bOwner)
 		FVector(FMath::FRandRange(-1500.f, 1500.f), FMath::FRandRange(-1500.f, 1500.f), FMath::FRandRange(1000.f, 3000.f)), 7.f);
 
 	EmitSound(ShotSound, Gun.TransformPosition(LEPistol::Muzzle), 1.f, 14000.f);
+	if (PuffMaterial && PlaneMesh && GetWorld())
+	{
+		// A breath of powder smoke that drifts off the muzzle.
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		const FVector Out = Gun.GetUnitAxis(EAxis::X);
+		if (ALEImpactPuff* Smoke = GetWorld()->SpawnActor<ALEImpactPuff>(Gun.TransformPosition(LEPistol::Muzzle) + Out * 6.0, FRotator::ZeroRotator, Params))
+		{
+			Smoke->Setup(PlaneMesh, PuffMaterial, FLinearColor(0.42f, 0.42f, 0.43f, 0.16f), FMath::FRandRange(11.f, 17.f), FMath::FRandRange(0.45f, 0.8f),
+				Out * FMath::FRandRange(60.f, 130.f) + FVector(0.0, 0.0, 22.0) + Character->GetVelocity() * 0.7);
+		}
+	}
 	SpawnImpact(Shot, bOwner);
 }
 
@@ -604,7 +643,14 @@ void ULEPistolComponent::SpawnImpact(const FLEPistolShot& Shot, bool bOwner) con
 		// before the server's answer throws it down.
 		const ALEZombieCharacter* Zombie = Cast<ALEZombieCharacter>(Shot.Target);
 		const ELEHitRegion Region = Zombie ? Zombie->ClassifyHit(Shot.Bone, At) : Shot.Bone.ToString().Contains(TEXT("head")) ? ELEHitRegion::Head : ELEHitRegion::Chest;
-		ULEBodyJoltComponent::Jolt(Shot.Target, Shot.Bone, Direction * (Region == ELEHitRegion::Head ? 4200.0 : LEZombie::IsArm(Region) ? 3600.0 : 6400.0));
+		if (ALEZombieCharacter* Struck = Cast<ALEZombieCharacter>(Shot.Target))
+		{
+			Struck->Strike(Shot.Bone, At, Direction);
+		}
+		else
+		{
+			ULEBodyJoltComponent::Jolt(Shot.Target, Shot.Bone, Direction * (Region == ELEHitRegion::Head ? 4200.0 : 6400.0));
+		}
 		LEHitEffects::Bullet(this, At, Normal, Direction, Shot.Target, Shot.Bone, Region, bOwner);
 		return;
 	}
@@ -1065,8 +1111,18 @@ void ULEPistolComponent::UpdateFreeAim(float Dt)
 		return;
 	}
 	// Recoil climb eases into the control rotation over a few frames.
-	const FVector2D Climb = PendingClimb * FMath::Min(1.f, Dt * 22.f);
+	FVector2D Climb = PendingClimb * FMath::Min(1.f, Dt * 22.f);
 	PendingClimb -= Climb;
+	ClimbToReturn += Climb * RecoilReturn.X;
+	// Once the jump is over the hands bring part of it back; pulling down oneself counts towards it.
+	SinceShot += Dt;
+	Heat = FMath::Max(0.f, Heat - Dt * (SinceShot > 0.22f ? 4.f : 0.6f));
+	if (SinceShot > 0.1f)
+	{
+		const FVector2D Back = ClimbToReturn * FMath::Min(1.f, Dt * static_cast<float>(RecoilReturn.Y));
+		ClimbToReturn -= Back;
+		Climb -= Back;
+	}
 	FRotator Control = Controller->GetControlRotation();
 	if (!Climb.IsNearlyZero(1e-4))
 	{
@@ -1077,6 +1133,10 @@ void ULEPistolComponent::UpdateFreeAim(float Dt)
 	if (bHasLastAim)
 	{
 		const FRotator Turn = (Control - LastAim).GetNormalized();
+		if (const double Pulled = Turn.Pitch - Climb.Y; Pulled < 0.0)
+		{
+			ClimbToReturn.Y = FMath::Max(0.0, ClimbToReturn.Y + Pulled);
+		}
 		// The camera stays where it was; the gun has turned.
 		if (FMath::Abs(Turn.Yaw) < 60.0 && FMath::Abs(Turn.Pitch) < 60.0)
 		{
@@ -1314,7 +1374,7 @@ void ULEPistolComponent::UpdateParts(float Dt)
 		Plane->SetVisibility(bFlash && bShow);
 	}
 	FlashLight->SetVisibility(bFlash && bShow);
-	FlashLight->SetIntensity(bFlash ? 170.f * (1.f - FlashTime / 0.07f) : 0.f);
+	FlashLight->SetIntensity(bFlash ? 85.f * (1.f - FlashTime / 0.07f) : 0.f);
 }
 
 void ULEPistolComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)

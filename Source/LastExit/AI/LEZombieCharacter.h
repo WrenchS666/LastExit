@@ -3,12 +3,14 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "GenericTeamAgentInterface.h"
+#include "AI/LEZombieBody.h"
 #include "AI/LEZombieTypes.h"
 #include "LEZombieCharacter.generated.h"
 
 class UAnimSequenceBase;
 class USkeletalMesh;
 class ALEZombieSpawnZone;
+class ULEZombieBody;
 
 /** Zombie variants (Docs/AI_Design.md): slow walkers in numbers, a few fast runners. */
 UENUM(BlueprintType)
@@ -112,10 +114,11 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FLEOnZombieDied, class ALEZombieChar
  *   unreliable multicast for the scream / alert one-shots.
  * Visuals: a Mixamo zombie mesh and Mixamo animations driven by ULEZombieAnimInstance (no Anim Blueprint).
  *
- * Hit reactions: a pistol shot or a kick throws it down (Stun), and how it goes down depends on where it was hit and from
- * which side (Knockdowns): the head snaps back and the body drops after it, a belly folds, a shoulder is torn round, a leg
- * goes from under it. A shot leg limps and a shot arm hangs afterwards. Standard UE damage (TakeDamage) plays a flinch, a
- * directional clip (upper body only while it walks) and, when heavy, a stagger.
+ * Hit reactions: standard UE damage (TakeDamage). Every bullet pushes the very place it meets (ULEZombieBody::Strike, on each
+ * machine), costs health and balance by the place (Wounds). Balance comes back when it is left alone; below StaggerBalance
+ * the zombie reels, at nothing it goes down: as physics, its muscles following the fall clip made for that wound (Knockdowns)
+ * while they last. It gets up from the way it lies, or does not. A shot leg limps, a shot arm hangs, corpses take bullets.
+ * With too many bodies in the air (ULEZombieSubsystem::MayFall) the falls are the clips alone.
  */
 UCLASS()
 class LASTEXIT_API ALEZombieCharacter : public ACharacter, public IGenericTeamAgentInterface
@@ -155,6 +158,29 @@ public:
 
 	/** Server: a heavy hit / knockdown interrupts the attack (its blow never lands, clients stop the clip). */
 	void CancelAttack();
+
+	/** A bullet meets the body here: push it, on this machine (cosmetic; the damage is the server's business). */
+	void Strike(FName Bone, const FVector& At, const FVector& Direction);
+
+	ULEZombieBody* GetFlesh() const { return Flesh; }
+	/** Server, from the limp body: the capsule goes where the hips are; gets up when it is time. */
+	void FollowBody(const FVector& Hips);
+	/** A corpse has come to rest. */
+	void NotifyBodyStill();
+	/** Server: a boot on a body that lies there. */
+	void Stomp(const FVector& Travel, float Damage, AController* From);
+
+	/** Server: 0 .. 100, see Wounds. */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	float GetBalance() const { return Balance; }
+	/** On the ground as physics, on this machine. */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	bool IsLimp() const;
+	/** Where its hips are, on this machine. */
+	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
+	FVector GetBodyLocation() const;
+	uint8 GetVariantSeed() const { return VariantSeed; }
+	double GetDiedAt() const { return DiedAt; }
 
 	UFUNCTION(BlueprintPure, Category = "LastExit|Zombie")
 	bool IsAttacking() const;
@@ -286,13 +312,6 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Hit Reactions")
 	float LimpTime = 3.f;
 
-	/** Chance that a heavy leg / head hit knocks the zombie down (heavy radial hits always do). */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Hit Reactions")
-	float HeavyLegKnockdownChance = 0.6f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Hit Reactions")
-	float HeavyHeadKnockdownChance = 0.3f;
-
 	/** Speed of a sliding player that knocks a zombie down; a sprinting player only shoves it. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Hit Reactions")
 	float SlideKnockdownSpeed = 450.f;
@@ -321,13 +340,40 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie")
 	TArray<FLEZombieKnockdownDef> Knockdowns;
 
-	/** Seconds the corpse stays before it is removed. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie")
-	float CorpseLifeSpan = 15.f;
+	/** Get-ups by the way the body lies (index = ELELie), and their play rates. */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie")
+	TArray<TSoftObjectPtr<UAnimSequenceBase>> GetUps;
 
-	/** A single hit of at least this much damage (or a radial hit) is a heavy hit: bigger reaction and a stagger. */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie")
+	TArray<float> GetUpRates;
+
+	/** What a hit does, by place (index = ELEHitRegion). */
+	UPROPERTY(EditDefaultsOnly, Category = "LastExit|Zombie|Hit Reactions")
+	TArray<FLEZombieWound> Wounds;
+
+	/** Damage the Balance numbers of Wounds are meant for; a stronger weapon costs more balance. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Hit Reactions")
-	float HeavyHitDamage = 35.f;
+	float BalanceDamage = 34.f;
+
+	/** Balance per second that comes back, and how long after the last hit. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Hit Reactions")
+	FVector2D BalanceRecovery = FVector2D(30.f, 0.9f);
+
+	/** Below this a hit makes it reel. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Hit Reactions")
+	float StaggerBalance = 48.f;
+
+	/** Seconds on the ground: hardly hurt / nearly dead. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Hit Reactions")
+	FVector2D DownTime = FVector2D(1.6f, 4.5f);
+
+	/** Damage after which a leg stays lame and an arm useless. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Hit Reactions")
+	float LimbHealth = 26.f;
+
+	/** Seconds the corpse stays at least; longer while somebody looks at it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie")
+	float CorpseLifeSpan = 25.f;
 
 	/** Seconds a heavy hit stops the zombie. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LastExit|Zombie|Hit Reactions")
@@ -439,6 +485,7 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void PostInitializeComponents() override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void LifeSpanExpired() override;
 	/** Server: a player's movement sweep hit this zombie (sliding / sprinting into it). */
 	virtual void NotifyHit(class UPrimitiveComponent* MyComp, AActor* Other, class UPrimitiveComponent* OtherComp, bool bSelfMoved,
 		FVector HitLocation, FVector HitNormal, FVector NormalImpulse, const FHitResult& Hit) override;
@@ -463,6 +510,13 @@ protected:
 	UPROPERTY(ReplicatedUsing = OnRep_Attack)
 	FLEZombieAttackRep Attack;
 
+	/** After HitReact: a fall is known (and its place) before the state that asks for it. */
+	UPROPERTY(ReplicatedUsing = OnRep_Posture)
+	FLEZombiePosture Posture;
+
+	UPROPERTY(VisibleAnywhere, Category = "LastExit|Zombie")
+	TObjectPtr<ULEZombieBody> Flesh;
+
 	float Health = 100.f;
 
 	UFUNCTION()
@@ -482,6 +536,18 @@ protected:
 
 	UFUNCTION()
 	void OnRep_Attack();
+
+	UFUNCTION()
+	void OnRep_Posture();
+
+	/** Every machine: the body falls as this reaction says / stands up from the way it lies. */
+	void FallLocal(const FLEZombieHitReact& React);
+	void RiseLocal(ELELie Lie);
+	/** Server. */
+	void StandUp();
+	void LoseBalance(float Loss);
+	bool MayFallAsPhysics() const;
+	UAnimSequenceBase* GetGetUp(ELELie Lie) const;
 
 	UFUNCTION(NetMulticast, Unreliable)
 	void Multicast_PlayAction(uint8 Action, uint8 Index);
@@ -526,6 +592,17 @@ protected:
 	/** From here on a zombie that is getting up can be knocked down again. */
 	double KnockdownAgainTime = 0.0;
 	double LimpEndTime = 0.0;
+	// Wounds (server)
+	float Balance = 100.f;
+	double BalanceTime = -100.0;  // last hit
+	float LimbDamage[4] = { 0.f, 0.f, 0.f, 0.f }; // left arm, right arm, left leg, right leg
+	bool bOnGround = false;       // lies as physics
+	double DownSince = 0.0;
+	double StandAt = 0.0;
+	double DiedAt = 0.0;
+	uint8 WoundRegion = 0;        // of the hit being dealt with, for Kill
+	FVector WoundTravel = FVector::ZeroVector;
+	TWeakObjectPtr<AActor> LastAttacker;
 	double LastCollisionTime = -100.0;
 	int32 CurrentAttack = INDEX_NONE;
 	int32 AttacksStarted = 0;
