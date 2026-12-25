@@ -48,7 +48,7 @@ void ULEFlashlightComponent::BeginPlay()
 	Light->SetOuterConeAngle(static_cast<float>(ConeAngles.Y));
 	Light->SetAttenuationRadius(Range);
 	Light->SetSourceRadius(2.f);
-	Light->SetVolumetricScatteringIntensity(0.35f);
+	Light->SetVolumetricScatteringIntensity(0.10f);
 	Light->SetVisibility(false);
 	Light->RegisterComponent();
 }

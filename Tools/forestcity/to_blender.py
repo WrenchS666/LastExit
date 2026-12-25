@@ -110,6 +110,15 @@ def to_object(name, polys, tex=None):
     return o
 
 
+def soften(o, width=.009):
+    """No edge in the world is a knife: every hard edge gets a narrow bevel that catches the light (Blender's bevel, normals of the flat faces kept)."""
+    bpy.context.view_layer.objects.active = o; o.select_set(True)
+    b = o.modifiers.new("edges", "BEVEL"); b.width = width; b.segments = 1; b.limit_method = "ANGLE"; b.angle_limit = math.radians(50); b.harden_normals = True; b.use_clamp_overlap = True; b.loop_slide = True
+    n = o.modifiers.new("normals", "WEIGHTED_NORMAL"); n.keep_sharp = True; n.weight = 100
+    for k in ("edges", "normals"): bpy.ops.object.modifier_apply(modifier=k)
+    return o
+
+
 def export(o, path):
     bpy.ops.object.select_all(action="DESELECT")
     o.select_set(True)

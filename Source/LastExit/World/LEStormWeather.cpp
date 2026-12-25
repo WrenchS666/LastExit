@@ -7,8 +7,10 @@
 #include "Core/LEUserSettings.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/ExponentialHeightFog.h"
+#include "Engine/SkyLight.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/GameStateBase.h"
@@ -71,6 +73,16 @@ void ALEStormWeather::BeginPlay()
 			break;
 		}
 	}
+	for (TActorIterator<ASkyLight> It(GetWorld()); It; ++It)
+	{
+		Sky = It->GetLightComponent();
+		if (Sky)
+		{
+			SkyPower = Sky->Intensity;
+			SkyHaze = Sky->VolumetricScatteringIntensity;
+			break;
+		}
+	}
 	UpdateFog();
 	if (RainOutside)
 	{
@@ -94,7 +106,24 @@ void ALEStormWeather::Tick(float DeltaSeconds)
 void ALEStormWeather::UpdateFog()
 {
 	const float Wanted = CVarFog.GetValueOnGameThread();
-	const float Metres = Wanted < 0.f ? LEMaps::Of(GetWorld()).Fog : Wanted;
+	float Metres = Wanted < 0.f ? LEMaps::Of(GetWorld()).Fog : Wanted;
+	// The weather stays outside: down in the subway neither the sky nor the haze lit by it, blended on the stairs.
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	const float Down = PC && PC->PlayerCameraManager ? 1.f - FMath::SmoothStep(-150.f, 60.f, static_cast<float>(PC->PlayerCameraManager->GetCameraLocation().Z)) : 0.f;
+	if (!FMath::IsNearlyEqual(Down, Under, 0.01f))
+	{
+		Under = Down;
+		if (Sky)
+		{
+			Sky->SetIntensity(SkyPower * (1.f - 0.9f * Under));
+			Sky->SetVolumetricScatteringIntensity(SkyHaze * (1.f - Under));
+		}
+		if (Fog)
+		{
+			Fog->SetFogInscatteringColor(FogColour * (1.f - 0.95f * Under));
+		}
+	}
+	Metres *= 1.f + 2.f * Under;
 	if (!Fog || FMath::IsNearlyEqual(Metres, FogMetres))
 	{
 		return;
@@ -142,7 +171,7 @@ void ALEStormWeather::UpdateGas(float DeltaSeconds)
 		Fog->SetSecondFogHeightOffset(static_cast<float>(-Fog->GetComponentLocation().Z));
 		Fog->SetSecondFogDensity(5.f * Gas);
 		const FLinearColor Sick(FogColour.R * 0.9f + 0.030f, FogColour.G * 1.0f + 0.040f, FogColour.B * 0.45f + 0.004f);
-		Fog->SetFogInscatteringColor(FMath::Lerp(FogColour, Sick, 0.35f * Gas + 0.65f * InGas));
+		Fog->SetFogInscatteringColor(FMath::Lerp(FogColour, Sick, 0.35f * Gas + 0.65f * InGas) * (1.f - 0.6f * Under));
 	}
 	if (!GasLoop && Gas > 0.f)
 	{

@@ -5,7 +5,7 @@ Every name is made of ordinary trade words (tea house, pharmacy, noodles, video 
 T_CT_Neon     4096 x 4096  upper half: 8 blade signs 1:4, lower half: 16 boards 2:1. Light only, black = dark metal.
 T_CT_Signs    2048 x 2048  2 x 8 painted light boxes 4:1 (layout of kit.sign); the last row is the hotel board.
 T_CT_Posters  2048 x 2048  4 x 4 bills
-T_CT_Shop     2048 x 1024  4 shop windows seen from the street, light
+T_CT_Shop     4096 x 2048  4 x 2 looks into shops (render_shops.py), light
 T_CT_Rooms    2048 x 1024  8 x 4 flat windows at night, light
 """
 import os
@@ -135,8 +135,14 @@ def signs():
         d.rectangle((x, y, x + w, y + 256), fill=bg); d.rectangle((x + 10, y + 10, x + w - 11, y + 245), outline=fg, width=5)
         f, b = fit(d, zh, SERIF if i % 2 else CJK % "Black", w - 120, 142); d.text((x + w / 2 - (b[0] + b[2]) / 2, y + 92 - (b[1] + b[3]) / 2), zh, font=f, fill=fg)
         f, b = fit(d, en, LAT, w - 260, 44); d.text((x + w / 2 - (b[0] + b[2]) / 2, y + 208 - (b[1] + b[3]) / 2), en, font=f, fill=fg)
-    a = np.asarray(im).astype(np.float32) / 255; g = grime(2048, 3)
-    a = a * (1.08 - .62 * np.clip(g - .42, 0, 1) * 1.6)[..., None]
+    a = np.asarray(im).astype(np.float32) / 255; r = np.random.default_rng(3); g = grime(2048, 3)
+    l = a.mean(2, keepdims=True); a = (a * .62 + l * .38) * .82 + .045                                       # the sun has eaten the colour
+    fine = cv2.GaussianBlur(r.random((2048, 2048)).astype(np.float32), (0, 0), 1.6); fine = (fine - fine.mean()) / fine.std()
+    run = cv2.resize(r.random((26, 700)).astype(np.float32) ** 5, (2048, 2048), interpolation=cv2.INTER_CUBIC); run = cv2.GaussianBlur(run, (0, 0), sigmaX=1.4, sigmaY=26); run = np.clip(run / run.max() * 1.5, 0, 1)
+    y = (np.arange(2048) % 256 / 256.0)[:, None]; edge = np.exp(-(1 - y) * 9) + .6 * np.exp(-y * 14)
+    dirt = np.clip(.42 * run * (.35 + y) + .55 * edge * (.4 + g) + .22 * np.clip(g - .45, 0, 1) * 2, 0, .85)[..., None]
+    a = a * (1 - dirt) + np.array([.085, .068, .048]) * dirt; a *= (1 + .05 * fine)[..., None]
+    chip = cv2.GaussianBlur((r.random((512, 512)) > .985).astype(np.float32), (0, 0), 1.1); chip = cv2.resize(chip, (2048, 2048), interpolation=cv2.INTER_CUBIC) * (grime(2048, 8) > .56); a = np.where((chip > .10)[..., None], np.array([.20, .13, .085]) * (.8 + .3 * g[..., None]), a)
     cv2.imwrite(os.path.join(OUT, "T_CT_Signs.png"), (a[..., ::-1] * 255).clip(0, 255).astype(np.uint8))
 
 
@@ -163,36 +169,12 @@ def posters():
     cv2.imwrite(os.path.join(OUT, "T_CT_Posters.png"), (a[..., ::-1] * 255).clip(0, 255).astype(np.uint8))
 
 
-def shop_windows():
-    """What one sees through the pane: shelves of goods, hanging ducks, tanks, tubes on the ceiling."""
-    rnd = random.Random(4); A = []
-    for kind in range(4):
-        im = Image.new("RGB", (512, 1024), ((74, 60, 40), (90, 52, 30), (38, 70, 84), (84, 78, 62))[kind]); d = ImageDraw.Draw(im)
-        for q in range(1024):
-            t = 1 - q / 1024; base = im.getpixel((2, q)); d.line((0, q, 512, q), fill=tuple(int(v * (.45 + .9 * t)) for v in base))
-        for x in (60, 300): d.rectangle((x, 60, x + 160, 84), fill=(255, 250, 230))
-        if kind == 1:                                       # roast meats on hooks
-            d.line((0, 210, 512, 210), fill=(190, 190, 180), width=8)
-            for x in range(40, 500, 62):
-                h = rnd.randint(150, 230); d.ellipse((x - 24, 250, x + 24, 250 + h), fill=(rnd.randint(120, 170), rnd.randint(44, 70), 18)); d.line((x, 210, x, 262), fill=(200, 200, 190), width=4); d.ellipse((x - 12, 230, x + 12, 268), fill=(128, 50, 20))
-            d.rectangle((0, 620, 512, 660), fill=(200, 196, 180))
-            for x in range(20, 500, 90): d.rectangle((x, 560, x + 70, 620), fill=(rnd.randint(150, 230), rnd.randint(90, 150), 40))
-        elif kind == 2:                                     # fish tanks
-            for y in (240, 520):
-                for x in (16, 266):
-                    d.rectangle((x, y, x + 230, y + 220), fill=(24, 120, 150), outline=(180, 200, 200), width=6)
-                    for _ in range(9): u, v = x + rnd.randint(30, 190), y + rnd.randint(40, 180); d.ellipse((u - 16, v - 7, u + 16, v + 7), fill=(rnd.randint(170, 240), rnd.randint(110, 190), 90)); d.polygon(((u + 14, v), (u + 28, v - 9), (u + 28, v + 9)), fill=(210, 150, 90))
-        else:
-            for y in range(200, 860, 118):
-                d.rectangle((0, y + 92, 512, y + 104), fill=(110, 90, 60))
-                x = 6
-                while x < 500:
-                    w, h = rnd.randint(16, 44), rnd.randint(40, 88); c = rnd.choice(((200, 40, 36), (236, 190, 60), (60, 120, 80), (230, 222, 200), (50, 80, 150), (210, 110, 40)))
-                    d.rectangle((x, y + 92 - h, x + w, y + 92), fill=c); d.rectangle((x + 3, y + 92 - h * .65, x + w - 3, y + 92 - h * .3), fill=(240, 236, 220)); x += w + rnd.randint(2, 8)
-        d.rectangle((0, 880, 512, 1024), fill=(40, 30, 22))
-        A.append(np.asarray(im.filter(ImageFilter.GaussianBlur(1.6))).astype(np.float32) / 255)
-    a = np.concatenate(A, 1); a = a ** 1.25
-    cv2.imwrite(os.path.join(OUT, "T_CT_Shop.png"), (a[..., ::-1] * 255).clip(0, 255).astype(np.uint8))
+def shop_windows(src="shops"):
+    """Eight looks into shops, rendered in Blender by render_shops.py (<out>/../shops/shop_0..7.png), 4 x 2."""
+    rows = []
+    for j in range(2): rows.append(np.concatenate([cv2.resize(cv2.imread(os.path.join(OUT, "..", src, "shop_%d.png" % (j * 4 + i))), (1024, 1024), interpolation=cv2.INTER_CUBIC) for i in range(4)], 1))
+    a = np.concatenate(rows).astype(np.float32) / 255; g = np.dstack([cv2.resize(grime(1024, 11), (4096, 2048))] * 3)
+    cv2.imwrite(os.path.join(OUT, "T_CT_Shop.png"), (a * (1.05 - .5 * np.clip(g - .45, 0, 1)) * 255).clip(0, 255).astype(np.uint8))
 
 
 def rooms():

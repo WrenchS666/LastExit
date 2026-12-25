@@ -17,7 +17,9 @@ for name, fn in sorted(OL.all_meshes().items()):
         continue
     bpy.ops.wm.read_factory_settings(use_empty=True)
     m = fn()
-    TB.export(TB.to_object(name, m.polys), os.path.join(out, name + ".fbx"))
+    o = TB.to_object(name, m.polys)
+    if len(m.polys) < 9000 and not name.endswith(("Ground", "Cards", "Flame")): TB.soften(o)
+    TB.export(o, os.path.join(out, name + ".fbx"))
     if m.col:
         bpy.ops.wm.read_factory_settings(use_empty=True)
         TB.export(TB.to_object(name + "_COL", [(v, "Wall", None) for v in m.col]), os.path.join(out, name + "_COL.fbx"))

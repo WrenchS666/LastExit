@@ -330,13 +330,14 @@ return crown * beads * (1 - f) * smoothstep(1.0, 0.8, abs(q.x)) * 0.55;
 """
 
 FLAME = COMMON + """
-float2 q = float2(UV.x * 2 - 1, 1 - UV.y);
-q.y = UV.y < 0 ? 0 : q.y;
-float seed = frac(dot(OP, float3(0.013, 0.017, 0.0)));
-float n = OQ::N(float2(q.x * 2.2 + seed * 40, q.y * 2.6 - T * 2.6)) * 0.6 + OQ::N(float2(q.x * 5.0, q.y * 5.5 - T * 4.4 + seed * 9)) * 0.4;
-float body = saturate(1 - abs(q.x + (n - 0.5) * 0.6 * q.y) / (0.62 * (1 - q.y) + 0.08));
-float m = smoothstep(0.30, 0.95, body * (0.55 + n) * smoothstep(1.0, 0.45, q.y + (0.5 - n) * 0.5));
-return lerp(float3(1.0, 0.16, 0.02), float3(1.0, 0.62, 0.20), m) * m * m;
+float x = UV.x * 2 - 1, y = saturate(1 - UV.y); float seed = frac(dot(OP, float3(0.013, 0.017, 0.0))) * 37.0;
+float sway = OQ::N(float2(seed, y * 1.6 - T * 1.9)) - 0.5, gust = OQ::N(float2(seed * 3.0, T * 2.3));
+x += sway * 1.5 * y + 0.10 * sin(T * 6.0 + y * 7.0 + seed) * y;
+float e = OQ::N(float2(x * 2.7 + seed, y * 3.4 - T * 3.3)) * 0.55 + OQ::N(float2(x * 6.5 - seed, y * 7.5 - T * 5.6)) * 0.30 + OQ::N(float2(x * 14.0, y * 15.0 - T * 8.0)) * 0.15;
+float w = 0.86 * sqrt(saturate(1.02 - y)) + 0.02, d = 1 - abs(x) / w;                     // wide at the coals, torn apart above
+float m = saturate((d * 0.95 + e * 1.55 - 0.92 - y * (0.95 - 0.35 * gust)) * 2.4) * smoothstep(0.0, 0.05, y + 0.02) * step(abs(UV.x * 2 - 1), 0.985);
+float3 c = lerp(float3(0.55, 0.055, 0.004), float3(1.0, 0.30, 0.045), smoothstep(0.05, 0.55, m)); c = lerp(c, float3(1.0, 0.66, 0.28), smoothstep(0.62, 1.0, m * (1.15 - y)));
+return c * m;
 """
 
 
@@ -642,6 +643,20 @@ def flat_materials():
     m.done()
 
 
+def flame():
+    m = Mat("M_FC_Flames", blend_mode=unreal.BlendMode.BLEND_ADDITIVE, two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_UNLIT)
+    m.out(m.mul(m.custom(FLAME, F3, {"UV": m.uv(), "T": m.node("Time"), "OP": m.node("ObjectPositionWS")}), m.scalar("Power", 2.4)), P.MP_EMISSIVE_COLOR)
+    m.done()
+    OLD.extend(n for n in ("M_FC_Flame", "M_FC_Fire") if EAL.does_asset_exist(DST + "/Materials/" + n))
+
+
+def do_look():
+    """Fire, and the materials on meshes that came in anew. The big materials stay: what the editor loads while it starts cannot be rebuilt (!IsRooted)."""
+    flame()
+    yield
+    assign()
+
+
 def do_materials():
     for n in ("", "Tint0"):
         yield
@@ -707,9 +722,7 @@ def do_materials():
     m.out(m.vector("Colour", (0.8, 0.87, 0.95, 1)), P.MP_BASE_COLOR)
     m.out(m.custom(SPLASH_OPACITY, F1, {k: rnd[k] for k in ("R2", "UV", "T")}), P.MP_OPACITY)
     m.done()
-    m = Mat("M_FC_Flame", blend_mode=unreal.BlendMode.BLEND_ADDITIVE, two_sided=True, shading_model=unreal.MaterialShadingModel.MSM_UNLIT)
-    m.out(m.mul(m.custom(FLAME, F3, {"UV": m.uv(), "T": m.node("Time"), "OP": m.node("ObjectPositionWS")}), m.scalar("Power", 14.0)), P.MP_EMISSIVE_COLOR)
-    m.done()
+    flame()
     log("materials done")
     assign()
 
@@ -727,7 +740,7 @@ def slot_material(slot):
 
 
 def assign():
-    fx = {"SM_FC_RainCards": "M_FC_Rain", "SM_FC_SplashCards": "M_FC_Splash", "SM_FC_Flame": "M_FC_Flame"}
+    fx = {"SM_FC_RainCards": "M_FC_Rain", "SM_FC_SplashCards": "M_FC_Splash", "SM_FC_Flame": "M_FC_Flames"}
     missing = set()
     for path in EAL.list_assets(DST + "/Meshes", False):
         m = EAL.load_asset(path)
@@ -949,15 +962,15 @@ def place_lights(D):
         c.set_mobility(unreal.ComponentMobility.MOVABLE)
         post = l["kind"] == "post"
         put(c, intensity_units=unreal.LightUnits.CANDELAS, intensity=260.0 if post else 160.0, attenuation_radius=1500.0 if post else 1100.0,
-            outer_cone_angle=76.0, inner_cone_angle=30.0, source_radius=8.0, cast_shadows=post, volumetric_scattering_intensity=1.6,
-            light_color=unreal.Color(r=255, g=176, b=92, a=255) if l["warm"] else unreal.Color(r=196, g=222, b=255, a=255),
+            outer_cone_angle=76.0, inner_cone_angle=30.0, source_radius=8.0, cast_shadows=post, volumetric_scattering_intensity=.55,
+            light_color=unreal.Color(r=255, g=198, b=138, a=255) if l["warm"] else unreal.Color(r=196, g=222, b=255, a=255),
             max_draw_distance=9000.0, max_distance_fade_range=1500.0)
     for i, (x, y, z) in enumerate(D["fires"]):
         a = spawn(unreal.LEFireLight, "Fire_%d" % i, "ForestCity/Lights", V(x, y, z + 55))
         c = comp(a, unreal.PointLightComponent)
         c.set_mobility(unreal.ComponentMobility.MOVABLE)
         put(c, intensity_units=unreal.LightUnits.CANDELAS, intensity=26.0, attenuation_radius=1000.0, source_radius=14.0, cast_shadows=False,
-            volumetric_scattering_intensity=1.5, light_color=unreal.Color(r=255, g=122, b=40, a=255), max_draw_distance=8000.0, max_distance_fade_range=1500.0)
+            volumetric_scattering_intensity=.30, light_color=unreal.Color(r=255, g=146, b=70, a=255), max_draw_distance=8000.0, max_distance_fade_range=1500.0)
         f = finish(actors.spawn_actor_from_object(load("Meshes/SM_FC_Flame"), V(x, y, z - 22), R(rnd.uniform(0, 90))), "Flame_%d" % i, "ForestCity/Lights")
         put(f.static_mesh_component, cast_shadow=False, ld_max_draw_distance=9000.0, affect_distance_field_lighting=False)
         f.static_mesh_component.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
@@ -971,15 +984,15 @@ def place_lights(D):
     moon = spawn(unreal.DirectionalLight, "Moon", F, V(0, 0, 6000), R(yaw=38, pitch=-64))
     c = comp(moon, unreal.DirectionalLightComponent)
     c.set_mobility(unreal.ComponentMobility.MOVABLE)
-    put(c, intensity=1.5, light_source_angle=22.0, light_color=unreal.Color(r=228, g=231, b=235, a=255), forward_shading_priority=1, atmosphere_sun_light=False, volumetric_scattering_intensity=0.6)
+    put(c, intensity=1.9, light_source_angle=22.0, light_color=unreal.Color(r=214, g=225, b=240, a=255), forward_shading_priority=1, atmosphere_sun_light=False, volumetric_scattering_intensity=0.6)
     sky = spawn(unreal.SkyLight, "NightSky", F, V(0, 0, 6000))
     c = comp(sky, unreal.SkyLightComponent)
     c.set_mobility(unreal.ComponentMobility.MOVABLE)
     put(c, source_type=unreal.SkyLightSourceType.SLS_SPECIFIED_CUBEMAP, cubemap=EAL.load_asset("/Engine/EngineResources/GrayLightTextureCube") or EAL.load_asset("/Engine/MapTemplates/Sky/DaylightAmbientCubemap"),
-        intensity=6.0, light_color=unreal.Color(r=224, g=228, b=230, a=255), real_time_capture=False)
+        intensity=6.0, volumetric_scattering_intensity=.7, light_color=unreal.Color(r=208, g=221, b=235, a=255), real_time_capture=False)
     fog = spawn(unreal.ExponentialHeightFog, "RainFog", F, V(0, 0, 0))
     c = comp(fog, unreal.ExponentialHeightFogComponent)
-    put(c, fog_density=0.030, fog_height_falloff=0.08, fog_max_opacity=1.0, fog_inscattering_luminance=unreal.LinearColor(0.72, 0.745, 0.76, 1),
+    put(c, fog_density=0.030, fog_height_falloff=0.08, fog_max_opacity=1.0, fog_inscattering_luminance=unreal.LinearColor(0.60, 0.66, 0.72, 1),
         enable_volumetric_fog=True, volumetric_fog_scattering_distribution=0.35, volumetric_fog_distance=5500.0, volumetric_fog_extinction_scale=1.0,
         volumetric_fog_albedo=unreal.Color(r=232, g=234, b=236, a=255))
     pp = spawn(unreal.PostProcessVolume, "PostProcess", F)
@@ -987,7 +1000,8 @@ def place_lights(D):
     s = pp.get_editor_property("settings")
     for k, v in (("auto_exposure_method", unreal.AutoExposureMethod.AEM_HISTOGRAM), ("auto_exposure_min_brightness", -1.0), ("auto_exposure_max_brightness", 5.0), ("auto_exposure_bias", 0.35),
                  ("auto_exposure_speed_up", 2.5), ("auto_exposure_speed_down", 1.2),
-                 ("color_saturation", unreal.Vector4(0.74, 0.76, 0.80, 1)), ("color_contrast", unreal.Vector4(1.13, 1.13, 1.13, 1)), ("color_gain", unreal.Vector4(0.985, 1.0, 1.025, 1)), ("bloom_intensity", 0.55),
+                 ("color_saturation", unreal.Vector4(0.74, 0.76, 0.80, 1)), ("color_contrast", unreal.Vector4(1.16, 1.16, 1.16, 1)), ("color_gain", unreal.Vector4(0.965, 1.0, 1.045, 1)), ("bloom_intensity", 0.22), ("bloom_threshold", 1.0),
+                 ("local_exposure_highlight_contrast_scale", 0.72), ("local_exposure_shadow_contrast_scale", 0.86), ("sharpen", 0.7),
                  ("vignette_intensity", 0.5), ("film_grain_intensity", 0.18)):
         put(s, **{"override_" + k: True, k: v})
     pp.set_editor_property("settings", s)

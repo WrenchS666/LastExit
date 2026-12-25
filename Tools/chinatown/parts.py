@@ -49,15 +49,52 @@ def window(S, c, zb, w, h, kind, style, rnd):
 kit.window = window
 
 
+def drape(m, a, b, c, d, slot, nu, nv, sag=8.0, wave=2.0, seed=1, uv=None, both=True):
+    """Hanging cloth between four corners (a-b lower edge, d-c upper edge): sags in the middle, wrinkles between its fixings. uv: size in metres."""
+    rnd = random.Random(seed); ph = [rnd.uniform(0, 6.3) for _ in range(4)]; W, H = uv or (math.dist(a, b) / 100, math.dist(a, d) / 100); P = []
+    e1, e2 = [b[k] - a[k] for k in range(3)], [d[k] - a[k] for k in range(3)]; n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]); l = math.sqrt(sum(v * v for v in n)) or 1
+    if n[2] < 0: l = -l
+    for j in range(nv + 1):
+        for i in range(nu + 1):
+            u, v = i / nu, j / nv; q = [(a[k] * (1 - u) + b[k] * u) * (1 - v) + (d[k] * (1 - u) + c[k] * u) * v for k in range(3)]; hold = math.sin(math.pi * u) * math.sin(math.pi * v); edge = min(1, 4 * u, 4 * (1 - u))
+            w = wave * edge * (.6 * math.sin(u * W * 9 + ph[0] + 2.2 * math.sin(v * 3 + ph[1])) + .4 * math.sin(v * H * 7 + u * 5 + ph[2]))
+            P.append((q[0] + n[0] / l * w, q[1] + n[1] / l * w, q[2] + n[2] / l * w - sag * (hold + .25 * math.sin(math.pi * u) * (1 - v))))
+    t = lambda i, j: (i / nu * W, j / nv * H)
+    for j in range(nv):
+        for i in range(nu):
+            k = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]; f = [P[y * (nu + 1) + x] for x, y in k]; g = [t(*q) for q in k]
+            m.poly(f, slot, g)
+            if both: m.poly([(p[0], p[1], p[2] - .5) for p in f[::-1]], slot, g[::-1])
+
+
+def bag(m, x, y, z, l, w, h, yaw, slot="Sack", seed=0):
+    """One filled sandbag, lying."""
+    rnd = random.Random(seed); c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw)); nu, nv = 8, 6; R = []
+    f = lambda v, e: math.copysign(abs(v) ** e, v)
+    for j in range(nv + 1):
+        b = -math.pi / 2 + math.pi * j / nv; row = []
+        for i in range(nu):
+            a = 2 * math.pi * i / nu + .39; k = 1 + rnd.uniform(-.05, .05); px, py, pz = l / 2 * f(math.sin(b), .55), w / 2 * f(math.cos(b), .5) * f(math.cos(a), .8) * k, h / 2 * f(math.cos(b), .45) * f(math.sin(a), .75) * k
+            row.append((x + px * c - py * s, y + px * s + py * c, max(z, z + h / 2 + pz)))
+        R.append(row)
+    for j in range(nv):
+        for i in range(nu): k = (i + 1) % nu; m.poly([R[j][i], R[j][k], R[j + 1][k], R[j + 1][i]], slot, [(i / nu * .9, j / nv * .6), ((i + 1) / nu * .9, j / nv * .6), ((i + 1) / nu * .9, (j + 1) / nv * .6), (i / nu * .9, (j + 1) / nv * .6)])
+
+
+def fruit(m, x, y, z, r, slot):
+    """Upper three quarters of something round."""
+    n, H = 7, ((-.55, .83), (.05, 1.0), (.62, .78), (.98, .22))
+    for (a, p), (b, q) in zip(H, H[1:]):
+        for i in range(n): t, u = i * 2 * math.pi / n, (i + 1) * 2 * math.pi / n; m.poly([(x + r * p * math.cos(t), y + r * p * math.sin(t), z + r * a), (x + r * p * math.cos(u), y + r * p * math.sin(u), z + r * a), (x + r * q * math.cos(u), y + r * q * math.sin(u), z + r * b), (x + r * q * math.cos(t), y + r * q * math.sin(t), z + r * b)], slot)
+    m.poly([(x + r * .22 * math.cos(i * 2 * math.pi / n), y + r * .22 * math.sin(i * 2 * math.pi / n), z + r * .98) for i in range(n)], slot)
+
+
 def awning(S, u0, u1, z, depth, rnd):
     """Canvas with broad stripes, sloping, with a valance."""
     slot = rnd.choice(("StripeRed", "StripeGreen", "StripeBlue", "StripeRed"))
     L = (u1 - u0) / 100
-    a, b = (u0, 2, z), (u1, 2, z); c, d = (u1, depth, z - 52), (u0, depth, z - 52)
-    uv = [(0, 1), (L, 1), (L, 0), (0, 0)]
-    S.quad([d, c, b, a], slot, [uv[3], uv[2], uv[1], uv[0]]); S.quad([a, b, c, d], slot, uv)
-    e, f = (u1, depth, z - 74), (u0, depth, z - 74)
-    S.quad([f, e, c, d], slot, [(0, .2), (L, .2), (L, .4), (0, .4)]); S.quad([d, c, e, f], slot, [(0, .4), (L, .4), (L, .2), (0, .2)])
+    n = max(4, round((u1 - u0) / 42)); k = rnd.randrange(10 ** 6); W = (u1 - u0) / 100
+    drape(S.m, S.p(u0, depth, z - 52), S.p(u1, depth, z - 52), S.p(u1, 2, z), S.p(u0, 2, z), slot, n, 3, 7, 1.6, k, (W, depth / 100)); drape(S.m, S.p(u0, depth, z - 76), S.p(u1, depth, z - 76), S.p(u1, depth, z - 52), S.p(u0, depth, z - 52), slot, n, 1, 0, 1.8, k + 1, (W, .24))
     for u in (u0, u1): S.quad([(u, 2, z), (u, depth, z - 52), (u, depth, z - 74), (u, 2, z - 60)], slot, [(0, 1), (1, .6), (1, .4), (0, .5)]); S.quad([(u, 2, z - 60), (u, depth, z - 74), (u, depth, z - 52), (u, 2, z)], slot, [(0, .5), (1, .4), (1, .6), (0, 1)])
     for u in (u0 + 3, u1 - 3): S.m.tube([S.p(u, 2, z - 66), S.p(u, depth - 2, z - 56)], 1.6, "Rust")
 
@@ -138,8 +175,7 @@ def poles(S, c, z, rnd):
         S.m.tube([a, b], 1.7, "Wood", 5); t = .28
         while t < .86:
             w, h = rnd.uniform(.12, .22), rnd.uniform(42, 82); p, q = (tuple(a[i] + (b[i] - a[i]) * s for i in range(3)) for s in (t, t + w))
-            f = [(p[0], p[1], p[2] - h), (q[0], q[1], q[2] - h), q, p]; s = rnd.choice(("Cloth", "Cloth", "StripeBlue", "Paint", "StripeRed"))
-            S.m.poly(f, s); S.m.poly(f[::-1], s); t += w + .04
+            drape(S.m, (p[0], p[1], p[2] - h), (q[0], q[1], q[2] - h), q, p, rnd.choice(("Cloth", "Cloth", "Cloth", "StripeBlue", "Canvas")), 4, 3, 0, 2.4, rnd.randrange(10 ** 6)); t += w + .04
 
 
 def escape(S, F, rnd):
@@ -297,19 +333,22 @@ def stall(seed, w=260, d=150):
     rnd, m = random.Random(seed), Mesh()
     for x in (-w / 2, w / 2):
         for y, h in ((-d / 2, 215), (d / 2, 245)): m.cyl(x, y, 0, h, 2.4, "Metal", 6, False)
-    n, slot = 5, rnd.choice(("StripeRed", "StripeBlue", "StripeGreen")); P = lambda i, j: (-w / 2 - 14 + (w + 28) * i / n, -d / 2 - 40 + (d + 50) * j / 3, 214 + 32 * j / 3 - 11 * math.sin(math.pi * i / n) * math.sin(math.pi * j / 3) - (12 if j == 0 else 0))
-    for i in range(n):
-        for j in range(3):
-            q = [P(i, j), P(i + 1, j), P(i + 1, j + 1), P(i, j + 1)]; uv = [(p[0] / 100, p[1] / 100) for p in q]; m.poly(q, slot, uv); m.poly(q[::-1], slot, uv[::-1])
-    m.box(-w / 2, -d / 2 + 6, 62, w / 2, d / 2 - 14, 67, "Wood", False); m.box(-w / 2, -d / 2 + 6, 0, w / 2, d / 2 - 14, 80, "Wood", True, False); m.box(-w / 2 + 3, -d / 2 + 10, 0, w / 2 - 3, d / 2 - 18, 62, "Cloth", False)
+    slot = rnd.choice(("StripeRed", "StripeBlue", "StripeGreen", "Canvas")); drape(m, (-w / 2 - 14, -d / 2 - 40, 212), (w / 2 + 14, -d / 2 - 40, 212), (w / 2 + 14, d / 2 + 10, 246), (-w / 2 - 14, d / 2 + 10, 246), slot, 9, 6, 13, 2.2, seed + 9); drape(m, (-w / 2 - 14, -d / 2 - 41, 190), (w / 2 + 14, -d / 2 - 41, 190), (w / 2 + 14, -d / 2 - 40, 212), (-w / 2 - 14, -d / 2 - 40, 212), slot, 9, 1, 0, 2, seed + 4)
+    for e in (-1, 1): m.tube([(-w / 2 - 12, e * d / 2, 213 if e < 0 else 243), (w / 2 + 12, e * d / 2, 213 if e < 0 else 243)], 1.6, "Metal", 6)
+    m.box(-w / 2, -d / 2 + 6, 62, w / 2, d / 2 - 14, 67, "Wood", False); m.box(-w / 2, -d / 2 + 6, 0, w / 2, d / 2 - 14, 80, "Wood", True, False); m.box(-w / 2 + 8, -d / 2 + 14, 0, w / 2 - 8, d / 2 - 18, 62, "Dark", False); drape(m, (-w / 2 - 1, -d / 2 + 3, 4), (w / 2 + 1, -d / 2 + 3, 4), (w / 2 + 1, -d / 2 + 5, 66), (-w / 2 - 1, -d / 2 + 5, 66), "Cloth", 14, 2, 0, 2.4, seed + 2)
+    for e in (-1, 1): drape(m, (e * (w / 2 + 1), -d / 2 + 5, 4), (e * (w / 2 + 1), d / 2 - 14, 4), (e * (w / 2 + 1), d / 2 - 14, 66), (e * (w / 2 + 1), -d / 2 + 5, 66), "Cloth", 6, 2, 0, 2, seed + 3)
     k = 5; cw = w / k
     for i in range(k):
         for r in range(2):
             x, y, z = -w / 2 + cw * (i + .5), -d / 2 + 36 + r * 56, 68 + r * 16; h = 16
-            m.box(x - cw / 2 + 3, y - 25, z, x + cw / 2 - 3, y + 25, z + h, rnd.choice(("Wood", "Paint", "StripeBlue")), False); s = rnd.choice(("Orange", "Greens", "Red", "Yellow", "Orange", "Fish"))
+            c = rnd.choice(("Wood", "Wood", "Paint")); m.box(x - cw / 2 + 3, y - 25, z, x + cw / 2 - 3, y + 25, z + h - 5, c, False)
+            for q in ((x - cw / 2 + 3, y - 25, x + cw / 2 - 3, y - 23.4), (x - cw / 2 + 3, y + 23.4, x + cw / 2 - 3, y + 25), (x - cw / 2 + 3, y - 23.4, x - cw / 2 + 4.6, y + 23.4), (x + cw / 2 - 4.6, y - 23.4, x + cw / 2 - 3, y + 23.4)): m.box(q[0], q[1], z + h - 5, q[2], q[3], z + h + 1, c, False)
+            s = rnd.choice(("Orange", "Greens", "Red", "Yellow", "Orange", "Fish"))
             for a in range(4):
                 for b in range(4):
-                    q = rnd.uniform(5.2, 6.6); ox, oy = x + (a - 1.5) * 10.6 + rnd.uniform(-1.5, 1.5), y + (b - 1.5) * 11 + rnd.uniform(-1.5, 1.5); m.cyl(ox, oy, z + h - 2, z + h + 3, q, s, 7, False, q * .82, False); m.cyl(ox, oy, z + h + 3, z + h + 5.6, q * .82, s, 7, False, q * .4)
+                    q = rnd.uniform(4.9, 6.0)
+                    if rnd.random() < .22: continue                  # sold, eaten or rotten
+                    fruit(m, x + (a - 1.5) * 10.6 + rnd.uniform(-1.8, 1.8), y + (b - 1.5) * 11 + rnd.uniform(-1.8, 1.8), z + h + rnd.uniform(-2.5, 1.5), q, s)
     for x in (-w / 4, w / 4): m.tube([(x, -20, 226), (x, -20, 186)], .6, "Dark", 3); m.cyl(x, -20, 176, 186, 4.6, "Bulb", 7, False, 2.4); m.cyl(x, -20, 186, 192, 11, "Metal", 8, False, 3)
     c = rnd.randrange(16); face(m, (-w / 2 + 12, -d / 2 + 5, 10), (-w / 2 + 58, -d / 2 + 5, 10), (-w / 2 + 58, -d / 2 + 5, 56), (-w / 2 + 12, -d / 2 + 5, 56), "Posters", poster_cell(c))
     return m

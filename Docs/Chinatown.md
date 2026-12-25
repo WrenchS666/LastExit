@@ -22,3 +22,14 @@ Jump 1.14 m high, mantle 2.6 m, sprint 7 m/s, harmless fall up to about 8.5 m, c
 | 3 Fire | no power, fires, rubble, two fallen houses | dark; ways are found by the fires |
 
 Camps with a lantern on three roofs per quarter serve as lights to steer by. Who leaps onto the houses that close the town finds a ladder down on each side.
+
+## Clean collision
+`tidy.py` runs last: what stands in something else or in a way (ladders, bridge ends, stairs, slits, subway, spawns, generators) is moved by up to 2.4 m or taken out.
+Checks: `check_overlap.py` (models in each other), `check_ground.py` (every spawn, zone, house, ladder and generator can be walked to by a body 80 cm wide), `check_routes.py` (every way).
+What still touches does so on purpose: gates in their walls, corners of the blast wall, rubble and barricades across a kerb, steps on parapets.
+
+## Look
+- `render_shops.py` renders eight shop interiors (Cycles) into `T_CT_Shop`; the pane shader shows them with depth behind the glass. Signs, shops and rooms vary per house and a part of them is dark.
+- Cloth (awnings, tents, washing, sandbags) uses its own fabric shader; edges are bevelled on export by `TB.soften` in `build_kit.py`.
+- Air: clear near, blue-grey far. The distance of the fog is set per map in `LESessionSubsystem.cpp`; `LEStormWeather` darkens and thickens it below the street.
+- Ship a mesh **together with its `_COL.fbx`**. A new house with an old collision mesh leaves invisible blocks on its roof. `Tools/test_routes.py` finds them (bridge, landing).

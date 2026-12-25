@@ -14,6 +14,7 @@ import random
 
 import kit
 from kit import FLOOR_H, Mesh
+import parts as PT
 
 PAVE = 12.0
 G, VZ, RUN = 1666.0, 605.0, 700.0        # gravity x 1.7, jump, sprint (LECharacterMovementComponent)
@@ -43,15 +44,17 @@ def flags(m, x, y, z):
 
 
 def gang(gap, rise):
-    """Footbridge of scaffold parts over a street. Along +X from the lower roof (x = 0 its wall) to the higher one; z = 0 the lower roof."""
-    m, w, top = Mesh(), 62, 101.0; a, b = (-62.0, top), (gap + 62.0, top + rise); s = (b[1] - a[1]) / (b[0] - a[0]); at = lambda x: a[1] + (x - a[0]) * s
-    n = int((b[0] - a[0]) // 60)
+    """Footbridge of scaffold parts over a street. Along +X from the lower roof (x = 0 its wall) to the higher one; z = 0 the lower roof. It has its full height before the far parapet."""
+    m, w, top = Mesh(), 62, 106.0; a, k, b = (-62.0, top), (gap - 26.0, top + rise), (gap + 62.0, top + rise); s = (k[1] - a[1]) / (k[0] - a[0]); at = lambda x: min(a[1] + (x - a[0]) * s, k[1])
+    n = int((k[0] - a[0]) // 60)
     for i in range(n):
-        x0, x1 = a[0] + i * (b[0] - a[0]) / n, a[0] + (i + 1) * (b[0] - a[0]) / n
+        x0, x1 = a[0] + i * (k[0] - a[0]) / n, a[0] + (i + 1) * (k[0] - a[0]) / n
         m.beam((x0, 0, at(x0)), (x1 - 2.5, 0, at(x1 - 2.5)), 2 * w - 6 * (i % 3 == 1), 4, "Wood", False)
-    for y in (-w + 6, w - 6): m.beam((a[0], y, at(a[0]) - 4), (b[0], y, at(b[0]) - 4), 9, 16, "Rust", False)
-    m.beam((a[0], 0, a[1]), (b[0], 0, b[1]), 2 * w, 14, "Wood"); m.polys = m.polys[:-6]      # one plain slab to walk on
-    for y in (-w, w): rail(m, (a[0] + 30, y, at(a[0] + 30)), (b[0] - 30, y, at(b[0] - 30)))
+    for p, q in ((a, k), (k, b)):
+        for y in (-w + 6, w - 6): m.beam((p[0], y, p[1] - 4), (q[0], y, q[1] - 4), 9, 16, "Rust", False) if p is a else None
+        m.beam((p[0], 0, p[1]), (q[0], 0, q[1]), 2 * w, 5, "Wood"); m.polys = m.polys[:-6]          # plain slabs to walk on
+    m.box(k[0], -w, k[1] - 3, b[0], w, k[1], "Wood", False)
+    for y in (-w, w): rail(m, (a[0] + 30, y, at(a[0] + 30)), (k[0], y, k[1])); rail(m, (k[0], y, k[1]), (b[0] - 6, y, b[1]))
     for i in range(5):                                        # steps down onto both roofs
         z = top - (i + 1) * 17
         m.box(a[0] - (i + 1) * 27, -48, 0, a[0] - i * 27, 48, z, "Rust"); m.box(b[0] + i * 27, -48, rise, b[0] + (i + 1) * 27, 48, rise + z, "Rust")
@@ -61,22 +64,23 @@ def gang(gap, rise):
 
 def beam(gap):
     """A steel girder laid from parapet to parapet: 44 cm to run on, nothing to hold."""
-    m = Mesh(); z = 102.0; a, b = -70.0, gap + 70.0
-    m.box(a, -22, z - 3, b, 22, z, "Steel"); m.box(a, -3, z - 26, b, 3, z - 3, "Rust", False); m.box(a, -22, z - 29, b, 22, z - 26, "Rust", False)
-    for x in (a + 6, b - 30): m.box(x, -30, z - 12, x + 24, 30, z - 29 + 17, "Wood", False)
+    m = Mesh(); z = 105.0; a, b = -70.0, gap + 70.0
+    m.box(a, -22, z - 4, b, 22, z, "Steel"); m.box(6, -3, z - 26, gap - 6, 3, z - 4, "Rust", False); m.box(6, -22, z - 29, gap - 6, 22, z - 26, "Rust", False)
+    for x in (a + 4, b - 12):
+        for y in (-16, 16): m.box(x, y - 4, 0, x + 8, y + 4, z - 4, "Rust", False)
     flags(m, a + 6, 34, z - 12)
     return m
 
 
 def roof_stair():
     """Up a party wall of one floor and over the parapet. x = 0 the wall (the higher house at +X), y along it, z = 0 the lower roof."""
-    m = Mesh(); H = FLOOR_H + 101; n = 25; r = H / n; t = 25.0; x0, x1 = -122.0, -32.0
+    m = Mesh(); H = FLOOR_H + 106; n = 25; r = H / n; t = 25.0; x0, x1 = -122.0, -32.0
     for i in range(n):
         y = i * t; z = (i + 1) * r
         m.box(x0, y, z - 4, x1, y + t + 3, z, "Rust", False); m.box(x0, y, max(0, z - 34), x1, y + t, z, "Rust", True, False)
     y = n * t
     for x in (x0 - 2, x1 + 2): m.beam((x, 0, r * .4), (x, y, H - r * .4), 5, 24, "Rust", False)
-    m.box(x0, y, H - 12, 34, y + 100, H, "Rust"); rail(m, (x0 + 2, 10, r), (x0 + 2, y, H)); rail(m, (x0 + 2, y, H), (x0 + 2, y + 98, H)); rail(m, (x0 + 2, y + 98, H), (30, y + 98, H))
+    m.box(x0, y, H - 12, -1, y + 100, H, "Rust"); m.box(-1, y, H - 5, 34, y + 100, H, "Rust"); rail(m, (x0 + 2, 10, r), (x0 + 2, y, H)); rail(m, (x0 + 2, y, H), (x0 + 2, y + 98, H)); rail(m, (x0 + 2, y + 98, H), (30, y + 98, H))
     for x in (x0 + 6, x1 - 6): m.box(x - 4, y + 86, 0, x + 4, y + 94, H - 12, "Rust", False)
     for i in range(5): m.box(34 + i * 27, y + 6, FLOOR_H, 61 + i * 27, y + 94, H - (i + 1) * 17, "Rust")
     flags(m, x0 + 2, 4, r)
@@ -85,11 +89,11 @@ def roof_stair():
 
 def landing(gap):
     """Deck from a roof over an alley to the wall of a higher house, where a ladder goes on. x = 0 the lower house's wall, x = gap the other wall."""
-    m, w, z = Mesh(), 65, 101.0; a = -62.0; n = int((gap - a) // 42)
+    m, w, z = Mesh(), 65, 106.0; a = -62.0; n = int((gap - a) // 42)
     for i in range(n):
         x0 = a + i * (gap - a) / n; m.box(x0, -w + 4 * (i % 3), z - 5, x0 + (gap - a) / n - 2, w - 3 * (i % 2), z, "Wood", False)
-    m.box(a, -w, z - 9, gap, w, z, "Wood", True, False)
-    for y in (-w + 5, w - 5): m.box(a, y - 4, z - 20, gap, y + 4, z - 5, "Rust", False); m.beam((gap, y, z - 130), (gap - 110, y, z - 14), 7, 7, "Rust", False)
+    m.box(a, -w, z - 5, gap, w, z, "Wood", True, False)
+    for y in (-w + 5, w - 5): m.box(4, y - 4, z - 20, gap, y + 4, z - 5, "Rust", False); m.beam((gap, y, z - 130), (gap - 110, y, z - 14), 7, 7, "Rust", False)
     for y in (-w, w): rail(m, (a + 30, y, z), (gap - 4, y, z))
     for i in range(5): m.box(a - (i + 1) * 27, -48, 0, a - i * 27, 48, z - (i + 1) * 17, "Rust")
     flags(m, a + 4, w + 4, z)
@@ -98,7 +102,7 @@ def landing(gap):
 
 def ladder_foot():
     """A steel step in front of the parapet, so a wall ladder can start above it. x = 0 the wall."""
-    m = Mesh(); m.box(-150, -60, 88, 0, 60, 96, "Rust", False); m.box(-150, -60, 0, -26, 60, 96, "Rust", True, False); m.box(-26, -60, 80, 0, 60, 96, "Rust", True, False)
+    m = Mesh(); m.box(-150, -60, 91, 0, 60, 96, "Rust", False); m.box(-150, -60, 0, -26, 60, 96, "Rust", True, False); m.box(-26, -60, 91, 0, 60, 96, "Rust", True, False)
     for x in (-146, -34):
         for y in (-56, 56): m.box(x - 4, y - 4, 0, x + 4, y + 4, 90, "Rust", False)
     m.box(-196, -44, 0, -150, 44, 48, "Wood"); flags(m, -146, 62, 90)
@@ -121,7 +125,7 @@ def tunnel(w=440.0, y0=0.0, y1=5000.0):
         m.box(-121, end - 14 * (s > 0), C, 121, end + 14 * (s < 0), 0, "Concrete")
     for lo, hi, h in ((a, mid - hall, hw), (mid + hall, b, hw), (mid - hall, mid + hall, HX)):
         m.box(-h, lo, F - 20, h, hi, F, "FloorTile")
-        holes = [(-52, mid + 250, 52, mid + 372)] if h == HX else []
+        holes = [(75, mid + 250, 197, mid + 354)] if h == HX else []
         kit.slab_holes(m, -h, lo, h, hi, C, C + 18, holes, "Concrete")
         for x in (-1, 1): m.box(x * h, lo, F, x * (h + 16), hi, C, "ShopTile"); m.box(x * (h - 1.5), lo, F + 120, x * h, hi, F + 138, "RedLacquer", False)
         k = max(2, int((hi - lo) // 420))
@@ -130,14 +134,14 @@ def tunnel(w=440.0, y0=0.0, y1=5000.0):
     for s in (-1, 1):
         for x in (-1, 1): m.box(min(x * hw, x * (HX + 16)), mid + s * hall - 8, F, max(x * hw, x * (HX + 16)), mid + s * hall + 8, C, "ShopTile")
         for x in (-330, 330): m.box(x - 26, mid + s * 190 - 26, F, x + 26, mid + s * 190 + 26, C, "ShopTile")
-    for (x0, yy0, x1, yy1) in ((-60, mid + 242, -52, mid + 380), (52, mid + 242, 60, mid + 380), (-52, mid + 242, 52, mid + 250), (-52, mid + 372, 52, mid + 380)): m.box(x0, yy0, C, x1, yy1, 0, "Concrete")
+    for (x0, yy0, x1, yy1) in ((67, mid + 242, 75, mid + 362), (197, mid + 242, 205, mid + 362), (75, mid + 242, 197, mid + 250), (75, mid + 354, 197, mid + 362)): m.box(x0, yy0, C, x1, yy1, 0, "Concrete")
     return m
 
 
 def holes(y0=0.0, y1=5000.0):
     """What the tunnel cuts out of the street (local x0, y0, x1, y1)."""
     run, mid = 20 * 29.0, (y0 + y1) / 2
-    return [(-105, y0, 105, y0 + run), (-105, y1 - run, 105, y1), (-52, mid + 250, 52, mid + 372)]
+    return [(-105, y0, 105, y0 + run), (-105, y1 - run, 105, y1), (75, mid + 250, 197, mid + 354)]
 
 
 def ruin_mesh(w=1000.0, d=1100.0, F=3):
@@ -182,11 +186,11 @@ def tent(w=520.0, d=360.0):
     m = Mesh(); h0, h1 = 190.0, 290.0
     for s in (-1, 1):
         roof = [(-w / 2, s * d / 2, h0), (w / 2, s * d / 2, h0), (w / 2, 0, h1), (-w / 2, 0, h1)]; wall = [(-w / 2, s * d / 2, 0), (w / 2, s * d / 2, 0), (w / 2, s * d / 2, h0), (-w / 2, s * d / 2, h0)]
-        for q in (roof, wall): m.poly(q, "Paint"); m.poly(q[::-1], "Paint"); m.col += [q, q[::-1]]
+        for q in (roof, wall): m.col += [q, q[::-1]]
+        PT.drape(m, *roof, "Canvas", 15, 5, 9, 2.0, 3 + s, (w / 100, 2.0)); PT.drape(m, *wall, "Canvas", 15, 4, 0, 2.6, 7 + s, (w / 100, h0 / 100)); PT.drape(m, (-w / 2 - 3, s * (d / 2 + 3), h0 - 24), (w / 2 + 3, s * (d / 2 + 3), h0 - 24), (w / 2 + 3, s * (d / 2 + 2), h0 + 1), (-w / 2 - 3, s * (d / 2 + 2), h0 + 1), "Canvas", 15, 1, 0, 1.6, 9 + s, (w / 100, .25))
         for x in (-w / 2, -w / 6, w / 6, w / 2): m.tube([(x, s * d / 2, 0), (x, s * d / 2, h0), (x, 0, h1)], 2.6, "Metal", 6)
-        q = [(-60, s * (d / 2 + 1), 60), (60, s * (d / 2 + 1), 60), (60, s * (d / 2 + 1), 100), (-60, s * (d / 2 + 1), 100)]
-        for a in ((-60, 60, 80, 112), (-20, 20, 60, 132)):           # red cross on both sides
-            q = [(a[0], s * (d / 2 + 1.5), a[2]), (a[1], s * (d / 2 + 1.5), a[2]), (a[1], s * (d / 2 + 1.5), a[3]), (a[0], s * (d / 2 + 1.5), a[3])]; m.poly(q if s < 0 else q[::-1], "Red")
+        for a in ((-60, 60, 80, 112), (-20, 20, 60, 80), (-20, 20, 112, 132)):           # red cross on both sides
+            q = [(a[0], s * (d / 2 + 5), a[2]), (a[1], s * (d / 2 + 5), a[2]), (a[1], s * (d / 2 + 5), a[3]), (a[0], s * (d / 2 + 5), a[3])]; m.poly(q if s < 0 else q[::-1], "Red")
     return m
 
 
@@ -200,10 +204,10 @@ def barricade(w=800.0, gap=130.0, seed=1):
         for z in (60, 150): m.box(x - 6, y - 12, z, x + a + 4, y - 4, z + 12, "Wood", False)
         m.beam((x + a / 2, 95, 4), (x + a / 2, 12, h - 40), 10, 8, "Wood", False); x += a
     m.box(x0, -14, 0, x1, 14, 228, "Wood", True, False)
-    for i in range(int((x1 - x0) // 95)):                       # sandbags
-        for r in range(2):
-            c = x0 + 40 + i * 95 + 40 * r
-            if c < x1 - 30: m.box(c - 40, -62, r * 24, c + 40, -22, r * 24 + 22, "Bamboo", False)
+    for i in range(int((x1 - x0) // 62)):                       # sandbags
+        for r in range(3):
+            c = x0 + 36 + i * 62 + 31 * (r % 2)
+            if c < x1 - 30: PT.bag(m, c, -40 + rnd.uniform(-3, 3), r * 15, 66, 40, 18, rnd.uniform(-7, 7), "Sack", seed * 100 + i * 7 + r)
     m.box(x0, -62, 0, x1, -14, 46, "Bamboo", True, False)
     for x in (x0 + 60, x1 - 90): m.box(x - 50, 20, 0, x + 50, 110, 104, "Wood")
     return m
@@ -236,7 +240,7 @@ def bus():
 def camp():
     """Somebody lived up here: a sheet over poles, a mattress, crates, a lantern."""
     m = Mesh(); P = [(-150, -110, 190), (150, -110, 176), (150, 110, 128), (-150, 110, 140)]
-    m.poly(P, "StripeBlue"); m.poly(P[::-1], "StripeBlue"); m.col += [P, P[::-1]]
+    PT.drape(m, *P, "StripeBlue", 8, 6, 16, 2.5, 5); m.col += [P, P[::-1]]
     for x, y, z in P: m.cyl(x, y, 0, z, 3, "Bamboo", 6)
     m.box(-120, -20, 0, 60, 70, 16, "Fabric", False); m.box(-118, 44, 16, -70, 66, 26, "Paint", False); m.box(86, 30, 0, 134, 84, 46, "Wood"); m.box(92, -80, 0, 136, -36, 38, "Wood", False)
     m.cyl(110, 56, 46, 66, 6, "Lamp", 8); m.cyl(108, -58, 38, 60, 5, "Red", 8)
@@ -328,10 +332,10 @@ def tarp_market():
     """Market roof one can run on: a sheet over a stout frame."""
     m = Mesh(); w, d, z = 560.0, 380.0, 246.0
     for i in range(7): m.beam((-w / 2 + i * w / 6, -d / 2, z - 8), (-w / 2 + i * w / 6, d / 2, z - 8), 7, 7, "Bamboo", False)
-    q = [(-w / 2 - 16, -d / 2 - 16, z), (w / 2 + 16, -d / 2 - 16, z), (w / 2 + 16, d / 2 + 16, z), (-w / 2 - 16, d / 2 + 16, z)]; u = [(0, 0), (3, 0), (3, 2), (0, 2)]
-    m.poly(q, "StripeRed", u); m.poly(q[::-1], "StripeRed", u[::-1]); m.box(-w / 2 - 16, -d / 2 - 16, z - 12, w / 2 + 16, d / 2 + 16, z, "Fabric", True, False)
+    for i in range(6): a, b = -w / 2 + i * w / 6 - (16 if i == 0 else 0), -w / 2 + (i + 1) * w / 6 + (16 if i == 5 else 0); PT.drape(m, (a, -d / 2 - 16, z), (b, -d / 2 - 16, z), (b, d / 2 + 16, z), (a, d / 2 + 16, z), "StripeRed", 4, 10, 7, .9, 20 + i, ((b - a) / 100, d / 100 + .32))
+    m.box(-w / 2 - 16, -d / 2 - 16, z - 12, w / 2 + 16, d / 2 + 16, z, "Fabric", True, False)
     for s in (-1, 1):
-        e = [(-w / 2 - 16, s * (d / 2 + 16), z - 34), (w / 2 + 16, s * (d / 2 + 16), z - 34), (w / 2 + 16, s * (d / 2 + 16), z), (-w / 2 - 16, s * (d / 2 + 16), z)]; m.poly(e, "StripeRed", [(0, 0), (3, 0), (3, .2), (0, .2)]); m.poly(e[::-1], "StripeRed", [(0, .2), (3, .2), (3, 0), (0, 0)])
+        e = [(-w / 2 - 16, s * (d / 2 + 16), z - 34), (w / 2 + 16, s * (d / 2 + 16), z - 34), (w / 2 + 16, s * (d / 2 + 16), z), (-w / 2 - 16, s * (d / 2 + 16), z)]; PT.drape(m, *e, "StripeRed", 18, 1, 0, 2.2, 40 + s, (w / 100 + .32, .34))
         for x in (-w / 2, 0, w / 2): m.box(x - 5, s * d / 2 - 5, 0, x + 5, s * d / 2 + 5, z - 10, "Bamboo")
     return m
 
@@ -461,7 +465,7 @@ class Net:
             out = self.facade(B, self.rect(q, d, (-125, -1), (-50, 50)), A.z + 90, B.z + B.par + 60)
             if out > 40 or self.facade(A, self.rect(p, d, (1, 125), (-70, 70)), A.z + 110, A.z + 330) > 15: continue
             if any(abs((x - m[0]) * l[0] + (y - m[1]) * l[1]) < 330 and abs((x - m[0]) * d[0] + (y - m[1]) * d[1]) < gap / 2 + 200 and A.z - 420 < z < B.z + 900 for x, y, z in self.high): continue
-            z0 = A.z + 101; h = B.z + B.par + 4 - z0
+            z0 = A.z + 106; h = B.z + B.par + 4 - z0
             self.put("Landing%d" % round(gap), p, A.z, d); self.L.ladders.append((q[0] - d[0] * out, q[1] - d[1] * out, z0, math.degrees(math.atan2(d[1], d[0])) % 360, h)); self.take(A, ra); self.take(B, rb); self.note("landing", A, B, p, d, gap=gap, h=h); self.high.append((*m, A.z + 300)); return True
         return False
 
@@ -574,7 +578,7 @@ def underpass(L, FC, quarter):
     for k in range(4):
         Q = quarter(L, k); Q.put("Subway", 99, 5.5, 0, 0, folder="Underground", tags=("NoParkour",)); at = lambda x, y: Q.w(99 + x / 100, 5.5 + y / 100)
         for (a, b, c, d) in holes(): p, q = at(a, b), at(c, d); cut.append((min(p[0], q[0]), min(p[1], q[1]), max(p[0], q[0]), max(p[1], q[1]))); wipe(L, *at(a - 190, b - 230), *at(c + 190, d + 230))
-        x, y = at(0, 2872); L.ladders.append((x, y, TUBE, 90 * k + 90, -TUBE + 3))
+        x, y = at(75, 2802); L.ladders.append((x, y, TUBE, (90 * k + 180) % 360, -TUBE + 3))
         for ly, c in ((900, (150, 215, 205)), (1700, (150, 215, 205)), (2500, (255, 70, 46)), (3400, (150, 215, 205)), (4150, (150, 215, 205))): x, y = at(0, ly); L.neon.append(dict(x=x, y=y, z=-105, rgb=c, big=ly == 2500, under=True))
         rnd = random.Random(60 + k)
         for i in range(16): Q.put(rnd.choice(("TrashBag", "Carton", "PlasticCrate", "CrateC", "TrashCan", "Bench")), 99 + rnd.choice((-1, 1)) * (rnd.uniform(1.5, 1.8) if i % 2 else rnd.uniform(4.6, 5.8)), 5.5 + (rnd.uniform(8, 42) if i % 2 else rnd.uniform(21.5, 28)), TUBE, rnd.uniform(0, 360), folder="Underground")
@@ -635,8 +639,8 @@ def districts(L, FC, N, quarter):
         info[name] = dict(scaffolds=len(scaffolds(L, FC, N, k, {"market": 1, "works": 4, "quarantine": 1, "fire": 1}[name])))
         if name == "market":                                   # full of stalls; one runs over their roofs
             for X in (22.5, 30.5, 38.5, 46.5, 67, 75, 83, 91, 109, 117, 125, 133):
-                wipe(L, *Q.w(X - 3.2, 33.6), *Q.w(X + 3.2, 38.4), 200); put("MarketRoof", X, 35.7, 0, 0, folder="Market", tags=("Climbable",))
-                put("Stall%d" % rnd.randrange(4), X - 1.2, 36.6, 0, rnd.uniform(-4, 4), folder="Market"); put(rnd.choice(("CrateB", "CrateA", "Table")), X + 2.2, 34.6, 0, rnd.uniform(0, 360), folder="Market"); x, y = Q.w(X, 35.6); L.neon.append(dict(x=x, y=y, z=205, rgb=(255, 150, 70), big=False))
+                wipe(L, *Q.w(X - 3.2, 32.4), *Q.w(X + 3.2, 36.6), 200); put("MarketRoof", X, 34.5, 0, 0, folder="Market", tags=("Climbable",))
+                put("Stall%d" % rnd.randrange(4), X - 1.2, 35.4, 0, rnd.uniform(-4, 4), folder="Market"); put(rnd.choice(("CrateB", "CrateA", "Table")), X + 2.2, 33.6, 0, rnd.uniform(0, 360), folder="Market"); x, y = Q.w(X, 35.6); L.neon.append(dict(x=x, y=y, z=205, rgb=(255, 150, 70), big=False))
             for X, Y in ((26.4, 34.8), (71, 35), (113, 34.9)): put("CrateB", X, Y, 0, 8, folder="Market"); put("CrateB", X + .1, Y, 70, 24, folder="Market")
             block(57, 47, 0, "BarricadeB", 3)
         if name == "works":
@@ -649,7 +653,7 @@ def districts(L, FC, N, quarter):
         if name == "quarantine":                               # the evacuation that did not work out
             for X, Y, yaw in ((27, 34, 0), (36, 34.2, 3), (76, 34, -2), (87, 34.1, 2)):
                 wipe(L, *Q.w(X - 3.2, Y - 2.4), *Q.w(X + 3.2, Y + 2.4), 440); put("Tent", X, Y, 0, yaw, folder="Quarantine", tags=("Climbable",)); lamp(X, Y, False, 262, rnd.random() < .5)
-                for i in range(3): put("Bed", X - 1.9 + i * 1.9, Y + .95, 2, 90 + rnd.uniform(-8, 8), folder="Quarantine")
+                for i in range(3): put("Bed", X - 1.9 + i * 1.9, Y + .72, 2, 90 + rnd.uniform(-8, 8), folder="Quarantine")
                 put("Desk", X + 1.2, Y - 1.2, 2, 0, folder="Quarantine"); put("Carton", X - 1.6, Y - 1.2, 2, 20, folder="Quarantine")
             wipe(L, *Q.w(104, 30), *Q.w(116, 38), 300); put("Bus", 110, 34.2, 0, 27, folder="Quarantine", tags=("Climbable",)); put("Car", 103.6, 32.2, 0, 70, folder="Quarantine", tint=2, tags=("Climbable",))
             for X in (43.2, 45.4): 
@@ -693,4 +697,5 @@ def way_back(L, FC, meshof):
 def apply(L, FC, quarter, meshof):
     """Everything of this file, in order. Leaves the bookkeeping in L.routes."""
     replaced(L, FC); L.up = FC.roofs(L, lambda n: meshof(n.replace("SM_CT_", ""))); N = roofs(L, FC, meshof); underpass(L, FC, quarter); d = districts(L, FC, N, quarter); back = way_back(L, FC, meshof)
-    L.net = N; L.routes = dict(report(N), districts=d, back=back)
+    L.net = N; import tidy, layout                               # noqa: E401 (needs the finished plan)
+    f = layout.all_meshes(L); L.routes = dict(report(N), districts=d, back=back, tidy=tidy.run(L, f))

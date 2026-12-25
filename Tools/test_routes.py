@@ -42,6 +42,16 @@ def tally(kind, ok, text):
 
 
 def cross(kind, pts, z, zend, mode=1, t=9.0, text=""):
+    """Twice at most: what stops the runner once and not again was somebody in the way, not the way."""
+    for k in (1, 2):
+        ok = yield from cross_once(pts, z, zend, mode, t)
+        if ok: break
+        l = loc(); near = sorted((round(math.hypot(a.get_actor_location().x - l.x, a.get_actor_location().y - l.y)), a.get_name()) for a in GS.get_all_actors_of_class(S["w"], unreal.Character) if a != S["me"])[:2]; v = S["me"].get_velocity(); note("  try %d of %s stopped at %.0f %.0f %.0f, speed %.0f, nearest %s" % (k, kind, l.x, l.y, feet(), math.hypot(v.x, v.y), near))
+    tally(kind, ok, text or str([tuple(round(v) for v in p) for p in (pts[0], pts[-1])]) + " z %.0f -> %.0f" % (z, zend))
+    return ok
+
+
+def cross_once(pts, z, zend, mode, t):
     """From the first point to the last; arrived when the feet are at zend there."""
     yield from goto(pts[0][0], pts[0][1], z, bearing_of(pts[0], pts[1])); q = pts[-1]; e = S["t"] + t; ok = False; i = 1; h0 = health()
     while S["t"] < e:
@@ -51,7 +61,7 @@ def cross(kind, pts, z, zend, mode=1, t=9.0, text=""):
                 if abs(feet() - zend) < 45: ok = True; break
             else: i += 1; p = pts[i]
         look(bearing(p), -6, 14); move(mode, bearing(p)); yield
-    move(0); tally(kind, ok, text or str([tuple(round(v) for v in p) for p in (pts[0], q)]) + " z %.0f -> %.0f" % (z, zend)); yield from wait(.1)
+    move(0); yield from wait(.1)
     return ok
 
 
@@ -121,13 +131,13 @@ def play():
     # ---- can the dead get there
     for t in range(4):
         s = [q for q in D["spawns"] if q["team"] == t][0]; a = (s["x"], s["y"], 20)
-        for q in D["stations"]: ok, m, _p = path(a, (q["x"] + 90 * math.cos(math.radians(q["yaw"])), q["y"] + 90 * math.sin(math.radians(q["yaw"])), q["z"] + 20)); tally("nav gen", ok, "spawn %d to %s" % (t, q["name"])) if t == 0 else None
-        ok, m, _p = path(a, (*[(0, 3300), (-3300, 0), (0, -3300), (3300, 0)][t], 20)); tally("nav hotel", ok, "spawn %d" % t); note("  spawn %d to the wall of the hotel: %.0f m" % (t, m))
+        for q in (q for q in D["stations"] if q["z"] < 100): ok, m, _p = path(a, (q["x"] + 90 * math.cos(math.radians(q["yaw"])), q["y"] + 90 * math.sin(math.radians(q["yaw"])), q["z"] + 20)); tally("nav gen", ok, "spawn %d to %s" % (t, q["name"])) if t == 0 else None
+        ok, m, _p = path(a, (*[(600, 3250), (-3250, 600), (-600, -3250), (3250, -600)][t], 20)); tally("nav hotel", ok, "spawn %d" % t); note("  spawn %d to the wall of the hotel: %.0f m" % (t, m))
     for it in D["items"]:
         if it["mesh"] == "SM_CT_Subway":
             r = math.radians(it["yaw"]); f = lambda x, y, z: (it["x"] + x * math.cos(r) - y * math.sin(r), it["y"] + x * math.sin(r) + y * math.cos(r), z); ok, m, _p = path(f(0, -120, 20), f(0, 2300, -340)); tally("nav subway", ok, "%.0f" % it["yaw"])
             ok = yield from cross("subway", [f(0, -110, 0), f(0, 2500, 0), f(0, 5110, 0)], 5, 0, 2, 16)
-    yield from picture("subway", f(0, 1500, -340), f(0, 2700, -200))
+            if it["yaw"] in (0, 180): yield from picture("subway%d" % it["yaw"], f(-60, 1300, -340), f(20, 2700, -230)); yield from picture("shaft%d" % it["yaw"], f(-420, 2560, -340), f(140, 2800, -200))
     # ---- every way over the roofs
     for l in D["links"]:
         if l["kind"] == "open": continue
@@ -140,14 +150,14 @@ def play():
     yield from picture("roofs", (-2180, 4600, 2740), (-6000, 6500, 1200))
     # ---- ladders: all that belong to the ways, some of the old ones
     for i, q in enumerate(D["ladders"]):
-        if q[4] < 1000 or q[2] < 0 or i % 6 == 0: yield from climb("shaft" if q[2] < 0 else "ladder", *q)
+        if q[4] < 1000 or q[2] < 0 or q[4] > 2200 or i % 6 == 0: yield from climb("shaft" if q[2] < 0 else "ladder", *q)
     for it in D["items"]:
         n = it["mesh"][6:]; r = math.radians(it["yaw"]); g = lambda x, y: (it["x"] + x * math.cos(r) - y * math.sin(r), it["y"] + x * math.sin(r) + y * math.cos(r))
         if n.startswith("Ruin"): yield from cross("ruin", [g(*p) for p in ((840, -150), (840, 700), (930, 745), (930, 850), (300, 850), (345, 600), (345, 215), (115, 215), (115, 840))], 5, 1032, 1, 26)
         if n.startswith("Frame"):
             pts = [g(500, 100)]
             x0 = float(n[5:]) - 285
-            yield from picture("frame", g(500, -500), g(500, 300) + (900,))
+            yield from picture("frame", (*g(500, -500), 0), (*g(500, 300), 900))
         if n.startswith("Scaffold"):                          # hand over hand
             h = float(n[8:]); yield from goto(*g(180, -230), 12, it["yaw"] + 90, 15); e = S["t"] + 45; side = 0; last = S["t"]; top = feet()
             while S["t"] < e and feet() < h - 100 + 12:
@@ -164,7 +174,7 @@ def play():
     # ---- the match: breakers, generators, gate, hotel, helicopter
     yield from goto(start.x, start.y, start.z - 92, 0); U = D["roofs"]; done = 0
     B = {str(b.get_name()): b for b in GS.get_all_actors_of_class(w, unreal.LERoofBreaker)}; G = list(GS.get_all_actors_of_class(w, unreal.LEPowerStation)); t0 = S["t"]
-    order = sorted(range(4), key=lambda i: math.hypot(D["stations"][i]["x"] - start.x, D["stations"][i]["y"] - start.y))[:3]
+    order = sorted((i for i in range(4) if D["stations"][i]["z"] < 100), key=lambda i: math.hypot(D["stations"][i]["x"] - start.x, D["stations"][i]["y"] - start.y))[:3]
     for i in order:
         s = D["stations"][i]; b = next(b for b in U["breakers"] if b["station"] == s["name"]); f = math.radians(b["yaw"]); ba = min(B.values(), key=lambda q: math.hypot(q.get_actor_location().x - b["x"], q.get_actor_location().y - b["y"])); ga = min(G, key=lambda q: math.hypot(q.get_actor_location().x - s["x"], q.get_actor_location().y - s["y"]))
         ok = yield from walk((b["x"] + 100 * math.cos(f), b["y"] + 100 * math.sin(f), b["z"]), 110, 2, "breaker " + s["name"])

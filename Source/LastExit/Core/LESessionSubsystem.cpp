@@ -23,8 +23,8 @@
 namespace LEMaps
 {
 	const FLEMapInfo Maps[Num] = {
-		{ TEXT("/Game/LastExit/Maps/L_Chinatown"), TEXT("CHINATOWN"), TEXT("HOTEL"), 35.f, 1800.f },
-		{ TEXT("/Game/LastExit/Maps/L_Grayhollow"), TEXT("GRAYHOLLOW"), TEXT("HOSPITAL"), 65.f, 1900.f },
+		{ TEXT("/Game/LastExit/Maps/L_Chinatown"), TEXT("CHINATOWN"), TEXT("HOTEL"), 70.f, 1800.f },
+		{ TEXT("/Game/LastExit/Maps/L_Grayhollow"), TEXT("GRAYHOLLOW"), TEXT("HOSPITAL"), 110.f, 1900.f },
 	};
 
 	const FLEMapInfo& Get(int32 Index)
@@ -53,7 +53,7 @@ namespace LESession
 	const FName KeyGame(TEXT("LE_GAME"));
 	const FName KeyMap(TEXT("LE_MAP"));
 	const FName KeyVpn(TEXT("LE_VPN"));
-	const int32 GameVersion = 26122504; // also tells our lobbies from those of everybody else who tests with app 480
+	const int32 GameVersion = 26122506; // also tells our lobbies from those of everybody else who tests with app 480
 	const TCHAR* const SteamDriver = TEXT("/Script/SteamSockets.SteamSocketsNetDriver");
 	const TCHAR* const IpDriver = TEXT("/Script/OnlineSubsystemUtils.IpNetDriver");
 }

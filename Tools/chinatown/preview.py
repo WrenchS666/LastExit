@@ -36,6 +36,7 @@ def mat(slot, tex=None):
     if slot == "Net": b.inputs["Alpha"].default_value = .55
     return m
 TB.material = mat
+SL.COLOURS.update(Canvas=(.50, .50, .46), Sack=(.27, .215, .13), Cloth=(.2, .2, .2))
 bpy.ops.wm.read_factory_settings(use_empty=True)
 D = json.load(open(os.path.join(W, "ct_level.json"))); fns = CT.all_meshes(); cache = {}; import numpy as np  # noqa: E401
 f = np.array(tgt[:2]) - np.array(eye[:2]); f = f / np.linalg.norm(f)

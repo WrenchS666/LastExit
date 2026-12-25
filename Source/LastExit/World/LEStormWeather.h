@@ -69,6 +69,9 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UExponentialHeightFogComponent> Fog;
 	float ClearDensity = 0.f, ClearFalloff = 0.f, ClearDistance = 0.f;
 	float FogMetres = 0.f;
+	UPROPERTY(Transient) TObjectPtr<class USkyLightComponent> Sky;
+	float SkyPower = 0.f, SkyHaze = 0.f;
+	float Under = 0.f;    // how far the camera is below the street, 0..1
 	FLinearColor FogColour = FLinearColor::Black;
 	float Gas = 0.f;      // how full the street is, 0..1
 	float InGas = 0.f;    // how deep the camera is in it, 0..1

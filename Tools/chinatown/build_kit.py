@@ -13,7 +13,9 @@ L = CT.build_level(); used = {i["mesh"] for i in L.items} | {g["mesh"] for g in 
 for name, fn in sorted(CT.all_meshes(L).items()):
     if name not in used or not any(o in name for o in only.split(",")): continue
     bpy.ops.wm.read_factory_settings(use_empty=True); m = fn()
-    TB.export(TB.to_object(name, m.polys), os.path.join(out, name + ".fbx"))
+    o = TB.to_object(name, m.polys)
+    if len(m.polys) < 9000 and not name.endswith(("Ground", "Pavements")): TB.soften(o)
+    TB.export(o, os.path.join(out, name + ".fbx"))
     if m.col:
         bpy.ops.wm.read_factory_settings(use_empty=True); TB.export(TB.to_object(name + "_COL", [(v, "Wall", None) for v in m.col]), os.path.join(out, name + "_COL.fbx"))
     print("CT", name, len(m.polys), len(m.col), flush=True)
